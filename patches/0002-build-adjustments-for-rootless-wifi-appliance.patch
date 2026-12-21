@@ -1,0 +1,116 @@
+diff --git a/app-build/build-applications.py b/app-build/build-applications.py
+index 3d5c085..8090494 100755
+--- a/app-build/build-applications.py
++++ b/app-build/build-applications.py
+@@ -61,6 +61,13 @@ images = [
+     ]
+ ]
+ 
++# INCUSOS_IMAGES optionally restricts which images (and their applications) are built,
++# e.g. INCUSOS_IMAGES="base incus debug". Unset builds everything as upstream does.
++allowlist = os.environ.get("INCUSOS_IMAGES", "").split()
++if allowlist:
++    images = [entry for entry in images if entry[0] in allowlist]
++needed_apps = {app for _, apps in images for app in apps}
++
+ def build(artifact):
+     version = applications[artifact]["version"]
+     repo = applications[artifact]["repo"]
+@@ -349,6 +356,9 @@ def download_extract_github_asset(asset_url, directory):
+ 
+ if __name__ == "__main__":
+     for app in applications:
++        if app not in needed_apps:
++            continue
++
+         skip = False
+         for requirement in applications[app].get("requires", []):
+             if not os.path.exists(requirement):
+@@ -368,6 +378,9 @@ if __name__ == "__main__":
+     shutil.rmtree("licenses", ignore_errors=True)
+ 
+     for image, apps in images:
++        if allowlist and image not in allowlist:
++            continue
++
+         for app in apps:
+             print("Installing " + app + " for image " + image)
+             install(image, app)
+diff --git a/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.conf b/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.conf
+deleted file mode 100644
+index 87b690c..0000000
+--- a/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.conf
++++ /dev/null
+@@ -1,6 +0,0 @@
+-[Content]
+-BuildPackages=
+-    g++
+-    make
+-    xz-utils
+-BuildScripts=mkosi.conf.d/01-kernel-nvidia.sh
+diff --git a/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.sh b/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.sh
+deleted file mode 100755
+index d942ee0..0000000
+--- a/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.sh
++++ /dev/null
+@@ -1,28 +0,0 @@
+-#!/bin/sh
+-if [ "${container:-}" != "mkosi" ]; then
+-    exec mkosi-chroot "${CHROOT_SCRIPT}" "${@}"
+-fi
+-
+-set -eux
+-
+-KERNEL="$(ls /usr/lib/modules/)"
+-HEADERS="/usr/src/linux-headers-${KERNEL}"
+-
+-# Build the NVIDIA open kernel modules from a copy of the sources.
+-rm -rf /tmp/nvidia-modules
+-cp -a /work/src/app-build/nvidia-open-gpu-kernel-modules /tmp/nvidia-modules
+-make -C /tmp/nvidia-modules modules -j"$(nproc)" KERNEL_UNAME="${KERNEL}" SYSSRC="${HEADERS}"
+-
+-# Sign the modules.
+-mkdir -p "${DESTDIR}/usr/lib/modules/${KERNEL}/updates/nvidia/"
+-
+-for mod in /tmp/nvidia-modules/kernel-open/*.ko; do
+-    strip --strip-debug "${mod}"
+-
+-    "${HEADERS}/scripts/sign-file" \
+-        sha256 /work/src/mkosi.key /work/src/mkosi.crt \
+-        "${mod}" \
+-        "${DESTDIR}/usr/lib/modules/${KERNEL}/updates/nvidia/$(basename "${mod}")"
+-done
+-
+-rm -rf /tmp/nvidia-modules
+diff --git a/mkosi.images/base/mkosi.postinst.d/30-install-doc.sh b/mkosi.images/base/mkosi.postinst.d/30-install-doc.sh
+index a746c76..49d2907 100755
+--- a/mkosi.images/base/mkosi.postinst.d/30-install-doc.sh
++++ b/mkosi.images/base/mkosi.postinst.d/30-install-doc.sh
+@@ -2,6 +2,9 @@
+ set -eu
+ 
+ # Ship the rendered documentation so it can be served by incus-osd.
+-mkdir -p "${BUILDROOT}/usr/share/incus-os/"
+-cp -r "${SRCDIR}/doc/html" "${BUILDROOT}/usr/share/incus-os/doc"
+-rm -rf "${BUILDROOT}/usr/share/incus-os/doc/404" "${BUILDROOT}/usr/share/incus-os/doc/_sources" "${BUILDROOT}/usr/share/incus-os/doc/.buildinfo"
++# The Wi-Fi appliance build skips Sphinx rendering; only copy docs if present.
++if [ -d "${SRCDIR}/doc/html" ]; then
++  mkdir -p "${BUILDROOT}/usr/share/incus-os/"
++  cp -r "${SRCDIR}/doc/html" "${BUILDROOT}/usr/share/incus-os/doc"
++  rm -rf "${BUILDROOT}/usr/share/incus-os/doc/404" "${BUILDROOT}/usr/share/incus-os/doc/_sources" "${BUILDROOT}/usr/share/incus-os/doc/.buildinfo"
++fi
+diff --git a/scripts/inject-secure-boot-vars.sh b/scripts/inject-secure-boot-vars.sh
+index 70b2bec..ca8dfd1 100755
+--- a/scripts/inject-secure-boot-vars.sh
++++ b/scripts/inject-secure-boot-vars.sh
+@@ -15,8 +15,8 @@ if [ ! -d incus-osd/certs/files/ ]; then
+     exit 1
+ fi
+ 
+-if [ "$(id -u)" -ne 0 ]; then
+-     echo "This script must be run as root"
++if [ "$(id -u)" -ne 0 ] && ! command -v mcopy >/dev/null 2>&1; then
++     echo "This script needs mtools (mcopy); running as root is not required"
+      exit 1
+ fi
+ 

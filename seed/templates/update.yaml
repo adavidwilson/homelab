@@ -1,0 +1,10 @@
+# Update policy. Channel must match the channel used with publish_update.py.
+version: "1"
+auto_reboot: true
+channel: custom
+check_frequency: 6h
+maintenance_windows:
+  - start_hour: 3
+    start_minute: 30
+    end_hour: 5
+    end_minute: 0

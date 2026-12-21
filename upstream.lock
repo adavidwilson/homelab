@@ -1,0 +1,4 @@
+# Pinned upstream IncusOS source revision.
+UPSTREAM_URL=https://github.com/lxc/incus-os.git
+UPSTREAM_COMMIT=464517a425e5e06992f4aa8e7ba1a450e34d06ef
+UPSTREAM_DATE=2026-12-20

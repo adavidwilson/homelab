@@ -1,0 +1,13 @@
+[Unit]
+Description=IncusOS test probe (TEST IMAGE ONLY)
+After=incus-osd.service network-online.target
+Wants=incus-osd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/incusos-test-probe
+TimeoutStopSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

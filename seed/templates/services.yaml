@@ -1,0 +1,11 @@
+# Tailscale host service seed. The auth key is single-use and is scrubbed from
+# the installed seed partition after first boot.
+version: "1"
+tailscale:
+  enabled: true
+  auth_key: "tskey-auth-REPLACE_WITH_SINGLE_USE_KEY"
+  port: 41641
+  advertised_routes:
+    - 10.10.0.0/24
+  accept_routes: false
+  accept_dns: false

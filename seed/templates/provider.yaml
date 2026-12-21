@@ -1,0 +1,9 @@
+# Custom image provider pointing at the signed update mirror.
+version: "1"
+name: images
+config:
+  server_url: "http://127.0.0.1:8123/os"
+  update_ca: |
+    -----BEGIN CERTIFICATE-----
+    REPLACE_WITH_UPDATE_E1_CA_CERT
+    -----END CERTIFICATE-----

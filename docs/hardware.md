@@ -1,0 +1,114 @@
+# Hardware compatibility and target notes (Intel N100)
+
+Target: Intel N100 mini-PC (e.g. Beelink S12 Pro class), 16 GB RAM, 512 GB
+NVMe SSD, UEFI, TPM 2.0 (Intel PTT), Wi-Fi only, Intel Quick Sync (iGPU).
+None of the hardware-specific items below has been validated on the physical
+machine in this environment; treat this as the expected path and the list of
+things to verify on first boot.
+
+## Wi-Fi chipset
+
+* Common N100 mini-PC Wi-Fi modules are Intel CNVi/AX101/AX201/AX211 (or
+  MediaTek/Realtek in some variants).
+  * Intel AX101/AX201/AX211 use `iwlwifi`; the image includes the
+    `firmware-iwlwifi` package, `iwlwifi.ko` in the zabbly kernel, and
+    `wireless-regdb` for regulatory domains. `iwlwifi` firmware files
+    (`iwlwifi-*.ucode`, including AX2xx/QuZ/tyP families in the package)
+    are installed in `/usr/lib/firmware`; the module loads automatically via
+    PCI modalias.
+  * The exact chip ID must be present in the firmware package version used by
+    the build. If `iwlwifi` reports "no suitable firmware found" in
+    `dmesg`, check `lspci -nnk` on the N100 and whether the firmware file is in
+    the package; update/replace `firmware-iwlwifi` in a rebuild or add the
+    vendor's ucode via a custom mkosi extra.
+  * Some S12 Pro boards ship with a Realtek RTL8821CE/8852BE or MediaTek
+    MT7921 instead. Those need their respective firmware packages (and
+    possibly `rtw88`/`rtw89`/`mt7921e` modules present in the kernel) — not
+    included by default. Check `lspci -nnk` before building.
+* **WPA3-SAE**: iwd supports WPA3-Personal when the driver/device does
+  (`SAE` capability). QEMU mac80211_hwsim E2E includes a WPA3 mode via
+  `TEST_AP_SAE=1`; real hardware SAE support must be verified on the N100.
+* **Regulatory domain**: `wireless-regdb` is installed; iwd uses the kernel
+  reg domain. If the AP channel is not allowed by the default world domain,
+  set the regulatory domain in firmware/firmware or via iwd config? iwd
+  doesn't set regdomain; use `iw reg set <CC>` in a custom unit if needed
+  (not automated).
+* **802.11 bridging limitation**: the appliance intentionally does not bridge
+  guests onto Wi-Fi (see `docs/network.md`); this works with any client-mode
+  Wi-Fi adapter that supports station mode.
+
+## Firmware, Secure Boot, TPM
+
+* Enable **UEFI** boot (no CSM), **Intel PTT / TPM 2.0**, and **Secure Boot**.
+* For custom Secure Boot keys, firmware must support **Setup Mode** (clearing
+  PK / loading setup mode). systemd-boot auto-enrols our keys from
+  `\loader\keys\auto` on first boot. Many mini-PC firmwares do **not** expose
+  custom key enrollment; in that case the signed UKIs will not boot with
+  Secure Boot enabled (our keys are not Microsoft-signed). Options:
+  1. Disable Secure Boot and install with
+     `seed/templates/install-degraded.yaml` (`security.missing_secure_boot:
+     true`), keeping TPM 2.0/LUKS sealing. This is weaker boot integrity
+     protection and must be an explicit decision.
+  2. If firmware has a "Restore Factory Keys"/setup-mode UI allowing `.auth`
+     files, enroll the generated `keys/`/`efi/updates/*.auth` files manually
+     via the firmware UI or `KeyTool`/`efi-updatevar` from a rescue shell.
+* TPM measured boot: PCR policy assumes firmware updates don't change
+  measurements; after a BIOS update the LUKS recovery key will be required.
+  Retrieve the auto-generated recovery key from the IncusOS console on first
+  boot and store it offline.
+* OVMF QEMU tests prove the auto-enrollment + TPM + LUKS + signature flow in
+  virtual firmware; physical TPM sealing and firmware behavior remain manual
+  vendor-specific steps.
+
+## Storage
+
+* Target selector in the real seed: `bus: nvme`, `min_size: 50GiB`; a 512 GB
+  NVMe is detected as `/dev/nvme0n1` and must be the only matching target.
+  Install wipes existing partition tables on the selected disk (upstream
+  `ForceInstall` not set by default; if a GPT already exists install refuses
+  unless `force_install` is configured).
+* Install creates the upstream partition layout (ESP 2 GiB, seed 100 MiB,
+  verity/usr slots, encrypted root, `_empty` scratch partitions for A/B
+  re-partitioning). `incus` `apply_defaults` creates storage pool `local`
+  (ZFS on the encrypted partition).
+
+## Graphics / Quick Sync
+
+* i915 driver/firmware: base image has the kernel i915 module and core
+  firmware, but the upstream `linux-firmware-gpu` app sysext (which carries
+  full Intel GuC/HuC firmware) is **not built** by default in this project
+  (we skipped the GPU/NVIDIA images to keep the build tractable and because
+  there is no NVIDIA hardware). Quick Sync hardware video encode/decode in
+  guests may require adding the `gpu-support` image later (or copying needed
+  i915 firmware into the base image). Hermes VM only needs basic console/VNC
+  (`-vga std`/virtio-gpu works without GuC).
+* If Jellyfin/Quick Sync is planned later: rebuild with `--images "base incus
+  debug gpu-support"` (requires NVIDIA driver build? gpu-support config also
+  builds NVIDIA userland — consider customising) or add i915 firmware files to
+  `mkosi.images/base/mkosi.extra/usr/lib/firmware/` and keep GPU passthrough
+  via Incus VFIO (`/dev/dri`) for a Jellyfin container/VMs.
+
+## USB installation media
+
+* Write `.img` with `dd` (`bs=4M conv=fsync`); `.iso` is a GPT disk image with
+  2048-byte logical sectors, ready for virtual CD-ROM/ISO boot or a USB tool
+  that writes it as a disk image (not as an ISO9660 file tree — it is not an
+  ISO9660 filesystem, just a GPT disk image with 2048-byte sectors).
+* The reference `mkosi`/QEMU test proved USB-storage boot and QMP detach; real
+  firmware boot order/USB enumeration differs by vendor — select the USB
+  device in the one-time boot menu if needed.
+* If the firmware cannot boot from a 2048-byte-sector GPT image on USB, use
+  the `.img` (512-byte sectors) variant.
+
+## Expected unverified items checklist for first hardware bring-up
+
+1. `lspci -nnk` Wi-Fi chipset + `dmesg | grep iwlwifi` firmware load.
+2. `iwctl device list`/`station wlan0 show` after boot; WPA2 and WPA3 test.
+3. Secure Boot state (`efivar SecureBoot`/console) and key enrollment path.
+4. TPM presence (`/dev/tpm0`; `incus admin os system security show`/console).
+5. Recovery key retrieval and storage.
+6. LAN management isolation: from a LAN host, `:8443` must be unreachable;
+   only via tailnet.
+7. Tailscale join with a single-use auth key; approve subnet route
+   `10.10.0.0/24` if guests need tailnet access.
+8. Hermes VM launch/SSH/VNC over tailnet.

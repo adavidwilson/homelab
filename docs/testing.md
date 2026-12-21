@@ -1,0 +1,219 @@
+# Testing
+
+Three tiers exist; everything except the physical N100 hardware check runs on
+the rootless builder.
+
+## 1. Host-side validation (`scripts/validate_project.sh`)
+
+Runs without building an image or needing hardware:
+
+* `bash -n` on all scripts, `python3 -m py_compile`, Python unit tests
+  (`tests/test_project.py`):
+  * GPT raw→ISO conversion preserves partition labels, type/unique GUIDs,
+    byte offsets/sizes and data; header/backup CRCs verified;
+  * seed injection/reading at 512-byte and 2048-byte sector sizes;
+  * seed rendering modes (`base`, `test-wired`, `test-wifi`, `real`),
+    no real secrets in base/test seeds, base seed contains no site files,
+    placeholder refusal, real seed field/shape assertions, `0600` permissions.
+* Clones/uses a cached upstream bare mirror, creates a clean worktree at the
+  pinned commit, checks all patches apply, applies them, then runs:
+  `go build ./...`, `go test ./internal/network ./internal/seed
+  ./internal/nftables ./internal/rest ./api/...`, plus `gofmt -l` check and
+  assertions on patched content (iwd package/preset, `var/lib/iwd` allowlist).
+* Static assertions on the current build tree (if present): package manifest
+  contains `iwd`, `firmware-iwlwifi`, `wireless-regdb`; production manifest
+  contains **no** `hostapd`; raw and ISO GPT verified with identical
+  labels/offsets/GUIDs; production image seed partition is empty; public UKI
+  signature verifies with `sbverify --cert keys/mkosi.crt` when `sbverify` is
+  available.
+* `--e2e` additionally runs the QEMU tests below.
+
+**Reference run result:** 19 passed, 0 failed (before the final rebuild;
+see final report for the final counts). The only skipped check in the first
+run was UKI `sbverify` before `keys/mkosi.crt` was copied by the build script.
+
+## 2. QEMU install/boot/Wi-Fi E2E (`scripts/test_e2e.py` + test image probe)
+
+The **test image** (`scripts/build.sh --test`) differs from production only by
+`test/overlay/` (in-guest probe service + mac80211_hwsim/hostapd/dnsmasq AP
+simulator) and six test-only packages (`bash`, `dnsmasq-base`, `hostapd`,
+`iputils-ping`, `iw`, `jq`). Production images are validated to not contain
+these.
+
+The harness builds a real disk-level simulation:
+
+* QEMU q35 + KVM, 4 vCPU/4 GiB, OVMF Secure Boot firmware
+  (`OVMF_CODE_4M.secboot.fd` + blank `OVMF_VARS_4M.fd`), **swtpm TPM 2.0**.
+* Install media: the raw image with a test seed injected, attached as USB
+  storage (`bootindex=1`); target: blank 60 GiB raw disk as QEMU NVMe
+  (`bootindex=2`).
+* On first boot in firmware Setup Mode, systemd-boot enrols our personal
+  Secure Boot keys from `\loader\keys\auto` and reboots; Secure Boot is then
+  **enabled** (no degraded `missing_secure_boot` flag is used in test seeds).
+* Harness polls OVMF variables for `IncusOSInstallComplete` (UTF-16LE search in
+  `ovmf_vars.fd`), then removes the USB via QMP `device_del` so the installed
+  NVMe disk boots.
+* Installed system boots with Secure Boot on + TPM -> LUKS unlock; network
+  config comes from the seed; the **local signed update mirror**
+  (`out/update-mirror`, served on host `:8123`, guest reaches host at
+  `10.0.2.2:8123`) provides the `incus` application sysext and manifests, so
+  first-boot app installation exercises the real signed-index path.
+* The in-guest probe waits for `/run/incus-os/unix.socket` and
+  `system_is_ready=true`, runs checks, appends TAP-style `RESULT <name>
+  PASS|FAIL` lines (plus diagnostics) to `/boot/incusos-test-results.txt` on
+  the ESP, requests a reboot (boot 1) and finally a clean poweroff (boot 2).
+  The harness reads the ESP with mtools after QEMU exits and asserts the
+  required check set, `BOOT` 2, `DONE`, and zero failures.
+
+### Wired baseline (`--mode wired`, seed `test-wired`)
+
+Virtio NIC MAC `52:54:00:12:34:56` directly on the host (QEMU user-network
+10.0.2.0/24); seed interface `mgmt`, DHCPv4.
+
+Reference result on the final test image `202612211739-test`: **PASS — 19/19
+checks, 2 boots, 0 failures, ~154 s** (an earlier run on `202612211631-test`
+also passed 19/19):
+
+* `api_network_state`, `default_route` (`_vmgmt via 10.0.2.2`),
+  `gateway_reachable`, `host_dns`, `host_outbound_http` (code 200),
+  `fw_mgmt_tailnet_only`;
+* Incus app installed from the custom update mirror; `incus_incusbr0`,
+  `incus_container_running`, `guest_ipv4` (10.80.252.63),
+  `guest_gateway`, `guest_nat_outbound`, `guest_dns`, `guest_outbound_http`
+  via an `images:alpine/3.21` container on `incusbr0`;
+* boot 2 re-checks network and powers off cleanly.
+
+### Wi-Fi E2E (`--mode wifi`, seed `test-wifi`)
+
+QEMU has no physical Wi-Fi, so the test image creates a realistic simulated
+setup **inside the VM** before `incus-osd` starts:
+
+* `incusos-test-ap.service` runs `ap-setup.sh` (`Before=incus-osd.service`,
+  `DefaultDependencies=no`): loads `mac80211_hwsim radios=2`, creates a network
+  namespace `aptest`, moves phy1 (second radio) and QEMU's secondary uplink
+  NIC (`52:54:00:aa:bb:cc`, moved to `uplink` in the netns with 10.0.2.15/24 +
+  default via 10.0.2.2 + NAT) into it, and starts **hostapd** (WPA2-PSK by
+  default; WPA3-SAE when `probe.yaml` has `ap_sae: true`) plus **dnsmasq**
+  (DHCP 192.168.50.100–200, DNS forwarding to 10.0.2.3) in the netns. The root
+  namespace therefore sees exactly one wireless device (`wlan0`), like a real
+  Wi-Fi-only host.
+* The seed's `network.yaml` uses `hwaddr: auto`, DHCPv4, deny-all except
+  Tailscale UDP 41641; `wifi.yaml` has SSID `incusos-test` / PSK
+  `incusos-test-psk`; the probe attempts association, IP, default route, LAN
+  ICMP reachability, **LAN :8443 isolation** (curl from AP netns must fail),
+  firewall rules, secret absence from journal/seed, iwd profile permissions,
+  **AP outage recovery** (probe kills hostapd, waits for disconnect, restarts
+  and waits for reconnect + DHCP + gateway), then guest container NAT/DNS/HTTP
+  through the Wi-Fi path, reboot persistence, and second-boot connectivity.
+
+Reference result on test image `202612211739-test` (final code):
+**PASS — 43/43 checks, 2 boots, 0 failures, ~230 s**:
+
+* boot 1: API/network state, route/DNS/HTTP via `wlan0` → `192.168.50.1`,
+  `wifi_associated` (ssid `incusos-test`, API state `connected`),
+  `wifi_ipv4` (192.168.50.183/24), `fw_wifi_input_rules`, secret absence,
+  `seed_wifi_scrubbed`, `seed_network_passphrase_scrubbed`,
+  `iwd_profile_perms` (600), `lan_icmp` PASS + `lan_mgmt_blocked` PASS
+  (from the AP netns, ICMP to the client works while HTTPS :8443 is blocked),
+  `wifi_outage_recovery` PASS (hostapd killed → disconnected → restarted →
+  reconnected + DHCP + gateway) and `wifi_state_after_recovery` PASS, then
+  `incus_incusbr0`, `incus_container_running`, `guest_ipv4`,
+  `guest_gateway`, `guest_nat_outbound`, `guest_dns`, `guest_outbound_http`
+  all PASS through the simulated Wi-Fi path;
+* boot 2 (persistence): all network/Wi-Fi/firewall/LAN checks PASS again,
+  probe powers off cleanly.
+
+Development E2E iterations exposed and fixed these real issues (each is
+covered by the final code/rebuild):
+
+1. `iwd.service` (Debian) is ordered `After=network-pre.target` while
+   `incus-osd` runs `Before=network-pre.target`; the synchronous
+   `systemctl restart iwd` from `prepareWireless` deadlocked against that
+   ordering. Fixed with a packaging drop-in
+   `iwd.service.d/10-incusos.conf` that drops `After=` and orders iwd
+   `Before=network-pre.target`.
+2. The test AP unit's `ConditionPathExists=` on the seed partition symlink
+   could skip the AP unit early in boot; replaced by an in-script wait. The AP
+   setup script also picked the wrong interface inside the netns (the uplink
+   NIC instead of wlan1), used invalid nft syntax (`masq` vs `masquerade`),
+   failed because `dnsmasq-base` has no `dnsmasq` user and `/var/lib/misc`
+   doesn't exist in the image (fixed with `user=root` and a leasefile under
+   `/run/incusos-test`). Diagnostics are written to `/run/incusos-test/ap.log`
+   and copied into the results file (`APLOG`/`APSTATE`/`IWCTL_DEVICES` lines).
+3. `iwctl station show` output format in iwd 3.12 is aligned columns without
+   colons (`State                 connected`) rather than `State: connected`;
+   the original parser in `getWirelessStationInfo` returned empty state/SSID,
+   making API state report `connected=false` even while associated. Regexes now
+   accept both formats (unit-tested) and the probe checks association/SSID via
+   the IncusOS API state.
+4. Wireless `.network` files matched `PermanentMACAddress=`; changed to
+   `MACAddress=` for wireless (drivers such as mac80211_hwsim do not expose a
+   permanent MAC via ethtool, and iwd/wpa_supplicant do not randomize the MAC
+   in this profile).
+5. Seed scrubbing (`ScrubWifiSeed`) silently did nothing because the tar
+   helpers called `tar -f <partition> -tf` / `-xOf` (second `-f` without an
+   argument makes GNU tar exit 2). Fixed to `tar -tf <partition>` and
+   `tar -xOf <partition> <file>`; `wifi.yaml` removal, network passphrase
+   stripping and services auth-key stripping are now unit-tested against a
+   real tar-in-partition file and confirmed by the probe
+   (`seed_wifi_scrubbed PASS`).
+
+### What these tests establish vs. what still needs the N100
+
+Established in QEMU: patched image builds and boots with Secure Boot enabled
+after auto-enrolment; TPM 2.0 sealing/unsealing across reboots; unattended
+install from USB to NVMe; seed merge + scrub; iwd association against a WPA2
+(and optionally WPA3) AP; networkd DHCP/DNS/routes over the wireless device;
+firewall rules incl. API isolation; AP outage recovery; Incus app install from
+the signed custom channel; container DHCP/DNS/NAT/HTTP; reboot persistence;
+clean poweroff. Also: the local update publish path (`image-publisher sync`
+signing with `update-E1` + `root-E1` chain, verified by the guest's S/MIME
+check).
+
+**Not established** by QEMU: support for the actual Wi-Fi chipset in the N100
+(firmware files/regulatory db/driver behaviour, WPA3-SAE support of that NIC,
+RF/regulatory issues), firmware Secure Boot key enrollment on that specific
+BIOS, physical TPM 2.0/Intel PTT sealing, Quick Sync/i915 GPU firmware,
+performance/power, and true USB media removal timing. See
+`docs/hardware.md`.
+
+Test AP WPA3 mode: `TEST_AP_SAE=1 python3 scripts/make_seed.py --mode test-wifi`
+renders a probe with `ap_sae: true`; the AP simulator then configures hostapd
+`wpa_key_mgmt=SAE`, `ieee80211w=2`; iwd connects using the same PSK in its
+profile as WPA3-SAE. (Hardware/software support for SAE in the target NIC
+still needs hardware validation; mac80211_hwsim in this kernel supports it.)
+
+## 3. Update-channel tests
+
+`scripts/publish_update.py --version <VER>` builds a reproducible zip and runs
+upstream's `generate-manifests` + `image-publisher sync`, signed with
+`certs/cas/update-E1.key` / `update-E1.crt` / chain `root-E1.crt`, tagged
+`custom`. The resulting mirror (`index.json`, `index.sjson`, `index.html`,
+`<ver>/x86_64/*.gz`, `update.json`) is served over HTTP. Verified so far:
+
+* index S/MIME verifies against the embedded root CA with the expected
+  `update-E1` intermediate;
+* a guest booted with `provider.yaml` pointing at the mirror verifies
+  `index.sjson`, installs the `incus` application (7.8 [202612211631]) from
+  `incus.raw.gz` + manifest, and starts Incus (wired E2E).
+
+Not yet exercised in QEMU: a full OS A/B update from version N to N+1 with
+staging/reboot/rollback (the publisher script supports full OS artifacts; it
+was only run with `--no-os` during the first E2E). The update policy,
+maintenance window and rollback design are documented in `docs/updates.md`;
+verify on a test VM before relying on it for real updates.
+
+## Follow long-running jobs yourself
+
+```bash
+# Build log
+tail -f out/logs/mkosi-build-<version>.log          # or /home/hermes/.hermes/cache/scratch/mkosi-build*.log during development
+# E2E run log + in-guest results
+tail -f /tmp/e2e-wired.log
+cat  out/test-e2e/<mode>-<stamp>/results.txt
+cat  out/test-e2e/<mode>-<stamp>/summary.json
+# Serial console of the VM (ANSI TUI)
+strings out/test-e2e/<mode>-<stamp>/serial.log | less
+# Validation
+bash scripts/validate_project.sh
+```

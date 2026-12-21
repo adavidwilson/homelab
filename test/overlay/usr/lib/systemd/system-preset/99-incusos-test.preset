@@ -1,0 +1,2 @@
+enable incusos-test-ap.service
+enable incusos-test-probe.service

@@ -1,0 +1,8 @@
+# Reference template only. Do NOT commit real credentials; scripts/make_seed.py
+# renders this from secrets/wifi-ssid and secrets/wifi-password.
+version: "1"
+interfaces:
+  - name: wifi
+    ssid: "REPLACE_WITH_SSID"
+    passphrase: "REPLACE_WITH_WPA2_OR_WPA3_PASSPHRASE"
+    # hidden: true

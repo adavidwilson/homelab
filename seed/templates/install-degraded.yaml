@@ -1,0 +1,11 @@
+# ONLY for firmware that cannot enroll custom Secure Boot keys (e.g. some
+# mini-PC firmware without Setup Mode). Secure Boot must be disabled in
+# firmware; a working physical TPM 2.0 (Intel PTT) is still required.
+# This weakens boot integrity protection compared with upstream's default.
+version: "1"
+force_reboot: true
+target:
+  bus: nvme
+  min_size: 50GiB
+security:
+  missing_secure_boot: true

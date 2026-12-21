@@ -1,0 +1,13 @@
+# Incus application seed: create default storage pool/network and trust the
+# admin client certificate (public certificate only; private key stays in keys/).
+version: "1"
+apply_defaults: true
+preseed:
+  certificates:
+    - name: admin
+      type: client
+      description: Wi-Fi appliance admin client
+      certificate: |
+        -----BEGIN CERTIFICATE-----
+        REPLACE_WITH_ADMIN_CLIENT_CERT
+        -----END CERTIFICATE-----

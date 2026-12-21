@@ -1,0 +1,259 @@
+#!/bin/bash
+# Validate the project without physical hardware.
+#   ./scripts/validate_project.sh           # static + patch + unit tests (+ image checks if built)
+#   ./scripts/validate_project.sh --e2e    # also run the QEMU wired + wifi end-to-end tests
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PATH="$HOME/.local/bin:$HOME/.local/go/bin:$HOME/.local/tools/usr/bin:$PATH"
+export GOPATH="${GOPATH:-$HOME/.local/gopath}"
+export GOFLAGS="${GOFLAGS:--mod=mod}"
+
+RUN_E2E=0
+[ "${1:-}" = "--e2e" ] && RUN_E2E=1
+
+FAILED=0
+PASSED=0
+pass() { echo "PASS: $*"; PASSED=$((PASSED + 1)); }
+fail() { echo "FAIL: $*"; FAILED=$((FAILED + 1)); }
+
+section() { echo; echo "== $*"; }
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/incusos-validate.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+# ---------------------------------------------------------------- syntax & unit tests
+section "Shell and Python syntax"
+for f in "$ROOT"/scripts/*.sh "$ROOT"/scripts/test/*.sh "$ROOT"/test/overlay/usr/local/lib/incusos-test/*.sh; do
+  [ -f "$f" ] || continue
+  if bash -n "$f"; then pass "bash -n $(basename "$f")"; else fail "bash -n $f"; fi
+done
+if python3 -m py_compile "$ROOT"/scripts/*.py "$ROOT"/tests/*.py; then pass "python compile"; else fail "python compile"; fi
+
+section "Host-side unit tests (GPT, seeds)"
+if python3 -m unittest discover -s "$ROOT/tests" -v > "$TMP/unittest.log" 2>&1; then
+  pass "python unit tests ($(grep -c '^test_' "$TMP/unittest.log" || true) tests)"
+else
+  fail "python unit tests"; cat "$TMP/unittest.log"
+fi
+
+# ---------------------------------------------------------------- patch application + Go tests
+section "Pinned upstream + patch application"
+# shellcheck disable=SC1091
+. "$ROOT/upstream.lock"
+MIRROR="$ROOT/out/cache/upstream.git"
+if [ ! -d "$MIRROR" ]; then
+  mkdir -p "$(dirname "$MIRROR")"
+  git clone --bare --filter=blob:none "$UPSTREAM_URL" "$MIRROR" >/dev/null 2>&1 || true
+fi
+if git -C "$MIRROR" cat-file -e "$UPSTREAM_COMMIT^{commit}" 2>/dev/null || \
+   git -C "$MIRROR" fetch --quiet origin "$UPSTREAM_COMMIT" 2>/dev/null; then
+  pass "upstream commit $UPSTREAM_COMMIT available"
+else
+  fail "cannot fetch upstream commit $UPSTREAM_COMMIT"
+fi
+
+SRC="$TMP/src"
+if git -C "$MIRROR" worktree add --detach "$SRC" "$UPSTREAM_COMMIT" >/dev/null 2>&1; then
+  patches_ok=1
+  for p in "$ROOT"/patches/*.patch; do
+    if ! git -C "$SRC" apply --check "$p" 2>"$TMP/patch.err"; then
+      fail "patch does not apply: $(basename "$p")"; cat "$TMP/patch.err"; patches_ok=0
+    fi
+  done
+  if [ "$patches_ok" = 1 ]; then
+    for p in "$ROOT"/patches/*.patch; do git -C "$SRC" apply "$p"; done
+    pass "all $(ls "$ROOT"/patches/*.patch | wc -l) patches apply to $UPSTREAM_COMMIT"
+  fi
+
+  section "Go build + unit tests on patched source"
+  if [ "$patches_ok" = 1 ]; then
+    if (cd "$SRC/incus-osd" && go build ./... ) >"$TMP/gobuild.log" 2>&1; then
+      pass "go build ./..."
+    else
+      fail "go build ./..."; tail -30 "$TMP/gobuild.log"
+    fi
+    if (cd "$SRC/incus-osd" && go test ./internal/network ./internal/seed ./internal/nftables ./internal/rest ./api/...) >"$TMP/gotest.log" 2>&1; then
+      pass "go test network/seed/nftables/rest/api"
+    else
+      fail "go test"; tail -40 "$TMP/gotest.log"
+    fi
+    if (cd "$SRC/incus-osd" && go test ./internal/network -run 'TestWireless|TestIwd|TestHasWireless' -v) >"$TMP/wifitest.log" 2>&1; then
+      pass "wireless Go tests: $(grep -c -- '--- PASS' "$TMP/wifitest.log") passed"
+    else
+      fail "wireless Go tests"; tail -30 "$TMP/wifitest.log"
+    fi
+    if [ -z "$(gofmt -l "$SRC/incus-osd/internal/network" "$SRC/incus-osd/internal/seed" "$SRC/incus-osd/internal/nftables" "$SRC/incus-osd/internal/rest" "$SRC/incus-osd/cmd" 2>/dev/null)" ]; then
+      pass "gofmt clean"
+    else
+      fail "gofmt differences found"
+    fi
+
+    section "Patch content assertions"
+    grep -q '^enable iwd.service' "$SRC/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset" \
+      && pass "iwd.service enabled in preset" || fail "iwd preset missing"
+    grep -q 'iwd' "$SRC/mkosi.images/base/mkosi.conf.d/03-core-packages.conf" \
+      && pass "iwd package in base image" || fail "iwd package missing"
+    grep -q 'firmware-iwlwifi' "$SRC/mkosi.images/base/mkosi.conf.d/03-core-packages.conf" \
+      && pass "firmware-iwlwifi package in base image" || fail "firmware-iwlwifi missing"
+    grep -q '"var/lib/iwd"' "$SRC/incus-osd/cmd/initrd-utils/cleanup.go" \
+      && pass "var/lib/iwd persisted across root cleanup" || fail "cleanup allowlist missing var/lib/iwd"
+  fi
+  git -C "$MIRROR" worktree remove --force "$SRC" >/dev/null 2>&1 || true
+else
+  fail "could not create upstream worktree"
+fi
+
+# ---------------------------------------------------------------- seed hygiene
+section "Seed hygiene"
+if [ -d "$ROOT/secrets" ] && [ -f "$ROOT/keys/admin-client.crt" ] && [ -f "$ROOT/keys/update-ca.crt" ]; then
+  for mode in base test-wired test-wifi; do
+    python3 "$ROOT/scripts/make_seed.py" --mode "$mode" --out "$TMP/$mode.tar" >/dev/null || fail "render $mode seed"
+  done
+  if python3 - "$ROOT" "$TMP" <<'PY'
+import sys, tarfile
+from pathlib import Path
+root, tmp = Path(sys.argv[1]), Path(sys.argv[2])
+secrets = []
+for name in ("wifi-ssid", "wifi-password", "tailscale-authkey"):
+    p = root / "secrets" / name
+    if p.exists():
+        v = p.read_text().strip()
+        if v:
+            secrets.append(v)
+needles = [s.encode() for s in secrets]
+problems = []
+for mode in ("base", "test-wired", "test-wifi"):
+    with tarfile.open(tmp / f"{mode}.tar") as t:
+        for m in t.getmembers():
+            if not m.isfile():
+                continue
+            data = t.extractfile(m).read()
+            for n in needles:
+                if n in data:
+                    problems.append(f"{mode}.tar:{m.name} contains a real secret")
+        names = [m.name for m in t.getmembers()]
+        if mode == "base":
+            if "wifi.yaml" in names or "network.yaml" in names or "services.yaml" in names:
+                problems.append("base seed contains site-specific files")
+            if any(b"wifi_test" in t.extractfile(m).read() for m in t.getmembers() if m.isfile()):
+                problems.append("base seed contains test probe data")
+        if mode.startswith("test") and "wifi.yaml" in names and mode == "test-wired":
+            problems.append("test-wired seed has wifi.yaml")
+if problems:
+    print("\n".join(problems)); sys.exit(1)
+sys.exit(0)
+PY
+  then
+    pass "base/test seeds contain no real secrets or site-specific files"
+  else
+    fail "seed hygiene"
+  fi
+else
+  echo "SKIP: secrets/ or keys/ not initialized on this checkout"
+fi
+
+# ---------------------------------------------------------------- image checks
+section "Built image checks"
+PROD_IMG=$(ls -1t "$ROOT"/out/images/incusos-wifi-*.img 2>/dev/null | grep -v -- '-test\.img$' | head -n1 || true)
+PROD_ISO=$(ls -1t "$ROOT"/out/images/incusos-wifi-*.iso 2>/dev/null | grep -v -- '-test\.iso$' | head -n1 || true)
+TEST_IMG=$(ls -1t "$ROOT"/out/images/incusos-wifi-*-test.img 2>/dev/null | head -n1 || true)
+if [ -n "$PROD_IMG" ] && [ -n "$PROD_ISO" ]; then
+  if python3 - "$PROD_IMG" "$PROD_ISO" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent.parent.parent / "scripts"))
+import gpt
+img, iso = Path(sys.argv[1]), Path(sys.argv[2])
+g1 = gpt.GPT(img, 512); g1.verify()
+g2 = gpt.GPT(iso, 2048); g2.verify()
+names1 = [(p.name, g1.partition_bytes(p)) for p in g1.partitions]
+names2 = [(p.name, g2.partition_bytes(p)) for p in g2.partitions]
+assert names1 == names2, (names1, names2)
+assert any(n == "esp" for n, _ in names1), "no esp partition"
+assert any(n == "seed-data" for n, _ in names1), "no seed-data partition"
+assert g1.disk_guid == g2.disk_guid, "disk GUID differs between raw and ISO"
+print(f"raw/iso partitions verified: {[n for n, _ in names1]}")
+PY
+  then
+    pass "raw + ISO GPT valid, same partition labels/offsets/GUIDs"
+  else
+    fail "raw/ISO GPT verification"
+  fi
+
+  # Seed partition of the public base image must be empty (no credentials baked in).
+  if python3 - "$ROOT" "$PROD_IMG" <<'PY'
+import sys
+from pathlib import Path
+root, img = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(root / "scripts"))
+import gpt
+g = gpt.GPT(img, 512)
+p = g.find("seed-data")
+off, size = g.partition_bytes(p)
+with open(img, "rb") as f:
+    f.seek(off); data = f.read(min(size, 4 * 1024 * 1024)).rstrip(b"\x00")
+sys.exit(1 if data else 0)
+PY
+  then
+    pass "public base image seed partition is empty"
+  else
+    fail "public base image seed partition is not empty"
+  fi
+
+  MANIFEST=$(ls -1t "$ROOT"/out/artifacts/incusos-wifi-*-test-base.manifest "$ROOT"/out/artifacts/incusos-wifi-*-base.manifest 2>/dev/null | head -n1 || true)
+  if [ -n "$MANIFEST" ]; then
+    if grep -q '"name": "iwd"' "$MANIFEST" && grep -q '"name": "firmware-iwlwifi"' "$MANIFEST" && grep -q '"name": "wireless-regdb"' "$MANIFEST"; then
+      pass "iwd, firmware-iwlwifi, wireless-regdb installed in image"
+    else
+      fail "wireless packages missing from manifest"
+    fi
+    case "$MANIFEST" in
+      *-test-base.manifest)
+        grep -q '"name": "hostapd"' "$MANIFEST" && pass "test-only hostapd present in test manifest" || fail "test overlay hostapd missing" ;;
+      *)
+        if grep -q '"name": "hostapd"' "$MANIFEST"; then
+          fail "hostapd (test-only) present in production image?"
+        else
+          pass "no test-only hostapd in production manifest"
+        fi ;;
+    esac
+  fi
+
+  if [ -f "$ROOT/keys/mkosi.crt" ] && command -v sbverify >/dev/null 2>&1; then
+    if mcopy -i "$PROD_IMG@@1048576" '::/EFI/Linux/*.efi' "$TMP/" >/dev/null 2>&1; then
+      ok=1
+      for uki in "$TMP"/*.efi; do
+        [ -f "$uki" ] || continue
+        sbverify --cert "$ROOT/keys/mkosi.crt" "$uki" >/dev/null 2>&1 || ok=0
+      done
+      [ "$ok" = 1 ] && pass "UKI signature verifies against personal signing cert" || fail "UKI signature check"
+    else
+      echo "SKIP: mcopy could not read EFI/Linux from ESP"
+    fi
+  else
+    echo "SKIP: sbverify not available or mkosi.crt missing"
+  fi
+else
+  echo "SKIP: no built production image found (run scripts/build.sh)"
+fi
+
+if [ "$RUN_E2E" = 1 ]; then
+  section "QEMU end-to-end tests"
+  if [ -z "$TEST_IMG" ]; then
+    fail "no test image found; build with scripts/build.sh --test"
+  else
+    for mode in wired wifi; do
+      python3 "$ROOT/scripts/make_seed.py" --mode "test-$mode" --out "$TMP/seed-$mode.tar" >/dev/null
+      if python3 "$ROOT/scripts/test_e2e.py" --image "$TEST_IMG" --seed "$TMP/seed-$mode.tar" --mode "$mode"; then
+        pass "QEMU e2e $mode"
+      else
+        fail "QEMU e2e $mode"
+      fi
+    done
+  fi
+fi
+
+echo
+echo "Validation summary: $PASSED passed, $FAILED failed"
+[ "$FAILED" = 0 ]

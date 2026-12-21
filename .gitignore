@@ -1,0 +1,12 @@
+secrets/
+keys/
+out/
+upstream/
+build/
+site.env
+__pycache__/
+*.pyc
+*.qcow2
+*.raw
+*.iso
+*.img

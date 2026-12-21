@@ -1,0 +1,367 @@
+#!/bin/bash
+# TEST-ONLY in-guest probe for the Wi-Fi IncusOS image.
+# Runs on the installed system only (waits for the IncusOS API socket to appear).
+# Results are appended to /boot/incusos-test-results.txt on the EFI ESP so the
+# host-side QEMU harness can read them with mtools after the VM powers off.
+set -u
+
+RES=/boot/incusos-test-results.txt
+SEED_DEV=/dev/disk/by-partlabel/seed-data
+API_SOCK=/run/incus-os/unix.socket
+RUN=/run/incusos-test
+TEST_SSID="incusos-test"
+TEST_PSK="incusos-test-psk"
+
+mkdir -p "$RUN"
+
+mark() {
+  echo "$*" >> "$RES"
+  sync
+}
+
+api() {
+  local method="$1" path="$2" data="${3:-}"
+  if [ "$method" = "POST" ]; then
+    curl -sS --max-time 20 --unix-socket "$API_SOCK" -X POST -H 'Content-Type: application/json' -d "${data:-{}}" "http://localhost$path" 2>/dev/null
+  else
+    curl -sS --max-time 15 --unix-socket "$API_SOCK" "http://localhost$path" 2>/dev/null
+  fi
+}
+
+probe_get() {
+  tar -xOf "$SEED_DEV" probe.yaml 2>/dev/null | sed -n "s/^$1: *//p" | head -n1 | tr -d '"'
+}
+
+res() {
+  local name="$1" status="$2" detail="${3:-}"
+  mark "RESULT $name $status $detail"
+}
+
+# Wait for the installed system's API to be ready. During the install boot the
+# daemon never opens the socket, and the machine reboots into the installed OS.
+READY=0
+for _ in $(seq 1 240); do
+  if [ -S "$API_SOCK" ]; then
+    body=$(api GET /1.0)
+    case "$body" in
+      *'"system_is_ready":true'*) READY=1; break ;;
+    esac
+  fi
+  sleep 1
+done
+if [ "$READY" != "1" ]; then
+  exit 0
+fi
+
+BOOT=1
+if [ -f "$RES" ]; then
+  BOOT=$(( $(grep -c '^BOOT ' "$RES" 2>/dev/null || echo 0) + 1 ))
+fi
+
+mark "BOOT $BOOT $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+ROOT_JSON=$(api GET /1.0)
+OS_VERSION=$(echo "$ROOT_JSON" | jq -r '.metadata.environment.os_version // empty')
+OS_ALTERNATE=$(echo "$ROOT_JSON" | jq -r '.metadata.environment.os_version_alternate // empty')
+HOSTNAME=$(echo "$ROOT_JSON" | jq -r '.metadata.environment.hostname // empty')
+mark "INFO os_version=$OS_VERSION alternate=$OS_ALTERNATE hostname=$HOSTNAME"
+if [ -f "$RUN/ap.log" ]; then
+  while IFS= read -r line; do mark "APLOG_EARLY $line"; done < "$RUN/ap.log"
+fi
+
+reboot_once=$(probe_get reboot_once)
+poweroff=$(probe_get poweroff)
+ap_outage=$(probe_get ap_outage)
+guest_test=$(probe_get guest_test)
+skip_full=$(probe_get skip_full)
+if [ "$BOOT" != "1" ]; then
+  skip_full=true
+  ap_outage=false
+fi
+
+NET_JSON=$(api GET /1.0/system/network)
+if [ -z "$NET_JSON" ]; then
+  res api_network_state FAIL "no response"
+  mark "DONE $BOOT"
+  exit 1
+fi
+res api_network_state PASS
+
+# --- Interface addressing / route / DNS / HTTP checks.
+iface_names=$(echo "$NET_JSON" | jq -r '.metadata.config.interfaces[].name')
+default_dev=$(ip -4 route show default | awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
+GW=""
+if [ -n "$default_dev" ]; then
+  GW=$(ip -4 route show default | awk '/default/ {print $3; exit}')
+  res default_route PASS "dev=$default_dev via=$GW"
+else
+  res default_route FAIL "no default route"
+fi
+
+if [ -n "$GW" ] && ping -c1 -W3 "$GW" >/dev/null 2>&1; then
+  res gateway_reachable PASS "gw=$GW"
+else
+  res gateway_reachable FAIL "gw=${GW:-none}"
+fi
+
+dns_ok=0
+if resolvectl query linuxcontainers.org >/dev/null 2>&1; then
+  dns_ok=1
+elif getent hosts linuxcontainers.org >/dev/null 2>&1; then
+  dns_ok=1
+fi
+if [ "$dns_ok" = "1" ]; then
+  res host_dns PASS
+else
+  res host_dns FAIL
+fi
+
+http_code=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' http://deb.debian.org/debian/dists/trixie/Release 2>/dev/null || true)
+case "$http_code" in
+  200|301|302) res host_outbound_http PASS "code=$http_code" ;;
+  *) res host_outbound_http FAIL "code=${http_code:-none}" ;;
+esac
+
+# --- Firewall checks.
+rules=$(nft list chain inet incus-osd input 2>/dev/null || true)
+if echo "$rules" | grep -q 'tcp dport 8443 drop'; then
+  res fw_mgmt_tailnet_only PASS
+else
+  res fw_mgmt_tailnet_only FAIL "no 8443 drop rule"
+fi
+
+# --- Wi-Fi checks.
+WIFI_NAMES=$(echo "$NET_JSON" | jq -r '.metadata.config.interfaces[] | select(.wireless != null) | .name')
+WIFI_DEVS=""
+for wname in $WIFI_NAMES; do
+  dev=$(echo "$NET_JSON" | jq -r --arg n "$wname" '.metadata.state.interfaces[$n].wireless.interface // empty')
+  if [ -z "$dev" ]; then
+    res wifi_device FAIL "name=$wname"
+    continue
+  fi
+  WIFI_DEVS="$WIFI_DEVS $dev"
+  mark "INFO wifi_interface=$wname dev=$dev"
+
+  connected=0
+  wssid=""
+  for _ in $(seq 1 60); do
+    cur=$(api GET /1.0/system/network)
+    wconn=$(echo "$cur" | jq -r --arg n "$wname" '.metadata.state.interfaces[$n].wireless.connected // false')
+    wssid=$(echo "$cur" | jq -r --arg n "$wname" '.metadata.state.interfaces[$n].wireless.ssid // empty')
+    wstate=$(echo "$cur" | jq -r --arg n "$wname" '.metadata.state.interfaces[$n].wireless.state // empty')
+    if [ "$wconn" = "true" ]; then connected=1; break; fi
+    sleep 1
+  done
+  if [ "$connected" = "1" ]; then
+    res wifi_associated PASS "dev=$dev state=$wstate"
+  else
+    res wifi_associated FAIL "dev=$dev state=${wstate:-unknown}"
+  fi
+
+  if [ "$wssid" = "$TEST_SSID" ]; then
+    res wifi_ssid PASS "ssid=$wssid"
+  else
+    res wifi_ssid FAIL "ssid=${wssid:-none}"
+  fi
+
+  ip4=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{print $4}' | head -n1)
+  if [ -n "$ip4" ]; then
+    res wifi_ipv4 PASS "addr=$ip4"
+  else
+    res wifi_ipv4 FAIL
+  fi
+
+  wroute=$(ip -4 route show default dev "$dev" 2>/dev/null | head -n1)
+  if [ -n "$wroute" ]; then
+    res wifi_default_route PASS
+  else
+    res wifi_default_route FAIL
+  fi
+
+  if echo "$rules" | grep -q "iifname \"$dev\""; then
+    res fw_wifi_input_rules PASS "dev=$dev"
+  else
+    res fw_wifi_input_rules FAIL "dev=$dev"
+  fi
+
+  # Verify the passphrase is not in the journal or seed partition, and the iwd
+  # profile lives in the encrypted state directory with restrictive permissions.
+  if journalctl -b -u incus-osd --no-pager 2>/dev/null | grep -qF "$TEST_PSK"; then
+    res secret_not_in_logs FAIL
+  else
+    res secret_not_in_logs PASS
+  fi
+
+  if tar -tf "$SEED_DEV" 2>/dev/null | grep -qx 'wifi.yaml'; then
+    res seed_wifi_scrubbed FAIL "wifi.yaml still present"
+  else
+    res seed_wifi_scrubbed PASS
+  fi
+  if tar -xf "$SEED_DEV" -O network.yaml 2>/dev/null | grep -qF "$TEST_PSK"; then
+    res seed_network_passphrase_scrubbed FAIL
+  else
+    res seed_network_passphrase_scrubbed PASS
+  fi
+
+  prof=$(find /var/lib/iwd -maxdepth 1 -name '*.psk' 2>/dev/null | head -n1)
+  if [ -n "$prof" ]; then
+    pmode=$(stat -c '%a' "$prof")
+    if [ "$pmode" = "600" ]; then
+      res iwd_profile_perms PASS "mode=$pmode"
+    else
+      res iwd_profile_perms FAIL "mode=$pmode"
+    fi
+  else
+    res iwd_profile_perms FAIL "no profile in /var/lib/iwd"
+  fi
+
+  # From the simulated AP namespace: the client must be reachable on ICMP but
+  # the management API on 8443 must be blocked by the input firewall.
+  if [ -e /run/netns/aptest ] && [ -n "$ip4" ]; then
+    cip="${ip4%/*}"
+    if ip netns exec aptest ping -c1 -W2 "$cip" >/dev/null 2>&1; then
+      res lan_icmp PASS "ip=$cip"
+    else
+      res lan_icmp FAIL "ip=$cip"
+    fi
+    if ip netns exec aptest curl -sS -k -m 3 -o /dev/null "https://$cip:8443/" >/dev/null 2>&1; then
+      res lan_mgmt_blocked FAIL "API reachable from LAN"
+    else
+      res lan_mgmt_blocked PASS
+    fi
+  fi
+done
+
+# --- AP outage recovery test.
+if [ "$ap_outage" = "true" ] && [ -n "$WIFI_DEVS" ]; then
+  dev=$(echo "$WIFI_DEVS" | awk '{print $1}')
+  if [ -f "$RUN/hostapd.pid" ]; then
+    kill "$(cat "$RUN/hostapd.pid")" 2>/dev/null || true
+  fi
+  went_down=0
+  for _ in $(seq 1 30); do
+    cur=$(api GET /1.0/system/network)
+    c=$(echo "$cur" | jq -r --arg n "$wname" '.metadata.state.interfaces[$n].wireless.connected // false')
+    if [ "$c" != "true" ]; then went_down=1; break; fi
+    sleep 1
+  done
+  sleep 8
+  ip netns exec aptest hostapd -B -P "$RUN/hostapd.pid" "$RUN/hostapd.conf" >/dev/null 2>&1 || true
+  back=0
+  for _ in $(seq 1 90); do
+    cur=$(api GET /1.0/system/network)
+    c=$(echo "$cur" | jq -r --arg n "$wname" '.metadata.state.interfaces[$n].wireless.connected // false')
+    if [ "$c" = "true" ]; then back=1; break; fi
+    sleep 1
+  done
+  ip4=""
+  for _ in $(seq 1 30); do
+    ip4=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{print $4}' | head -n1)
+    [ -n "$ip4" ] && break
+    sleep 1
+  done
+  gw=$(ip -4 route show default dev "$dev" 2>/dev/null | awk '/default/ {print $3; exit}')
+  if [ "$went_down" = "1" ] && [ "$back" = "1" ] && [ -n "$ip4" ] && [ -n "$gw" ] && ping -c1 -W3 "$gw" >/dev/null 2>&1; then
+    res wifi_outage_recovery PASS "down=1 back=1 ip=$ip4 gw=$gw"
+  else
+    res wifi_outage_recovery FAIL "down=$went_down back=$back ip=${ip4:-none} gw=${gw:-none}"
+  fi
+  post=$(api GET /1.0/system/network)
+  wconn=$(echo "$post" | jq -r --arg n "$wname" '.metadata.state.interfaces[$n].wireless.connected // false')
+  if [ "$wconn" = "true" ]; then
+    res wifi_state_after_recovery PASS
+  else
+    res wifi_state_after_recovery FAIL "connected=$wconn"
+  fi
+fi
+
+# --- Incus guest networking test (container on incusbr0 NAT).
+if [ "$guest_test" = "true" ] && [ "$skip_full" != "true" ]; then
+  if incus network show incusbr0 >/dev/null 2>&1; then
+    res incus_incusbr0 PASS
+  else
+    res incus_incusbr0 FAIL
+  fi
+
+  incus delete -f testct >/dev/null 2>&1 || true
+  if incus launch images:alpine/3.21 testct >/dev/null 2>&1 || incus launch images:alpine/3.20 testct >/dev/null 2>&1; then
+    running=0
+    for _ in $(seq 1 120); do
+      s=$(incus list testct -f csv -c s 2>/dev/null || true)
+      if [ "$s" = "RUNNING" ]; then running=1; break; fi
+      sleep 1
+    done
+    if [ "$running" = "1" ]; then
+      res incus_container_running PASS
+    else
+      res incus_container_running FAIL "state=$s"
+    fi
+
+    cip=""
+    for _ in $(seq 1 60); do
+      cip=$(incus list testct -f json 2>/dev/null | jq -r '.[0].state.network.eth0.addresses[]? | select(.family=="inet" and .scope=="global") | .address' | head -n1)
+      [ -n "$cip" ] && break
+      sleep 1
+    done
+    if [ -n "$cip" ]; then
+      res guest_ipv4 PASS "addr=$cip"
+    else
+      res guest_ipv4 FAIL
+    fi
+
+    br_gw=$(incus network get incusbr0 ipv4.address 2>/dev/null | cut -d/ -f1)
+    if [ -n "$br_gw" ] && incus exec testct -- ping -c1 -W3 "$br_gw" >/dev/null 2>&1; then
+      res guest_gateway PASS "gw=$br_gw"
+    else
+      res guest_gateway FAIL "gw=${br_gw:-none}"
+    fi
+
+    if incus exec testct -- ping -c1 -W3 10.0.2.2 >/dev/null 2>&1; then
+      res guest_nat_outbound PASS "target=10.0.2.2"
+    else
+      res guest_nat_outbound FAIL "target=10.0.2.2"
+    fi
+
+    if incus exec testct -- nslookup deb.debian.org >/dev/null 2>&1; then
+      res guest_dns PASS
+    else
+      res guest_dns FAIL
+    fi
+
+    if incus exec testct -- wget -q -T 15 -O /dev/null http://deb.debian.org/debian/dists/trixie/Release >/dev/null 2>&1; then
+      res guest_outbound_http PASS
+    else
+      res guest_outbound_http FAIL
+    fi
+
+    incus delete -f testct >/dev/null 2>&1 || true
+  else
+    res incus_container_running FAIL "launch failed"
+    res guest_ipv4 FAIL "no container"
+    res guest_gateway FAIL "no container"
+    res guest_nat_outbound FAIL "no container"
+    res guest_dns FAIL "no container"
+    res guest_outbound_http FAIL "no container"
+  fi
+fi
+
+mark "BOOT_DONE $BOOT"
+
+# Diagnostics from the test-only AP simulator and wireless stack (helpful if a Wi-Fi check failed).
+if [ -f "$RUN/ap.log" ]; then
+  while IFS= read -r line; do mark "APLOG $line"; done < "$RUN/ap.log"
+fi
+mark "APSTATE $(systemctl is-active incusos-test-ap 2>/dev/null || true)"
+mark "IWCTL_DEVICES $(iwctl device list 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
+
+if [ "$BOOT" = "1" ] && [ "$reboot_once" = "true" ]; then
+  api POST /1.0/system/:reboot '{"next_boot_version":"current"}' >/dev/null
+  sleep 300
+  exit 0
+fi
+
+if [ "$poweroff" = "true" ] || [ -z "$poweroff" ]; then
+  mark "DONE $BOOT"
+  api POST /1.0/system/:poweroff '{}' >/dev/null
+  sleep 60
+fi

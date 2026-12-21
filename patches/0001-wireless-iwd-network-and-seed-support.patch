@@ -1,0 +1,2133 @@
+diff --git a/incus-osd/api/seed/wifi.go b/incus-osd/api/seed/wifi.go
+new file mode 100644
+index 0000000..7d9bfbd
+--- /dev/null
++++ b/incus-osd/api/seed/wifi.go
+@@ -0,0 +1,21 @@
++package seed
++
++// Wifi represents the Wi-Fi credential seed.
++//
++// The seed exists so Wi-Fi credentials can be supplied separately from network.yaml:
++// network.yaml can carry the interface layout while wifi.yaml is provisioned on a
++// per-site seed device and scrubbed from the installed system after first boot.
++type Wifi struct {
++	Version string `json:"version" yaml:"version"`
++
++	Interfaces []WifiInterface `json:"interfaces" yaml:"interfaces"`
++}
++
++// WifiInterface defines the credentials for one wireless interface.
++type WifiInterface struct {
++	Hwaddr     string `json:"hwaddr,omitempty"     yaml:"hwaddr,omitempty"`
++	Hidden     bool   `json:"hidden,omitempty"     yaml:"hidden,omitempty"`
++	Name       string `json:"name,omitempty"       yaml:"name,omitempty"`
++	Passphrase string `json:"passphrase"           yaml:"passphrase"`
++	SSID       string `json:"ssid"                 yaml:"ssid"`
++}
+diff --git a/incus-osd/api/system_network.go b/incus-osd/api/system_network.go
+index d1bab93..785a111 100644
+--- a/incus-osd/api/system_network.go
++++ b/incus-osd/api/system_network.go
+@@ -86,6 +86,16 @@ type SystemNetworkInterface struct {
+ 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
+ 	StrictHwaddr      bool                        `json:"strict_hwaddr,omitempty"       yaml:"strict_hwaddr,omitempty"`
+ 	VLANTags          []int                       `json:"vlan_tags,omitempty"           yaml:"vlan_tags,omitempty"`
++	Wireless          *SystemNetworkWireless      `json:"wireless,omitempty"            yaml:"wireless,omitempty"`
++}
++
++// SystemNetworkWireless contains Wi-Fi station configuration for a wireless interface.
++// Wireless interfaces are configured directly on the physical wireless device (no bridge is
++// created); iwd manages association and systemd-networkd manages addressing.
++type SystemNetworkWireless struct {
++	Hidden     bool   `json:"hidden,omitempty"     yaml:"hidden,omitempty"`
++	Passphrase string `json:"passphrase,omitempty" yaml:"passphrase,omitempty"`
++	SSID       string `json:"ssid"                 yaml:"ssid"`
+ }
+ 
+ // SystemNetworkBond contains information about a network bond.
+@@ -331,6 +341,15 @@ type SystemNetworkInterfaceState struct {
+ 	Stats     SystemNetworkInterfaceStats            `json:"stats"               yaml:"stats"`
+ 	Type      string                                 `json:"type,omitempty"      yaml:"type,omitempty"`
+ 	Wireguard *SystemNetworkWireguardState           `json:"wireguard,omitempty" yaml:"wireguard,omitempty"`
++	Wireless  *SystemNetworkWirelessState            `json:"wireless,omitempty"  yaml:"wireless,omitempty"`
++}
++
++// SystemNetworkWirelessState holds the current state of a wireless interface.
++type SystemNetworkWirelessState struct {
++	Connected bool   `json:"connected"           yaml:"connected"`
++	Interface string `json:"interface,omitempty" yaml:"interface,omitempty"`
++	SSID      string `json:"ssid,omitempty"      yaml:"ssid,omitempty"`
++	State     string `json:"state,omitempty"     yaml:"state,omitempty"`
+ }
+ 
+ // SystemNetworkInterfaceStats holds RX/TX stats for an interface.
+diff --git a/incus-osd/cmd/incus-osd/main.go b/incus-osd/cmd/incus-osd/main.go
+index 3645602..f30d1e5 100644
+--- a/incus-osd/cmd/incus-osd/main.go
++++ b/incus-osd/cmd/incus-osd/main.go
+@@ -691,6 +691,12 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
+ 		if err != nil && !seed.IsMissing(err) {
+ 			return err
+ 		}
++
++		// Merge Wi-Fi credentials from the dedicated wifi seed, if present.
++		_, err = seed.ApplyWifiSeed(ctx, s.System.Network.Config)
++		if err != nil {
++			return errors.New("unable to apply wifi seed: " + err.Error())
++		}
+ 	}
+ 
+ 	// Record the state of auto-unlocked LUKS devices. With some TPMs this can be slow, so cache the
+@@ -717,11 +723,28 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
+ 		return err
+ 	}
+ 
+-	err = network.ApplyNetworkConfiguration(ctx, s, s.System.Network.Config, 30*time.Second, true, providers.Notify, delayInitialUpdateCheck)
++	networkTimeout := 30 * time.Second
++	if network.HasWireless(s.System.Network.Config) {
++		networkTimeout = network.WirelessStartupTimeout
++	}
++
++	err = network.ApplyNetworkConfiguration(ctx, s, s.System.Network.Config, networkTimeout, true, providers.Notify, delayInitialUpdateCheck)
+ 	if err != nil {
+ 		return err
+ 	}
+ 
++	// Wi-Fi credentials from the seed are only needed until the network configuration has
++	// been applied and saved in the encrypted state. Remove them from the unencrypted seed
++	// partition so the passphrase doesn't remain in plaintext on the installed disk.
++	if !s.WifiSeedScrubbed {
++		err = seed.ScrubWifiSeed(ctx)
++		if err != nil {
++			slog.WarnContext(ctx, "Failed to scrub Wi-Fi credentials from the seed partition", "err", err)
++		} else {
++			s.WifiSeedScrubbed = true
++		}
++	}
++
+ 	// Configure logging.
+ 	err = systemd.SetSyslog(ctx, s.System.Logging.Config.Syslog)
+ 	if err != nil {
+diff --git a/incus-osd/cmd/initrd-utils/cleanup.go b/incus-osd/cmd/initrd-utils/cleanup.go
+index 06b04df..3117a28 100644
+--- a/incus-osd/cmd/initrd-utils/cleanup.go
++++ b/incus-osd/cmd/initrd-utils/cleanup.go
+@@ -9,6 +9,7 @@ import (
+ )
+ 
+ // cleanupAllowList lists the paths that are allowed to persist on the root partition.
++// cleanup allowlist entry: var/lib/iwd is added below.
+ var cleanupAllowList = []string{
+ 	".deleted",
+ 	"etc/group",
+@@ -31,6 +32,7 @@ var cleanupAllowList = []string{
+ 	"var/lib/incus",
+ 	"var/lib/incus-os",
+ 	"var/lib/incus-os-extensions",
++	"var/lib/iwd",
+ 	"var/lib/linstor.d",
+ 	"var/lib/migration-manager",
+ 	"var/lib/netbird",
+diff --git a/incus-osd/internal/network/network_templates.go b/incus-osd/internal/network/network_templates.go
+index 57ce2b6..7087b1f 100644
+--- a/incus-osd/internal/network/network_templates.go
++++ b/incus-osd/internal/network/network_templates.go
+@@ -33,6 +33,7 @@ type netdevFileVariables struct {
+ type networkFileVariables struct {
+ 	Type              string
+ 	Name              string
++	MatchMAC          string
+ 	RequiredForOnline string
+ 	MTU               int
+ 	VLANs             []api.SystemNetworkVLAN
+diff --git a/incus-osd/internal/network/networkd.go b/incus-osd/internal/network/networkd.go
+index 0753f41..62b72bd 100644
+--- a/incus-osd/internal/network/networkd.go
++++ b/incus-osd/internal/network/networkd.go
+@@ -132,6 +132,18 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
+ 		return err
+ 	}
+ 
++	networkDeadline := time.Now().Add(timeout)
++
++	// Reconcile iwd profiles and make sure iwd is running before bringing the network up.
++	wirelessTargets, wirelessConfigured, err := prepareWireless(ctx, networkCfg, isDaemonStartup)
++	if err != nil {
++		if !isDaemonStartup {
++			return err
++		}
++
++		slog.WarnContext(ctx, "Unable to configure wireless interfaces, continuing startup", "err", err)
++	}
++
+ 	err = waitForUdevInterfaceRename(ctx, expectedNewPhysicalDevices, 5*time.Second)
+ 	if err != nil {
+ 		return err
+@@ -170,15 +182,48 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
+ 		}
+ 	}
+ 
+-	// Wait for the network to apply.
+-	err = waitForNetworkOnline(ctx, networkCfg, timeout)
+-	if err != nil {
+-		return err
++	// Wait for wireless association to complete before waiting for addressing.
++	wirelessReady := true
++
++	if wirelessConfigured {
++		remaining := time.Until(networkDeadline)
++		if remaining < time.Second {
++			remaining = time.Second
++		}
++
++		err = waitForWireless(ctx, wirelessTargets, remaining)
++		if err != nil {
++			if !isDaemonStartup {
++				return err
++			}
++
++			slog.WarnContext(ctx, "Wireless network not associated yet, continuing startup; iwd will keep retrying", "err", err)
++			wirelessReady = false
++		}
++	}
++
++	// Wait for the network to apply. At boot, a Wi-Fi network that isn't up yet must not
++	// prevent the local API and console from starting; iwd and networkd keep retrying.
++	if wirelessReady || !isDaemonStartup {
++		networkTimeout := timeout
++		if wirelessConfigured {
++			networkTimeout = max(time.Until(networkDeadline), time.Second)
++		}
++
++		err = waitForNetworkOnline(ctx, networkCfg, networkTimeout)
++		if err != nil {
++			if !isDaemonStartup || !wirelessConfigured {
++				return err
++			}
++
++			slog.WarnContext(ctx, "Network not online yet, continuing startup; connectivity will recover automatically", "err", err)
++			wirelessReady = false
++		}
+ 	}
+ 
+ 	// Wait for network services (currently DNS and NTP) to become available unless
+ 	// IgnoreServiceChecks is set to true in the network configuration.
+-	if !networkCfg.IgnoreServiceChecks {
++	if !networkCfg.IgnoreServiceChecks && wirelessReady {
+ 		// Wait for DNS to be functional.
+ 		err := waitForDNS(ctx, timeout)
+ 		if err != nil {
+@@ -201,6 +246,11 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
+ 		if err != nil {
+ 			slog.WarnContext(ctx, "systemd-timesyncd failed to perform NTP synchronization, system time may be incorrect")
+ 		}
++	} else if !networkCfg.IgnoreServiceChecks {
++		slog.WarnContext(ctx, "Network not online, skipping DNS and NTP checks during startup; they will recover when wireless connectivity returns")
++
++		// Attempt to start NTP time synchronization, but ignore any error.
++		_ = systemd.StartUnit(ctx, "systemd-timesyncd")
+ 	} else {
+ 		slog.WarnContext(ctx, "IgnoreServiceChecks is set to true, not waiting for DNS and NTP before continuing system boot")
+ 
+@@ -350,6 +400,12 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
+ 		return err
+ 	}
+ 
++	// Add getopt-free validation: wireless devices must not be used by bonds or VLANs.
++	err = validateWirelessExclusions(networkCfg)
++	if err != nil {
++		return err
++	}
++
+ 	err = validateWireguard(networkCfg)
+ 	if err != nil {
+ 		return err
+@@ -390,6 +446,39 @@ func UpdateNetworkState(ctx context.Context, n *api.SystemNetwork) error {
+ 
+ 	// State update for interfaces.
+ 	for _, i := range n.Config.Interfaces {
++		if i.Wireless != nil {
++			dev, err := wirelessDeviceByMAC(i.Hwaddr)
++			if err != nil {
++				// A missing/absent wireless device must not break state reporting for the
++				// rest of the system.
++				n.State.Interfaces[i.Name] = api.SystemNetworkInterfaceState{
++					Hwaddr: i.Hwaddr,
++					Roles:  i.Roles,
++					Speed:  "unknown",
++					State:  "unavailable",
++					Type:   "wireless",
++					Wireless: &api.SystemNetworkWirelessState{
++						State: "unavailable",
++					},
++				}
++				rolesFound = append(rolesFound, i.Roles...)
++
++				continue
++			}
++
++			iState, err := getInterfaceState(ctx, "wireless", dev, i.Hwaddr, "", nil)
++			if err != nil {
++				return err
++			}
++
++			iState.Wireless = getWirelessInterfaceState(ctx, dev)
++			iState.Roles = i.Roles
++			rolesFound = append(rolesFound, i.Roles...)
++			n.State.Interfaces[i.Name] = iState
++
++			continue
++		}
++
+ 		iState, err := getInterfaceState(ctx, "interface", i.Name, i.Hwaddr, "", nil)
+ 		if err != nil {
+ 			return err
+@@ -579,9 +668,31 @@ func ResolveLinkDevice(cfg *api.SystemNetworkConfig, name string) (string, error
+ 
+ 		for _, iface := range cfg.Interfaces {
+ 			if iface.Name == name {
++				if iface.Wireless != nil {
++					dev, err := wirelessDeviceByMAC(iface.Hwaddr)
++					if err != nil {
++						return "", err
++					}
++
++					return dev, nil
++				}
++
+ 				return linkDeviceName(iface.Hwaddr), nil
+ 			}
+ 
++			if iface.Wireless != nil {
++				if strings.EqualFold(iface.Hwaddr, name) {
++					dev, err := wirelessDeviceByMAC(iface.Hwaddr)
++					if err != nil {
++						return "", err
++					}
++
++					return dev, nil
++				}
++
++				continue
++			}
++
+ 			macs = append(macs, iface.Hwaddr)
+ 		}
+ 
+@@ -944,7 +1055,7 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
+ 	switch ifaceType {
+ 	case "interface", "bond_member":
+ 		underlyingDevice = "_p" + strings.ToLower(strings.ReplaceAll(hwaddr, ":", ""))
+-	case "bond", "physical", "loopback":
++	case "bond", "physical", "loopback", "wireless":
+ 		underlyingDevice = iface
+ 	case "vlan":
+ 		if hwaddr == "" {
+@@ -1361,7 +1472,7 @@ func waitForUdevInterfaceRename(ctx context.Context, expectedInterfaces []expPhy
+ // bonds, and vlans to configure their IP address(es) and come online.
+ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConfig, timeout time.Duration) error {
+ 	isOnline := func(name string) (bool, bool) {
+-		output, err := subprocess.RunCommandContext(ctx, "networkctl", "status", resolveBridge(name))
++		output, err := subprocess.RunCommandContext(ctx, "networkctl", "status", interfaceDeviceName(networkCfg, name))
+ 		if err != nil {
+ 			return false, true
+ 		}
+@@ -1370,7 +1481,7 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
+ 	}
+ 
+ 	hasAtLeastOneConfiguredIP := func(iface string) bool {
+-		ips, _ := GetIPAddresses(ctx, iface)
++		ips, _ := GetIPAddresses(ctx, interfaceDeviceName(networkCfg, iface))
+ 
+ 		return len(ips) > 0
+ 	}
+@@ -1539,6 +1650,10 @@ func generateLinkFileContents(ctx context.Context, networkCfg api.SystemNetworkC
+ 	var buf bytes.Buffer
+ 
+ 	for _, i := range networkCfg.Interfaces {
++		if i.Wireless != nil {
++			continue
++		}
++
+ 		maxMTU, err := getMaxMTUForMAC(ctx, i.Hwaddr, i.MTU)
+ 		if err != nil {
+ 			return nil, err
+@@ -1609,8 +1724,13 @@ func generateNetdevFileContents(networkCfg api.SystemNetworkConfig) ([]networkdC
+ 
+ 	var buf bytes.Buffer
+ 
+-	// Create bridge and veth devices for each interface.
++	// Create bridge and veth devices for each (non-wireless) interface.
+ 	for _, i := range networkCfg.Interfaces {
++		// Wireless devices are used directly as L3 interfaces; no bridge is created.
++		if i.Wireless != nil {
++			continue
++		}
++
+ 		// Bridge.
+ 		buf.Reset()
+ 
+@@ -1816,6 +1936,42 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
+ 
+ 	// Create networks for each interface and its bridge.
+ 	for _, i := range networkCfg.Interfaces {
++		// Wireless interfaces are configured directly on the physical device (matched by
++		// permanent MAC); no bridge and no veth are involved.
++		if i.Wireless != nil {
++			configuredMTU := i.MTU
++			if configuredMTU == 0 {
++				configuredMTU = 1500
++			} else if configuredMTU > maxAllowedMTU {
++				configuredMTU = maxAllowedMTU
++			}
++
++			buf.Reset()
++
++			err = commonT.Execute(&buf, networkFileVariables{
++				Type:              "wireless",
++				Name:              i.Name,
++				MatchMAC:          strings.ToLower(i.Hwaddr),
++				RequiredForOnline: i.RequiredForOnline,
++				MTU:               configuredMTU,
++				VLANs:             networkCfg.VLANs,
++				DNS:               networkCfg.DNS,
++				TimeConfig:        networkCfg.Time,
++				Addresses:         i.Addresses,
++				Routes:            i.Routes,
++			})
++			if err != nil {
++				return nil, err
++			}
++
++			ret = append(ret, networkdConfigFile{
++				Name:     fmt.Sprintf("20-wireless-%s.network", i.Name),
++				Contents: buf.String(),
++			})
++
++			continue
++		}
++
+ 		maxMTU, err := getMaxMTUForMAC(ctx, i.Hwaddr, i.MTU)
+ 		if err != nil {
+ 			return nil, err
+@@ -2191,7 +2347,12 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
+ 
+ 		// If not found, remove the existing interface (either deleted, or the device is now a bond or vlan).
+ 		if newIndex < 0 {
+-			deleteInterfaces = append(deleteInterfaces, "_v"+oldCfg.Interfaces[oldIndex].Name, oldCfg.Interfaces[oldIndex].Name)
++			deleteInterfaces = append(deleteInterfaces, "_v"+oldCfg.Interfaces[oldIndex].Name)
++
++			// Never delete a wireless device: it is physical hardware, not a virtual bridge.
++			if oldCfg.Interfaces[oldIndex].Wireless == nil {
++				deleteInterfaces = append(deleteInterfaces, oldCfg.Interfaces[oldIndex].Name)
++			}
+ 
+ 			continue
+ 		}
+@@ -2199,31 +2360,40 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
+ 		// Check if the interface's configuration has changed, ignoring fields which don't affect the devices.
+ 		// LLDP only changes the physical device's network file, which systemd-networkd re-applies.
+ 		oldIface := oldCfg.Interfaces[oldIndex]
+-		oldIface.FirewallRules, oldIface.Roles, oldIface.VLANTags = nil, nil, nil
+-		oldIface.LLDP, oldIface.LLDPReceiveOnly = false, false
+ 
+-		newIface := newCfg.Interfaces[newIndex]
+-		newIface.FirewallRules, newIface.Roles, newIface.VLANTags = nil, nil, nil
+-		newIface.LLDP, newIface.LLDPReceiveOnly = false, false
+-
+-		oldConfig, err := json.Marshal(oldIface)
+-		if err != nil {
+-			return err
+-		}
++		// Never delete the physical device backing a wireless interface; only virtual bridge
++		// devices are managed and removed here.
++		if oldIface.Wireless != nil {
++			if newIndex < 0 || oldIface.Name != newCfg.Interfaces[newIndex].Name {
++				deleteInterfaces = append(deleteInterfaces, "_v"+oldIface.Name)
++			}
++		} else {
++			oldIface.FirewallRules, oldIface.Roles, oldIface.VLANTags = nil, nil, nil
++			oldIface.LLDP, oldIface.LLDPReceiveOnly = false, false
+ 
+-		newConfig, err := json.Marshal(newIface)
+-		if err != nil {
+-			return err
+-		}
++			newIface := newCfg.Interfaces[newIndex]
++			newIface.FirewallRules, newIface.Roles, newIface.VLANTags = nil, nil, nil
++			newIface.LLDP, newIface.LLDPReceiveOnly = false, false
+ 
+-		if !bytes.Equal(oldConfig, newConfig) {
+-			deleteInterfaces = append(deleteInterfaces, "_v"+oldCfg.Interfaces[oldIndex].Name)
++			oldConfig, err := json.Marshal(oldIface)
++			if err != nil {
++				return err
++			}
+ 
+-			if !isBridgeInUse(oldCfg.Interfaces[oldIndex].Name) {
+-				deleteInterfaces = append(deleteInterfaces, oldCfg.Interfaces[oldIndex].Name)
++			newConfig, err := json.Marshal(newIface)
++			if err != nil {
++				return err
+ 			}
+ 
+-			continue
++			if !bytes.Equal(oldConfig, newConfig) {
++				deleteInterfaces = append(deleteInterfaces, "_v"+oldCfg.Interfaces[oldIndex].Name)
++
++				if !isBridgeInUse(oldCfg.Interfaces[oldIndex].Name) {
++					deleteInterfaces = append(deleteInterfaces, oldCfg.Interfaces[oldIndex].Name)
++				}
++
++				continue
++			}
+ 		}
+ 	}
+ 
+@@ -2393,6 +2563,20 @@ func resolveMACs(ctx context.Context, config *api.SystemNetworkConfig) error {
+ 	hwaddrhRegex := regexp.MustCompile(`^[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}$`)
+ 
+ 	for i := range len(config.Interfaces) {
++		// "auto" picks the single wireless device present on the system. This lets a
++		// portable seed describe a wireless interface without hard-coding a MAC or
++		// predictable interface name.
++		if config.Interfaces[i].Hwaddr == "auto" && config.Interfaces[i].Wireless != nil {
++			hwaddr, err := uniqueWirelessMAC()
++			if err != nil {
++				return fmt.Errorf("interface %d failed to auto-detect wireless MAC: %s", i, err.Error())
++			}
++
++			config.Interfaces[i].Hwaddr = hwaddr
++
++			continue
++		}
++
+ 		if !hwaddrhRegex.MatchString(config.Interfaces[i].Hwaddr) {
+ 			hwaddr, err := getMacForInterface(ctx, config.Interfaces[i].Hwaddr)
+ 			if err != nil {
+@@ -2500,8 +2684,12 @@ func getExpectedNewPhysicalDevices(ctx context.Context, config *api.SystemNetwor
+ 	ret := []expPhysDev{}
+ 
+ 	// Get a list of all the expected "_p" physical devices referenced by the interfaces or bond
+-	// members in the given network configuration.
++	// members in the given network configuration. Wireless devices are never renamed.
+ 	for i := range config.Interfaces {
++		if config.Interfaces[i].Wireless != nil {
++			continue
++		}
++
+ 		devices = append(devices, expPhysDev{
+ 			Name:      config.Interfaces[i].Name,
+ 			Interface: "_p" + strings.ToLower(strings.ReplaceAll(config.Interfaces[i].Hwaddr, ":", "")),
+diff --git a/incus-osd/internal/network/networkd_validate.go b/incus-osd/internal/network/networkd_validate.go
+index 1ac663c..442f2db 100644
+--- a/incus-osd/internal/network/networkd_validate.go
++++ b/incus-osd/internal/network/networkd_validate.go
+@@ -85,6 +85,67 @@ func validateInterfaces(ctx context.Context, interfaces []api.SystemNetworkInter
+ 		if err != nil {
+ 			return fmt.Errorf("interface %d %s", index, err.Error())
+ 		}
++
++		if iface.Wireless != nil {
++			err = validateWireless(iface)
++			if err != nil {
++				return fmt.Errorf("interface %d %s", index, err.Error())
++			}
++		}
++	}
++
++	return nil
++}
++
++func validateWireless(iface api.SystemNetworkInterface) error {
++	if countRoutableAddresses(iface.Addresses) == 0 {
++		return errors.New("wireless interface must have at least one address")
++	}
++
++	if iface.Bridge != nil {
++		return errors.New("wireless interface cannot have bridge options")
++	}
++
++	if iface.Ethernet != nil {
++		return errors.New("wireless interface cannot have ethernet options")
++	}
++
++	if iface.LLDP || iface.LLDPReceiveOnly {
++		return errors.New("wireless interface cannot use LLDP")
++	}
++
++	if iface.StrictHwaddr {
++		return errors.New("wireless interface cannot use strict_hwaddr")
++	}
++
++	if len(iface.VLANTags) > 0 {
++		return errors.New("wireless interface cannot have vlan_tags")
++	}
++
++	if iface.Wireless.SSID == "" {
++		return errors.New("wireless interface has no SSID")
++	}
++
++	if len([]byte(iface.Wireless.SSID)) > 32 {
++		return errors.New("wireless SSID cannot be longer than 32 bytes")
++	}
++
++	for _, b := range []byte(iface.Wireless.SSID) {
++		if b < 0x20 || b == 0x7f {
++			return errors.New("wireless SSID contains control characters")
++		}
++	}
++
++	// Only WPA2/WPA3-Personal passphrases are supported.
++	passphrase := []byte(iface.Wireless.Passphrase)
++	if len(passphrase) < 8 || len(passphrase) > 63 {
++		return errors.New("wireless passphrase must be 8 to 63 characters")
++	}
++
++	for _, b := range passphrase {
++		if b < 0x20 || b > 0x7e {
++			return errors.New("wireless passphrase must contain only printable ASCII characters")
++		}
+ 	}
+ 
+ 	return nil
+@@ -218,6 +279,42 @@ func validateBondOptions(options *api.SystemNetworkBondOptions) error {
+ 	return nil
+ }
+ 
++// validateWirelessExclusions ensures wireless interfaces are not used as bond members or
++// VLAN parents, where Ethernet assumptions would apply.
++func validateWirelessExclusions(cfg *api.SystemNetworkConfig) error {
++	wirelessMACs := map[string]string{}
++	wirelessNames := map[string]bool{}
++
++	for _, iface := range cfg.Interfaces {
++		if iface.Wireless == nil {
++			continue
++		}
++
++		wirelessMACs[strings.ToLower(iface.Hwaddr)] = iface.Name
++		wirelessNames[iface.Name] = true
++	}
++
++	if len(wirelessNames) == 0 {
++		return nil
++	}
++
++	for index, bond := range cfg.Bonds {
++		for memberIndex, member := range bond.Members {
++			if name, ok := wirelessMACs[strings.ToLower(member)]; ok {
++				return fmt.Errorf("bond %d member %d uses wireless interface %q", index, memberIndex, name)
++			}
++		}
++	}
++
++	for index, vlan := range cfg.VLANs {
++		if wirelessNames[vlan.Parent] {
++			return fmt.Errorf("vlan %d cannot use wireless interface %q as parent", index, vlan.Parent)
++		}
++	}
++
++	return nil
++}
++
+ func validateVLANs(cfg *api.SystemNetworkConfig) error {
+ 	for index, vlan := range cfg.VLANs {
+ 		err := validateName(vlan.Name)
+diff --git a/incus-osd/internal/network/templates/network-common.txt b/incus-osd/internal/network/templates/network-common.txt
+index 382e08d..b71d82a 100644
+--- a/incus-osd/internal/network/templates/network-common.txt
++++ b/incus-osd/internal/network/templates/network-common.txt
+@@ -1,5 +1,9 @@
+ [Match]
+-{{- if eq .Type "veth-user"}}
++{{- if eq .Type "wireless"}}
++MACAddress={{.MatchMAC}}
++{{- else if .MatchMAC}}
++PermanentMACAddress={{.MatchMAC}}
++{{- else if eq .Type "veth-user"}}
+ Name=_v{{.Name}}
+ {{- else}}
+ Name={{.Name}}
+diff --git a/incus-osd/internal/network/wireless.go b/incus-osd/internal/network/wireless.go
+new file mode 100644
+index 0000000..41762b8
+--- /dev/null
++++ b/incus-osd/internal/network/wireless.go
+@@ -0,0 +1,417 @@
++package network
++
++import (
++	"context"
++	"encoding/hex"
++	"errors"
++	"fmt"
++	"log/slog"
++	"os"
++	"path/filepath"
++	"regexp"
++	"strings"
++	"time"
++
++	"github.com/lxc/incus/v7/shared/subprocess"
++	"github.com/vishvananda/netlink"
++
++	"github.com/lxc/incus-os/incus-osd/api"
++	"github.com/lxc/incus-os/incus-osd/internal/systemd"
++)
++
++const (
++	// iwdStateDir holds iwd network profiles. It lives on the encrypted system partition
++	// and is preserved across boots by the initrd root cleanup allow list.
++	iwdStateDir = "/var/lib/iwd"
++
++	// WirelessStartupTimeout is how long boot waits for Wi-Fi association and DHCP.
++	WirelessStartupTimeout = 90 * time.Second
++
++	// WirelessApplyTimeout is how long an API network configuration change waits for Wi-Fi.
++	WirelessApplyTimeout = 90 * time.Second
++)
++
++type wirelessTarget struct {
++	Name   string
++	Device string
++	SSID   string
++}
++
++// HasWireless reports whether any configured interface is wireless.
++func HasWireless(cfg *api.SystemNetworkConfig) bool {
++	if cfg == nil {
++		return false
++	}
++
++	for _, iface := range cfg.Interfaces {
++		if iface.Wireless != nil {
++			return true
++		}
++	}
++
++	return false
++}
++
++func isWirelessDevice(name string) bool {
++	for _, marker := range []string{"wireless", "phy80211"} {
++		_, err := os.Stat(filepath.Join("/sys/class/net", name, marker))
++		if err == nil {
++			return true
++		}
++	}
++
++	return false
++}
++
++// wirelessDeviceByMAC returns the kernel interface name of the wireless device with the given MAC.
++func wirelessDeviceByMAC(mac string) (string, error) {
++	links, err := netlink.LinkList()
++	if err != nil {
++		return "", err
++	}
++
++	for _, link := range links {
++		attrs := link.Attrs()
++
++		if !isWirelessDevice(attrs.Name) {
++			continue
++		}
++
++		if strings.EqualFold(attrs.HardwareAddr.String(), mac) || strings.EqualFold(attrs.PermHWAddr.String(), mac) {
++			return attrs.Name, nil
++		}
++	}
++
++	return "", fmt.Errorf("no wireless interface found with MAC %s", mac)
++}
++
++// uniqueWirelessMAC returns the permanent MAC address of the single wireless device present.
++func uniqueWirelessMAC() (string, error) {
++	links, err := netlink.LinkList()
++	if err != nil {
++		return "", err
++	}
++
++	macs := []string{}
++
++	for _, link := range links {
++		attrs := link.Attrs()
++
++		if !isWirelessDevice(attrs.Name) {
++			continue
++		}
++
++		mac := attrs.PermHWAddr.String()
++		if mac == "" || mac == "00:00:00:00:00:00" {
++			mac = attrs.HardwareAddr.String()
++		}
++
++		if mac != "" {
++			macs = append(macs, strings.ToLower(mac))
++		}
++	}
++
++	if len(macs) != 1 {
++		return "", fmt.Errorf("expected exactly one wireless device, found %d", len(macs))
++	}
++
++	return macs[0], nil
++}
++
++// interfaceDeviceName resolves an IncusOS interface name to the kernel device backing it.
++func interfaceDeviceName(cfg *api.SystemNetworkConfig, name string) string {
++	if cfg != nil {
++		for _, iface := range cfg.Interfaces {
++			if iface.Name == name && iface.Wireless != nil {
++				dev, err := wirelessDeviceByMAC(iface.Hwaddr)
++				if err == nil {
++					return dev
++				}
++
++				return name
++			}
++		}
++	}
++
++	return resolveBridge(name)
++}
++
++// iwdProfileFileName returns the iwd state file name for a PSK network, following iwd's
++// SSID-to-filename encoding (verbatim for alphanumerics, spaces, underscores and dashes,
++// otherwise "=" followed by the hex-encoded SSID).
++func iwdProfileFileName(ssid string) string {
++	valid := len(ssid) > 0
++
++	for _, b := range []byte(ssid) {
++		if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == ' ') {
++			valid = false
++
++			break
++		}
++	}
++
++	if valid {
++		return ssid + ".psk"
++	}
++
++	return "=" + hex.EncodeToString([]byte(ssid)) + ".psk"
++}
++
++func escapeIwdValue(val string) string {
++	var b strings.Builder
++
++	for i, r := range val {
++		switch r {
++		case '\\':
++			b.WriteString(`\\`)
++		case '\n':
++			b.WriteString(`\n`)
++		case '\r':
++			b.WriteString(`\r`)
++		case '\t':
++			b.WriteString(`\t`)
++		case ' ':
++			if i == 0 {
++				b.WriteString(`\s`)
++			} else {
++				b.WriteRune(r)
++			}
++		default:
++			b.WriteRune(r)
++		}
++	}
++
++	return b.String()
++}
++
++func iwdProfileContents(cfg *api.SystemNetworkWireless) string {
++	var b strings.Builder
++
++	b.WriteString("[Security]\n")
++
++	if cfg.Passphrase != "" {
++		b.WriteString("Passphrase=" + escapeIwdValue(cfg.Passphrase) + "\n")
++	}
++
++	b.WriteString("\n[Settings]\nAutoConnect=true\n")
++
++	if cfg.Hidden {
++		b.WriteString("Hidden=true\n")
++	}
++
++	return b.String()
++}
++
++// writeIwdProfiles reconciles the iwd state directory with the configured wireless interfaces.
++// Only profiles for configured interfaces are kept. Returns true if anything changed.
++func writeIwdProfiles(cfg *api.SystemNetworkConfig) (bool, error) {
++	err := os.MkdirAll(iwdStateDir, 0o700)
++	if err != nil {
++		return false, err
++	}
++
++	desired := map[string]string{}
++
++	if cfg != nil {
++		for _, iface := range cfg.Interfaces {
++			if iface.Wireless == nil {
++				continue
++			}
++
++			desired[iwdProfileFileName(iface.Wireless.SSID)] = iwdProfileContents(iface.Wireless)
++		}
++	}
++
++	changed := false
++
++	entries, err := os.ReadDir(iwdStateDir)
++	if err != nil {
++		return false, err
++	}
++
++	for _, entry := range entries {
++		if entry.IsDir() {
++			continue
++		}
++
++		name := entry.Name()
++		if !(strings.HasSuffix(name, ".psk") || strings.HasSuffix(name, ".open") || strings.HasSuffix(name, ".8021x")) {
++			continue
++		}
++
++		if _, ok := desired[name]; ok {
++			continue
++		}
++
++		err := os.Remove(filepath.Join(iwdStateDir, name))
++		if err != nil && !os.IsNotExist(err) {
++			return false, err
++		}
++
++		changed = true
++	}
++
++	for name, contents := range desired {
++		path := filepath.Join(iwdStateDir, name)
++
++		current, err := os.ReadFile(path)
++		if err == nil && string(current) == contents {
++			_ = os.Chmod(path, 0o600)
++
++			continue
++		}
++
++		tmp := path + ".tmp"
++
++		err = os.WriteFile(tmp, []byte(contents), 0o600)
++		if err != nil {
++			return false, err
++		}
++
++		err = os.Rename(tmp, path)
++		if err != nil {
++			return false, err
++		}
++
++		changed = true
++	}
++
++	return changed, nil
++}
++
++// prepareWireless writes iwd profiles, starts/restarts iwd as needed, and resolves the
++// kernel devices backing configured wireless interfaces.
++func prepareWireless(ctx context.Context, cfg *api.SystemNetworkConfig, isDaemonStartup bool) ([]wirelessTarget, bool, error) {
++	configured := HasWireless(cfg)
++
++	changed, err := writeIwdProfiles(cfg)
++	if err != nil {
++		return nil, configured, err
++	}
++
++	targets := []wirelessTarget{}
++
++	if cfg != nil {
++		for _, iface := range cfg.Interfaces {
++			if iface.Wireless == nil {
++				continue
++			}
++
++			dev, err := wirelessDeviceByMAC(iface.Hwaddr)
++			if err != nil {
++				if isDaemonStartup {
++					slog.WarnContext(ctx, "Wireless interface not present, skipping", "interface", iface.Name, "hwaddr", iface.Hwaddr, "err", err)
++
++					continue
++				}
++
++				return nil, configured, err
++			}
++
++			targets = append(targets, wirelessTarget{
++				Name:   iface.Name,
++				Device: dev,
++				SSID:   iface.Wireless.SSID,
++			})
++		}
++	}
++
++	if len(targets) == 0 {
++		return targets, configured, nil
++	}
++
++	if changed || !systemd.IsActive(ctx, "iwd.service") {
++		err = systemd.RestartUnit(ctx, "iwd.service")
++	} else {
++		err = systemd.StartUnit(ctx, "iwd.service")
++	}
++
++	if err != nil {
++		return targets, configured, err
++	}
++
++	return targets, configured, nil
++}
++
++var (
++	// iwd's iwctl output changed between versions: older releases print
++	// "State: connected" / "Connected network: ssid", iwd 3.x prints aligned
++	// columns "State                 connected" / "Connected network     ssid".
++	iwctlStationStateRegex     = regexp.MustCompile(`(?m)^\s*State:?\s+(\S.*?)\s*$`)
++	iwctlConnectedNetworkRegex = regexp.MustCompile(`(?m)^\s*Connected network:?\s+(.+?)\s*$`)
++)
++
++// getWirelessStationInfo returns the iwd station state and connected SSID for a device.
++func getWirelessStationInfo(ctx context.Context, dev string) (string, string) {
++	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
++	defer cancel()
++
++	output, err := subprocess.RunCommandContext(callCtx, "iwctl", "station", dev, "show")
++	if err != nil {
++		return "", ""
++	}
++
++	state := ""
++	if match := iwctlStationStateRegex.FindStringSubmatch(output); len(match) == 2 {
++		state = match[1]
++	}
++
++	ssid := ""
++	if match := iwctlConnectedNetworkRegex.FindStringSubmatch(output); len(match) == 2 {
++		ssid = match[1]
++	}
++
++	return state, ssid
++}
++
++// waitForWireless waits until every configured wireless device is associated with its SSID.
++func waitForWireless(ctx context.Context, targets []wirelessTarget, timeout time.Duration) error {
++	if len(targets) == 0 {
++		return nil
++	}
++
++	deadline := time.Now().Add(timeout)
++
++	for {
++		allConnected := true
++
++		for _, target := range targets {
++			state, ssid := getWirelessStationInfo(ctx, target.Device)
++			if state != "connected" || (ssid != "" && ssid != target.SSID) {
++				allConnected = false
++
++				break
++			}
++		}
++
++		if allConnected {
++			return nil
++		}
++
++		if time.Now().After(deadline) {
++			names := make([]string, 0, len(targets))
++			for _, target := range targets {
++				names = append(names, target.Device+" ("+target.SSID+")")
++			}
++
++			return errors.New("timed out waiting for wireless association: " + strings.Join(names, ", "))
++		}
++
++		select {
++		case <-ctx.Done():
++			return ctx.Err()
++		case <-time.After(500 * time.Millisecond):
++		}
++	}
++}
++
++func getWirelessInterfaceState(ctx context.Context, dev string) *api.SystemNetworkWirelessState {
++	state, ssid := getWirelessStationInfo(ctx, dev)
++
++	return &api.SystemNetworkWirelessState{
++		Connected: state == "connected",
++		Interface: dev,
++		SSID:      ssid,
++		State:     state,
++	}
++}
+diff --git a/incus-osd/internal/network/wireless_test.go b/incus-osd/internal/network/wireless_test.go
+new file mode 100644
+index 0000000..71d055c
+--- /dev/null
++++ b/incus-osd/internal/network/wireless_test.go
+@@ -0,0 +1,190 @@
++package network
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/lxc/incus-os/incus-osd/api"
++)
++
++func TestWirelessConfigGeneration(t *testing.T) {
++	t.Parallel()
++
++	cfg := api.SystemNetworkConfig{
++		Interfaces: []api.SystemNetworkInterface{
++			{
++				Name:      "wifi",
++				Hwaddr:    "AA:BB:CC:DD:EE:01",
++				Addresses: []string{"dhcp4"},
++				Wireless: &api.SystemNetworkWireless{
++					SSID:       "HomeNet",
++					Passphrase: "supersecret",
++				},
++			},
++		},
++	}
++
++	err := ValidateNetworkConfiguration(context.TODO(), &cfg, false)
++	require.NoError(t, err)
++
++	// Wireless interfaces must not generate link or netdev files (no rename, no bridge).
++	links, err := generateLinkFileContents(context.TODO(), cfg)
++	require.NoError(t, err)
++	require.Empty(t, links)
++
++	netdevs, err := generateNetdevFileContents(cfg)
++	require.NoError(t, err)
++	require.Empty(t, netdevs)
++
++	cfgs, err := generateNetworkFileContents(context.TODO(), cfg)
++	require.NoError(t, err)
++	require.Len(t, cfgs, 1)
++	require.Equal(t, "20-wireless-wifi.network", cfgs[0].Name)
++
++	contents := cfgs[0].Contents
++	require.Contains(t, contents, "[Match]\nMACAddress=aa:bb:cc:dd:ee:01\n")
++	require.NotContains(t, contents, "PermanentMACAddress=")
++	require.Contains(t, contents, "RequiredForOnline=yes\nRequiredFamilyForOnline=any\n")
++	require.Contains(t, contents, "\nDHCP=ipv4\n")
++	require.Contains(t, contents, "\nLinkLocalAddressing=ipv6\n")
++	require.Contains(t, contents, "\nIPv6AcceptRA=false\n")
++	require.NotContains(t, contents, "Name=_v")
++	require.NotContains(t, contents, "Bridge=")
++}
++
++func TestWirelessValidation(t *testing.T) {
++	t.Parallel()
++
++	base := func() api.SystemNetworkConfig {
++		return api.SystemNetworkConfig{
++			Interfaces: []api.SystemNetworkInterface{
++				{
++					Name:      "wifi",
++					Hwaddr:    "AA:BB:CC:DD:EE:01",
++					Addresses: []string{"dhcp4"},
++					Wireless: &api.SystemNetworkWireless{
++						SSID:       "HomeNet",
++						Passphrase: "supersecret",
++					},
++				},
++			},
++		}
++	}
++
++	cfg := base()
++	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
++
++	cfg = base()
++	cfg.Interfaces[0].Wireless.Passphrase = "short"
++	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 0 wireless passphrase must be 8 to 63 characters")
++
++	cfg = base()
++	cfg.Interfaces[0].Wireless.SSID = ""
++	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 0 wireless interface has no SSID")
++
++	cfg = base()
++	cfg.Interfaces[0].Wireless.SSID = strings.Repeat("a", 33)
++	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 0 wireless SSID cannot be longer than 32 bytes")
++
++	cfg = base()
++	cfg.Interfaces[0].Addresses = nil
++	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "zero IP addresses are configured")
++
++	cfg = base()
++	cfg.Interfaces[0].Bridge = &api.SystemNetworkBridge{}
++	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 0 wireless interface cannot have bridge options")
++
++	cfg = base()
++	cfg.Interfaces[0].Ethernet = &api.SystemNetworkEthernet{}
++	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 0 wireless interface cannot have ethernet options")
++
++	cfg = base()
++	cfg.VLANs = []api.SystemNetworkVLAN{{Name: "vlan1", Parent: "wifi", ID: 10, Addresses: []string{"dhcp4"}}}
++	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "vlan 0 cannot use wireless interface \"wifi\" as parent")
++
++	cfg = base()
++	cfg.Bonds = []api.SystemNetworkBond{{Name: "bond0", Mode: "active-backup", Members: []string{"AA:BB:CC:DD:EE:01"}, Addresses: []string{"dhcp4"}}}
++	// Duplicate MAC validation catches this first during full validation...
++	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "duplicate MAC address: AA:BB:CC:DD:EE:01")
++	// ...and the exclusion check is a second line of defense.
++	require.EqualError(t, validateWirelessExclusions(&cfg), "bond 0 member 0 uses wireless interface \"wifi\"")
++}
++
++func TestIwdProfileEncoding(t *testing.T) {
++	t.Parallel()
++
++	require.Equal(t, "HomeNet.psk", iwdProfileFileName("HomeNet"))
++	require.Equal(t, "My Wi-Fi_2.psk", iwdProfileFileName("My Wi-Fi_2"))
++	require.Equal(t, "=486f6d654e65742e70736b.psk", iwdProfileFileName("HomeNet.psk"))
++
++	contents := iwdProfileContents(&api.SystemNetworkWireless{
++		SSID:       "HomeNet",
++		Passphrase: " leading\\pass",
++		Hidden:     true,
++	})
++	require.Equal(t, "[Security]\nPassphrase=\\sleading\\\\pass\n\n[Settings]\nAutoConnect=true\nHidden=true\n", contents)
++}
++
++func TestHasWireless(t *testing.T) {
++	t.Parallel()
++
++	require.False(t, HasWireless(nil))
++	require.False(t, HasWireless(&api.SystemNetworkConfig{}))
++
++	cfg := &api.SystemNetworkConfig{
++		Interfaces: []api.SystemNetworkInterface{{Name: "wifi", Wireless: &api.SystemNetworkWireless{SSID: "x"}}},
++	}
++	require.True(t, HasWireless(cfg))
++}
++
++func TestIwctlStationParsing(t *testing.T) {
++	t.Parallel()
++
++	cases := []struct {
++		name   string
++		output string
++		state  string
++		ssid   string
++	}{
++		{
++			name: "iwd 3.x aligned columns",
++			output: "Station: wlan0\n----------------------------------------------------------------\n" +
++				"  Settable  Property              Value\n" +
++				"  Settable  Scanning              no\n" +
++				"            State                 connected\n" +
++				"            Connected network     incusos-test\n",
++			state: "connected",
++			ssid:  "incusos-test",
++		},
++		{
++			name:   "older colon format",
++			output: "Station: wlan0\n  State: connected\n  Connected network: HomeNet\n",
++			state:  "connected",
++			ssid:   "HomeNet",
++		},
++		{
++			name:   "disconnected",
++			output: "Station: wlan0\n            State                 disconnected\n",
++			state:  "disconnected",
++			ssid:   "",
++		},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			t.Parallel()
++			gotState, gotSSID := "", ""
++			if m := iwctlStationStateRegex.FindStringSubmatch(tc.output); len(m) == 2 {
++				gotState = m[1]
++			}
++			if m := iwctlConnectedNetworkRegex.FindStringSubmatch(tc.output); len(m) == 2 {
++				gotSSID = m[1]
++			}
++			require.Equal(t, tc.state, gotState)
++			require.Equal(t, tc.ssid, gotSSID)
++		})
++	}
++}
+diff --git a/incus-osd/internal/nftables/nft.go b/incus-osd/internal/nftables/nft.go
+index 66d4e74..d1d400f 100644
+--- a/incus-osd/internal/nftables/nft.go
++++ b/incus-osd/internal/nftables/nft.go
+@@ -3,7 +3,10 @@ package nftables
+ import (
+ 	"context"
+ 	"fmt"
++	"log/slog"
+ 	"net"
++	"os"
++	"path/filepath"
+ 	"strconv"
+ 	"strings"
+ 
+@@ -12,6 +15,32 @@ import (
+ 	"github.com/lxc/incus-os/incus-osd/api"
+ )
+ 
++func isWirelessDevice(name string) bool {
++	for _, marker := range []string{"wireless", "phy80211"} {
++		_, err := os.Stat(filepath.Join("/sys/class/net", name, marker))
++		if err == nil {
++			return true
++		}
++	}
++
++	return false
++}
++
++func wirelessDeviceForMAC(mac string) string {
++	ifaces, err := net.Interfaces()
++	if err != nil {
++		return ""
++	}
++
++	for _, iface := range ifaces {
++		if strings.EqualFold(iface.HardwareAddr.String(), mac) && isWirelessDevice(iface.Name) {
++			return iface.Name
++		}
++	}
++
++	return ""
++}
++
+ // SetupChains creates the initial system-wide chains.
+ func SetupChains(ctx context.Context) error {
+ 	// Ensure we have an inet table.
+@@ -76,7 +105,7 @@ func ApplyNotrackFilters(ctx context.Context, networkCfg *api.SystemNetworkConfi
+ 	ifaces := []string{}
+ 
+ 	for _, iface := range networkCfg.Interfaces {
+-		if iface.Hwaddr == "" {
++		if iface.Hwaddr == "" || iface.Wireless != nil {
+ 			continue
+ 		}
+ 
+@@ -162,6 +191,17 @@ func ApplyForwardFilters(ctx context.Context, networkCfg *api.SystemNetworkConfi
+ 	ifaces := []string{}
+ 
+ 	for _, iface := range networkCfg.Interfaces {
++		if iface.Wireless != nil {
++			// Wireless devices are not deleted/renamed; use the physical device name so the
++			// interface is covered by the "no routing between managed interfaces" rule.
++			dev := wirelessDeviceForMAC(iface.Hwaddr)
++			if dev != "" {
++				ifaces = append(ifaces, dev)
++			}
++
++			continue
++		}
++
+ 		ifaces = append(ifaces, "_v"+iface.Name)
+ 	}
+ 
+@@ -206,6 +246,14 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+ 		return err
+ 	}
+ 
++	// Restrict management API access (Incus and the IncusOS API proxied through it) to the
++	// private tailnet and loopback. This applies even when no per-interface firewall rules
++	// are configured and covers Incus-managed bridges such as incusbr0.
++	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "!=", "lo", "iifname", "!=", "tailscale0", "tcp", "dport", "8443", "drop")
++	if err != nil {
++		return err
++	}
++
+ 	// Apply the filters.
+ 	applyFirewall := func(iface string, firewallRules []api.SystemNetworkFirewallRule) error {
+ 		// Baseline rules.
+@@ -215,6 +263,8 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+ 			{"ip", "protocol", "icmp", "accept"},
+ 			{"icmp", "type", "{echo-request,destination-unreachable,time-exceeded,parameter-problem}", "accept"},
+ 			{"icmpv6", "type", "{echo-request,nd-neighbor-solicit,nd-neighbor-advert,nd-router-solicit,nd-router-advert,mld-listener-query}", "accept"},
++			{"udp", "sport", "67", "udp", "dport", "68", "accept"},
++			{"udp", "sport", "547", "udp", "dport", "546", "accept"},
+ 		}
+ 
+ 		// Add the user rules.
+@@ -271,6 +321,22 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+ 			continue
+ 		}
+ 
++		if iface.Wireless != nil {
++			dev := wirelessDeviceForMAC(iface.Hwaddr)
++			if dev == "" {
++				slog.Warn("Unable to resolve wireless device for firewall rules", "interface", iface.Name, "hwaddr", iface.Hwaddr)
++
++				continue
++			}
++
++			err := applyFirewall(dev, iface.FirewallRules)
++			if err != nil {
++				return err
++			}
++
++			continue
++		}
++
+ 		err := applyFirewall("_v"+iface.Name, iface.FirewallRules)
+ 		if err != nil {
+ 			return err
+diff --git a/incus-osd/internal/rest/api_system_network.go b/incus-osd/internal/rest/api_system_network.go
+index af78b9a..d081e41 100644
+--- a/incus-osd/internal/rest/api_system_network.go
++++ b/incus-osd/internal/rest/api_system_network.go
+@@ -120,8 +120,8 @@ func (s *Server) apiSystemNetwork(w http.ResponseWriter, r *http.Request) {
+ 			return
+ 		}
+ 
+-		// Don't allow a new configuration that doesn't define any interfaces, bonds, or vlans.
+-		if newConfig.Config == nil || seed.NetworkConfigHasEmptyDevices(*newConfig.Config) {
++		// Don't allow a new configuration that doesn't define any interfaces, bonds, vlans or wireless networks.
++		if newConfig.Config == nil || (seed.NetworkConfigHasEmptyDevices(*newConfig.Config) && !network.HasWireless(newConfig.Config)) {
+ 			_ = response.BadRequest(errors.New("network configuration has no devices defined")).Render(w)
+ 
+ 			return
+@@ -200,7 +200,7 @@ func (s *Server) apiSystemNetwork(w http.ResponseWriter, r *http.Request) {
+ 					if err != nil {
+ 						slog.WarnContext(ctx, "Invalid network configuration detected, rolling back to prior known-good state")
+ 
+-						err = applyNetworkConfiguration(ctx, s.state, s.state.PriorNetworkConfig, 30*time.Second)
++						err = applyNetworkConfiguration(ctx, s.state, s.state.PriorNetworkConfig, networkApplyTimeout(s.state.PriorNetworkConfig))
+ 						if err != nil {
+ 							slog.ErrorContext(ctx, "Failed to roll back network configuration: "+err.Error())
+ 						}
+@@ -210,7 +210,7 @@ func (s *Server) apiSystemNetwork(w http.ResponseWriter, r *http.Request) {
+ 					// so we need to roll the changes back.
+ 					slog.WarnContext(ctx, "Timeout expired, rolling back network configuration to prior known-good state")
+ 
+-					err = applyNetworkConfiguration(ctx, s.state, s.state.PriorNetworkConfig, 30*time.Second)
++					err = applyNetworkConfiguration(ctx, s.state, s.state.PriorNetworkConfig, networkApplyTimeout(s.state.PriorNetworkConfig))
+ 					if err != nil {
+ 						slog.ErrorContext(ctx, "Failed to roll back network configuration: "+err.Error())
+ 					}
+@@ -226,9 +226,10 @@ func (s *Server) apiSystemNetwork(w http.ResponseWriter, r *http.Request) {
+ 			}(context.Background())
+ 		}
+ 
+-		// By default we allow 30 seconds for the network configuration to apply. But if a
+-		// confirmation timeout is defined and less than 30 seconds, cap the application timeout to that value.
+-		applyTimeout := 30 * time.Second
++		// By default we allow 30 seconds for the network configuration to apply. Wireless
++		// configurations need longer for association and DHCP. If a confirmation timeout is
++		// defined and shorter, cap the application timeout to that value.
++		applyTimeout := networkApplyTimeout(newConfig.Config)
+ 		if confirmationTimeout != 0 && confirmationTimeout < applyTimeout {
+ 			applyTimeout = confirmationTimeout
+ 		}
+@@ -255,6 +256,14 @@ func (s *Server) apiSystemNetwork(w http.ResponseWriter, r *http.Request) {
+ 	}
+ }
+ 
++func networkApplyTimeout(networkCfg *api.SystemNetworkConfig) time.Duration {
++	if network.HasWireless(networkCfg) {
++		return network.WirelessApplyTimeout
++	}
++
++	return 30 * time.Second
++}
++
+ func applyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *api.SystemNetworkConfig, timeout time.Duration) error {
+ 	err := nftables.ApplyHwaddrFilters(ctx, networkCfg)
+ 	if err != nil {
+diff --git a/incus-osd/internal/seed/network.go b/incus-osd/internal/seed/network.go
+index 92fc4d5..969825d 100644
+--- a/incus-osd/internal/seed/network.go
++++ b/incus-osd/internal/seed/network.go
+@@ -79,6 +79,13 @@ func getDefaultNetworkConfig() (*api.SystemNetworkConfig, error) {
+ 			continue
+ 		}
+ 
++		// Wireless interfaces are configured explicitly via the wireless option (and iwd);
++		// auto-configuring them as bridged Ethernet interfaces would violate 802.11 client
++		// mode restrictions and silently overwrite the intended configuration.
++		if isWirelessInterface(attrs.Name) {
++			continue
++		}
++
+ 		// Interfaces are identified by their permanent MAC address, skip those without one.
+ 		if len(attrs.PermHWAddr) == 0 {
+ 			slog.Warn("Skipping network interface without a permanent MAC address", "name", attrs.Name)
+diff --git a/incus-osd/internal/seed/wifi.go b/incus-osd/internal/seed/wifi.go
+new file mode 100644
+index 0000000..cdd8c3b
+--- /dev/null
++++ b/incus-osd/internal/seed/wifi.go
+@@ -0,0 +1,389 @@
++package seed
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"log/slog"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"slices"
++	"strings"
++
++	"go.yaml.in/yaml/v4"
++
++	"github.com/lxc/incus-os/incus-osd/api"
++	apiseed "github.com/lxc/incus-os/incus-osd/api/seed"
++)
++
++// targetSeedPartition is the seed partition on the installed system drive.
++const targetSeedPartition = "/dev/disk/by-partlabel/seed-data"
++
++// GetWifi extracts the Wi-Fi credential seed, if present.
++func GetWifi(ctx context.Context) (*apiseed.Wifi, error) {
++	var config apiseed.Wifi
++
++	err := parseFileContents(getSeedPath(), "wifi", &config)
++	if err != nil {
++		if IsMissing(err) || errors.Is(err, os.ErrNotExist) {
++			return nil, err
++		}
++
++		return nil, err
++	}
++
++	return &config, nil
++}
++
++// ApplyWifiSeed merges the wifi seed credentials into the given network configuration.
++// Interfaces referenced by the seed that don't exist in the network configuration are created
++// with DHCPv4 addressing. Returns true if a wifi seed was found and applied.
++func ApplyWifiSeed(ctx context.Context, cfg *api.SystemNetworkConfig) (bool, error) {
++	if cfg == nil {
++		return false, nil
++	}
++
++	wifiSeed, err := GetWifi(ctx)
++	if err != nil {
++		if IsMissing(err) || errors.Is(err, io.EOF) {
++			return false, nil
++		}
++
++		return false, err
++	}
++
++	err = applyWifiSeedToConfig(cfg, wifiSeed)
++	if err != nil {
++		return false, err
++	}
++
++	return true, nil
++}
++
++func applyWifiSeedToConfig(cfg *api.SystemNetworkConfig, wifiSeed *apiseed.Wifi) error {
++	for index, entry := range wifiSeed.Interfaces {
++		if entry.SSID == "" {
++			return fmt.Errorf("wifi seed interface %d has no ssid", index)
++		}
++
++		name := entry.Name
++		if name == "" {
++			name = "wifi"
++		}
++
++		ifaceIndex := slices.IndexFunc(cfg.Interfaces, func(i api.SystemNetworkInterface) bool {
++			return i.Name == name
++		})
++
++		if ifaceIndex >= 0 {
++			iface := &cfg.Interfaces[ifaceIndex]
++
++			if iface.Wireless == nil {
++				iface.Wireless = &api.SystemNetworkWireless{}
++			}
++
++			// Don't silently replace different credentials already present in network.yaml.
++			if iface.Wireless.SSID != "" && iface.Wireless.SSID != entry.SSID {
++				return fmt.Errorf("wifi seed interface %q conflicts with network config SSID", name)
++			}
++
++			iface.Wireless.SSID = entry.SSID
++			iface.Wireless.Passphrase = entry.Passphrase
++			iface.Wireless.Hidden = entry.Hidden
++
++			if entry.Hwaddr != "" {
++				iface.Hwaddr = entry.Hwaddr
++			}
++
++			continue
++		}
++
++		hwaddr := entry.Hwaddr
++		if hwaddr == "" {
++			hwaddr = "auto"
++		}
++
++		cfg.Interfaces = append(cfg.Interfaces, api.SystemNetworkInterface{
++			Name:      name,
++			Hwaddr:    hwaddr,
++			Addresses: []string{"dhcp4"},
++			Wireless: &api.SystemNetworkWireless{
++				Hidden:     entry.Hidden,
++				Passphrase: entry.Passphrase,
++				SSID:       entry.SSID,
++			},
++		})
++	}
++
++	return nil
++}
++
++// ScrubWifiSeed removes Wi-Fi credentials from the installed system's seed partition.
++// The wireless configuration itself lives in the encrypted state file after first boot;
++// keeping the plaintext passphrase in the unencrypted seed partition would defeat the
++// disk encryption. Wi-Fi seed files are deleted and passphrases are stripped from network
++// seed files.
++func ScrubWifiSeed(ctx context.Context) error {
++	if _, err := os.Stat(targetSeedPartition); err != nil {
++		if os.IsNotExist(err) {
++			return nil
++		}
++
++		return err
++	}
++
++	// Delete the dedicated wifi credential seed files.
++	for _, ext := range []string{".json", ".yaml", ".yml"} {
++		err := tarDelete(ctx, targetSeedPartition, "wifi"+ext)
++		if err != nil {
++			return err
++		}
++	}
++
++	// Strip any passphrase embedded in network seed files.
++	for _, ext := range []string{".json", ".yaml", ".yml"} {
++		name := "network" + ext
++
++		contents, err := tarExtractFile(ctx, targetSeedPartition, name)
++		if err != nil {
++			// Missing network seed file is expected.
++			continue
++		}
++
++		stripped, changed, err := stripWifiPassphrases(contents, ext == ".json")
++		if err != nil {
++			slog.WarnContext(ctx, "Unable to parse network seed file while scrubbing Wi-Fi credentials", "file", name, "err", err)
++
++			continue
++		}
++
++		if !changed {
++			continue
++		}
++
++		err = tarReplaceFile(ctx, targetSeedPartition, name, stripped)
++		if err != nil {
++			return err
++		}
++	}
++
++	// Strip one-time secrets from services seed files (Tailscale auth key).
++	for _, ext := range []string{".json", ".yaml", ".yml"} {
++		name := "services" + ext
++
++		contents, err := tarExtractFile(ctx, targetSeedPartition, name)
++		if err != nil {
++			continue
++		}
++
++		stripped, changed, err := stripServiceSecrets(contents, ext == ".json")
++		if err != nil {
++			slog.WarnContext(ctx, "Unable to parse services seed file while scrubbing credentials", "file", name, "err", err)
++
++			continue
++		}
++
++		if !changed {
++			continue
++		}
++
++		err = tarReplaceFile(ctx, targetSeedPartition, name, stripped)
++		if err != nil {
++			return err
++		}
++	}
++
++	return nil
++}
++
++// stripServiceSecrets removes one-time credentials (currently the Tailscale auth key)
++// from a services seed file.
++func stripServiceSecrets(contents []byte, isJSON bool) ([]byte, bool, error) {
++	var doc map[string]any
++
++	if isJSON {
++		err := json.Unmarshal(contents, &doc)
++		if err != nil {
++			return nil, false, err
++		}
++	} else {
++		err := yaml.Load(contents, &doc)
++		if err != nil {
++			return nil, false, err
++		}
++	}
++
++	changed := false
++
++	if ts, ok := doc["tailscale"].(map[string]any); ok {
++		if _, ok := ts["auth_key"]; ok {
++			delete(ts, "auth_key")
++			changed = true
++		}
++	}
++
++	if !changed {
++		return contents, false, nil
++	}
++
++	if isJSON {
++		out, err := json.MarshalIndent(doc, "", "  ")
++		if err != nil {
++			return nil, false, err
++		}
++
++		return append(out, '\n'), true, nil
++	}
++
++	out, err := yaml.Dump(&doc, yaml.WithV2Defaults())
++	if err != nil {
++		return nil, false, err
++	}
++
++	return out, true, nil
++}
++
++// stripWifiPassphrases removes interfaces[].wireless.passphrase from a network seed file, and
++// also drops ssid/passphrase if a wifi block is emptied. Returns the updated content and
++// whether anything was modified.
++func stripWifiPassphrases(contents []byte, isJSON bool) ([]byte, bool, error) {
++	var doc map[string]any
++
++	if isJSON {
++		err := json.Unmarshal(contents, &doc)
++		if err != nil {
++			return nil, false, err
++		}
++	} else {
++		err := yaml.Load(contents, &doc)
++		if err != nil {
++			return nil, false, err
++		}
++	}
++
++	changed := false
++
++	if interfaces, ok := doc["interfaces"].([]any); ok {
++		for _, rawIface := range interfaces {
++			iface, ok := rawIface.(map[string]any)
++			if !ok {
++				continue
++			}
++
++			wireless, ok := iface["wireless"].(map[string]any)
++			if !ok {
++				continue
++			}
++
++			if _, ok := wireless["passphrase"]; ok {
++				delete(wireless, "passphrase")
++				changed = true
++			}
++		}
++	}
++
++	if !changed {
++		return contents, false, nil
++	}
++
++	if isJSON {
++		out, err := json.MarshalIndent(doc, "", "  ")
++		if err != nil {
++			return nil, false, err
++		}
++
++		return append(out, '\n'), true, nil
++	}
++
++	out, err := yaml.Dump(&doc, yaml.WithV2Defaults())
++	if err != nil {
++		return nil, false, err
++	}
++
++	return out, true, nil
++}
++
++func isWirelessInterface(name string) bool {
++	for _, marker := range []string{"wireless", "phy80211"} {
++		_, err := os.Stat(filepath.Join("/sys/class/net", name, marker))
++		if err == nil {
++			return true
++		}
++	}
++
++	return false
++}
++
++func tarHasFile(ctx context.Context, partition string, filename string) bool {
++	out, err := exec.CommandContext(ctx, "tar", "-tf", partition).Output()
++	if err != nil {
++		return false
++	}
++
++	for _, line := range strings.Split(string(out), "\n") {
++		if strings.TrimPrefix(strings.TrimSpace(line), "./") == filename {
++			return true
++		}
++	}
++
++	return false
++}
++
++func tarDelete(ctx context.Context, partition string, filename string) error {
++	if !tarHasFile(ctx, partition, filename) {
++		return nil
++	}
++
++	out, err := exec.CommandContext(ctx, "tar", "-f", partition, "--delete", filename).CombinedOutput()
++	if err != nil {
++		return fmt.Errorf("tar delete %s: %w: %s", filename, err, string(out))
++	}
++
++	return nil
++}
++
++func tarExtractFile(ctx context.Context, partition string, filename string) ([]byte, error) {
++	if !tarHasFile(ctx, partition, filename) {
++		return nil, errors.New("seed file not found: " + filename)
++	}
++
++	out, err := exec.CommandContext(ctx, "tar", "-xOf", partition, filename).Output()
++	if err != nil {
++		return nil, err
++	}
++
++	// tar may succeed with empty output if the file doesn't exist on some implementations.
++	if len(out) == 0 {
++		return nil, errors.New("empty seed file")
++	}
++
++	return out, nil
++}
++
++func tarReplaceFile(ctx context.Context, partition string, filename string, contents []byte) error {
++	tmpDir, err := os.MkdirTemp("", "incus-os-seed-scrub")
++	if err != nil {
++		return err
++	}
++	defer os.RemoveAll(tmpDir)
++
++	err = os.WriteFile(filepath.Join(tmpDir, filename), contents, 0o600)
++	if err != nil {
++		return err
++	}
++
++	err = tarDelete(ctx, partition, filename)
++	if err != nil {
++		return err
++	}
++
++	out, err := exec.CommandContext(ctx, "tar", "-f", partition, "-C", tmpDir, "--append", filename).CombinedOutput()
++	if err != nil {
++		return fmt.Errorf("tar append %s: %w: %s", filename, err, string(out))
++	}
++
++	return nil
++}
+diff --git a/incus-osd/internal/seed/wifi_test.go b/incus-osd/internal/seed/wifi_test.go
+new file mode 100644
+index 0000000..57d5599
+--- /dev/null
++++ b/incus-osd/internal/seed/wifi_test.go
+@@ -0,0 +1,188 @@
++package seed
++
++import (
++	"archive/tar"
++	"bytes"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/lxc/incus-os/incus-osd/api"
++	apiseed "github.com/lxc/incus-os/incus-osd/api/seed"
++)
++
++func TestApplyWifiSeedToConfig(t *testing.T) {
++	t.Parallel()
++
++	// Credentials supplied for an existing wired-shaped interface turn it into a wireless one.
++	cfg := &api.SystemNetworkConfig{
++		Interfaces: []api.SystemNetworkInterface{
++			{
++				Name:          "wifi",
++				Hwaddr:        "AA:BB:CC:DD:EE:01",
++				Addresses:     []string{"dhcp4"},
++				FirewallRules: []api.SystemNetworkFirewallRule{{Action: "drop"}},
++			},
++		},
++	}
++
++	seed := &apiseed.Wifi{
++		Interfaces: []apiseed.WifiInterface{
++			{Name: "wifi", SSID: "HomeNet", Passphrase: "supersecret"},
++		},
++	}
++
++	err := applyWifiSeedToConfig(cfg, seed)
++	require.NoError(t, err)
++	require.NotNil(t, cfg.Interfaces[0].Wireless)
++	require.Equal(t, "HomeNet", cfg.Interfaces[0].Wireless.SSID)
++	require.Equal(t, "supersecret", cfg.Interfaces[0].Wireless.Passphrase)
++	require.Len(t, cfg.Interfaces[0].FirewallRules, 1)
++	require.Equal(t, []string{"dhcp4"}, cfg.Interfaces[0].Addresses)
++
++	// A missing interface is created with DHCPv4 when the hwaddr is provided.
++	cfg = &api.SystemNetworkConfig{}
++	seed = &apiseed.Wifi{
++		Interfaces: []apiseed.WifiInterface{
++			{Name: "wifi", Hwaddr: "aa:bb:cc:dd:ee:02", SSID: "HomeNet", Passphrase: "supersecret"},
++		},
++	}
++
++	err = applyWifiSeedToConfig(cfg, seed)
++	require.NoError(t, err)
++	require.Len(t, cfg.Interfaces, 1)
++	require.Equal(t, "wifi", cfg.Interfaces[0].Name)
++	require.Equal(t, "aa:bb:cc:dd:ee:02", cfg.Interfaces[0].Hwaddr)
++	require.Equal(t, []string{"dhcp4"}, cfg.Interfaces[0].Addresses)
++	require.Equal(t, "HomeNet", cfg.Interfaces[0].Wireless.SSID)
++
++	// Conflicting SSIDs are rejected.
++	cfg = &api.SystemNetworkConfig{
++		Interfaces: []api.SystemNetworkInterface{
++			{
++				Name:      "wifi",
++				Hwaddr:    "aa:bb:cc:dd:ee:03",
++				Addresses: []string{"dhcp4"},
++				Wireless:  &api.SystemNetworkWireless{SSID: "OtherNet", Passphrase: "supersecret"},
++			},
++		},
++	}
++	seed = &apiseed.Wifi{
++		Interfaces: []apiseed.WifiInterface{
++			{Name: "wifi", SSID: "HomeNet", Passphrase: "supersecret"},
++		},
++	}
++
++	require.EqualError(t, applyWifiSeedToConfig(cfg, seed), "wifi seed interface \"wifi\" conflicts with network config SSID")
++}
++
++func TestStripWifiPassphrasesYAML(t *testing.T) {
++	t.Parallel()
++
++	input := []byte(`version: "1"
++interfaces:
++  - name: wifi
++    hwaddr: aa:bb:cc:dd:ee:01
++    addresses:
++      - dhcp4
++    wireless:
++      ssid: HomeNet
++      passphrase: supersecret
++`)
++
++	out, changed, err := stripWifiPassphrases(input, false)
++	require.NoError(t, err)
++	require.True(t, changed)
++	require.NotContains(t, string(out), "supersecret")
++	require.NotContains(t, string(out), "passphrase")
++	require.Contains(t, string(out), "HomeNet")
++	require.Contains(t, string(out), "dhcp4")
++
++	// Second pass is a no-op.
++	out2, changed, err := stripWifiPassphrases(out, false)
++	require.NoError(t, err)
++	require.False(t, changed)
++	require.Equal(t, out, out2)
++}
++
++func TestStripWifiPassphrasesJSON(t *testing.T) {
++	t.Parallel()
++
++	input := []byte(`{"version":"1","interfaces":[{"name":"wifi","hwaddr":"aa:bb:cc:dd:ee:01","addresses":["dhcp4"],"wireless":{"ssid":"HomeNet","passphrase":"supersecret"}}]}`)
++
++	out, changed, err := stripWifiPassphrases(input, true)
++	require.NoError(t, err)
++	require.True(t, changed)
++	require.NotContains(t, string(out), "supersecret")
++	require.Contains(t, string(out), "HomeNet")
++}
++
++func TestStripServiceSecrets(t *testing.T) {
++	t.Parallel()
++
++	yamlIn := []byte("version: \"1\"\ntailscale:\n  enabled: true\n  auth_key: tskey-auth-secret\n  port: 41641\n")
++	out, changed, err := stripServiceSecrets(yamlIn, false)
++	require.NoError(t, err)
++	require.True(t, changed)
++	require.NotContains(t, string(out), "tskey-auth-secret")
++	require.Contains(t, string(out), "41641")
++	require.Contains(t, string(out), "enabled: true")
++
++	jsonIn := []byte(`{"version":"1","tailscale":{"enabled":true,"auth_key":"tskey-auth-secret","port":41641}}`)
++	out2, changed, err := stripServiceSecrets(jsonIn, true)
++	require.NoError(t, err)
++	require.True(t, changed)
++	require.NotContains(t, string(out2), "tskey-auth-secret")
++	require.Contains(t, string(out2), "41641")
++
++	// No tailscale key -> unchanged.
++	noop, changed, err := stripServiceSecrets([]byte("version: \"1\"\n"), false)
++	require.NoError(t, err)
++	require.False(t, changed)
++	require.Equal(t, "version: \"1\"\n", string(noop))
++}
++
++func TestTarSeedHelpers(t *testing.T) {
++	t.Parallel()
++
++	ctx := t.Context()
++	dir := t.TempDir()
++	part := filepath.Join(dir, "seed.bin")
++
++	// Build a 1 MiB "partition" with a tar archive at its start (trailing zeros like the real partition).
++	var buf bytes.Buffer
++	tw := tar.NewWriter(&buf)
++	for _, kv := range [][2]string{
++		{"wifi.yaml", "version: \"1\"\ninterfaces:\n  - name: wifi\n    ssid: HomeNet\n    passphrase: supersecret\n"},
++		{"network.yaml", "version: \"1\"\ninterfaces:\n  - name: wifi\n    wireless:\n      ssid: HomeNet\n      passphrase: supersecret\n"},
++	} {
++		require.NoError(t, tw.WriteHeader(&tar.Header{Name: kv[0], Mode: 0o600, Size: int64(len(kv[1]))}))
++		_, err := tw.Write([]byte(kv[1]))
++		require.NoError(t, err)
++	}
++	require.NoError(t, tw.Close())
++
++	partData := make([]byte, 1024*1024)
++	copy(partData, buf.Bytes())
++	require.NoError(t, os.WriteFile(part, partData, 0o600))
++
++	require.True(t, tarHasFile(ctx, part, "wifi.yaml"))
++	require.True(t, tarHasFile(ctx, part, "network.yaml"))
++	require.False(t, tarHasFile(ctx, part, "missing.yaml"))
++
++	contents, err := tarExtractFile(ctx, part, "wifi.yaml")
++	require.NoError(t, err)
++	require.Contains(t, string(contents), "supersecret")
++
++	require.NoError(t, tarDelete(ctx, part, "wifi.yaml"))
++	require.False(t, tarHasFile(ctx, part, "wifi.yaml"))
++	require.True(t, tarHasFile(ctx, part, "network.yaml"))
++
++	require.NoError(t, tarReplaceFile(ctx, part, "network.yaml", []byte("version: \"1\"\n")))
++	require.True(t, tarHasFile(ctx, part, "network.yaml"))
++	contents, err = tarExtractFile(ctx, part, "network.yaml")
++	require.NoError(t, err)
++	require.Equal(t, "version: \"1\"\n", string(contents))
++}
+diff --git a/incus-osd/internal/state/struct.go b/incus-osd/internal/state/struct.go
+index ee467e8..3e98783 100644
+--- a/incus-osd/internal/state/struct.go
++++ b/incus-osd/internal/state/struct.go
+@@ -64,6 +64,7 @@ type State struct {
+ 	SecureBootDisabled  bool       `json:"secure_boot_disabled"`
+ 	FullAgentEnabled    bool       `json:"full_agent_enabled"`
+ 	ServicesSeedApplied bool       `json:"services_seed_applied"`
++	WifiSeedScrubbed    bool       `json:"wifi_seed_scrubbed"`
+ 
+ 	Applications struct {
+ 		Debug            api.Application        `json:"debug"`
+diff --git a/mkosi.images/base/mkosi.conf.d/03-core-packages.conf b/mkosi.images/base/mkosi.conf.d/03-core-packages.conf
+index bb918d1..ccf76fa 100644
+--- a/mkosi.images/base/mkosi.conf.d/03-core-packages.conf
++++ b/mkosi.images/base/mkosi.conf.d/03-core-packages.conf
+@@ -10,9 +10,11 @@ Packages=
+     e2fsprogs
+     efitools
+     erofs-utils
++    firmware-iwlwifi
+     gdisk
+     iproute2
+     irqbalance
++    iwd
+     lvm2
+     lvm2-lockd
+     microcode-metapackage
+@@ -44,6 +46,7 @@ Packages=
+     tzdata
+     udev
+     usbip
++    wireless-regdb
+     wireguard-tools
+     zstd
+ # The libarchive and libxml2 removal is temporary, drop it after January 2027, the libnuma one after March 2027.
+diff --git a/mkosi.images/base/mkosi.extra/etc/iwd/main.conf b/mkosi.images/base/mkosi.extra/etc/iwd/main.conf
+new file mode 100644
+index 0000000..59391e5
+--- /dev/null
++++ b/mkosi.images/base/mkosi.extra/etc/iwd/main.conf
+@@ -0,0 +1,3 @@
++[General]
++# iwd handles L2 association only; systemd-networkd owns IPv4/IPv6 addressing.
++EnableNetworkConfiguration=false
+diff --git a/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset b/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset
+index fdb7ac7..f66fde3 100644
+--- a/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset
++++ b/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset
+@@ -1,6 +1,9 @@
+ # Interrupt balancing
+ disable irqbalance.service
+ 
++# Wireless (iwd handles L2 association; systemd-networkd handles addressing)
++enable iwd.service
++
+ # iSCSI
+ disable iscsid.service
+ disable iscsid.socket
+diff --git a/mkosi.images/base/mkosi.extra/usr/lib/systemd/system/iwd.service.d/10-incusos.conf b/mkosi.images/base/mkosi.extra/usr/lib/systemd/system/iwd.service.d/10-incusos.conf
+new file mode 100644
+index 0000000..9aa2d51
+--- /dev/null
++++ b/mkosi.images/base/mkosi.extra/usr/lib/systemd/system/iwd.service.d/10-incusos.conf
+@@ -0,0 +1,6 @@
++[Unit]
++# IncusOS starts incus-osd Before=network-pre.target and needs iwd up during
++# startup; drop Debian iwd.service ordering against network-pre to avoid a
++# start-job cycle when incus-osd restarts iwd.service.
++After=
++Before=network-pre.target

@@ -58,10 +58,11 @@
 ## Networking / firewall
 
 * **Management UI/API unreachable from LAN**: expected. Port 8443 is dropped
-  on every interface except `lo`/`tailscale0`. Use the Tailscale address (and
-  approve the route `10.10.0.0/24` for guests). Verify with
-  `nft list chain inet incus-osd input`: first rule is the 8443 drop; per-wifi
-  rules follow after baseline DHCP/ICMP.
+  on every interface except `lo`, `tailscale0`, and the management guest
+  exception on `homelab0` (`10.10.0.2`). Use the Tailscale address (and approve
+  the route `10.10.0.0/24` for guests). Verify with
+  `nft list chain inet incus-osd input`: the management accept rule is
+  followed by the 8443 drop; per-wifi rules follow after baseline DHCP/ICMP.
 * **Tailscale not connecting**: ensure `services.yaml` was applied (state
   file / API `services` state), the auth key is valid/single-use (if already
   used, generate a new one and update via API/seed? seed only applied first
@@ -69,14 +70,15 @@
   AP/router (stateful firewall allows outbound; inbound direct connections
   need the firewall accept rule included by default), NTP/time correct (TLS).
   `tailscale status`/`tailscale netcheck` on the host console/API diagnostics.
-* **Guests have no internet**: `incusbr0` exists with `ipv4.nat=true` by
-  default; check `ip_forward=1` (Incus sets it via sysctl), nftables Incus NAT
-  rules, and host default route via `wlan0`; test `ping <gateway>` and DNS
-  from the guest. In Wi-Fi QEMU tests this path is exercised end-to-end
-  (guest → incusbr0 NAT → wlan0 → AP netns NAT → slirp).
-* **Guest IPv6**: not configured on Wi-Fi by default (IPv4 primary). Incus
-  ULA on incusbr0 may exist; don't rely on guest IPv6 without enabling
-  `dhcp6`/`slaac` on the wireless interface and testing.
+* **Guests have no internet**: `homelab0` is created by OpenTofu with
+  `ipv4.nat=true`; check `incus network show homelab0`, `ip_forward=1` (Incus
+  sets it via sysctl), Incus NAT rules, and the host default route via `wlan0`;
+  test `ping 10.10.0.1` and DNS from the guest. In Wi-Fi QEMU tests this path
+  is exercised end-to-end (guest → homelab0 NAT → wlan0 → AP netns NAT →
+  slirp).
+* **Guest IPv6**: not configured on Wi-Fi or `homelab0` by default (IPv4
+  primary). Don't rely on guest IPv6 without changing the network config and
+  testing.
 
 ## Install / boot
 
@@ -107,10 +109,12 @@
 * **No network after `force_reboot`**: remove USB media; if the installer
   rebooted while USB still attached, IncusOS detects the install-complete EFI
   variable and waits for media removal rather than reinstalling.
-* **Update check S/MIME error / Incus app missing**: provider points at a
-  server whose index isn't signed by our update CA (e.g., upstream default).
-  Configure `provider.yaml` (`server_url`, `update_ca`) as in
-  `docs/updates.md` and publish with `scripts/publish_update.py`.
+* **Update check S/MIME error**: provider points at a server whose index isn't
+  signed by our update CA (e.g., upstream default) or the internal update
+  server is not running. Configure `provider.yaml` (`server_url`, `update_ca`)
+  as in `docs/updates.md`, publish with `scripts/publish_update.py`, and ensure
+  the update-server guest is serving `/os/`. The baked Incus application still
+  starts even when this check fails.
 
 ## Build / test environment
 
@@ -136,6 +140,6 @@
 * Generated network files: `/run/systemd/network/20-wireless-wifi.network` +
   upstream ones.
 * nftables: table `inet incus-osd` (incus-osd chains), plus Incus's own table
-  for `incusbr0` NAT.
+  for `homelab0` NAT.
 * Update mirror/test server: `out/update-mirror`,
   `out/update-server/os` symlink (serve `out/update-server` on :8123).

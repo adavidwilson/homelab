@@ -10,3 +10,6 @@ __pycache__/
 *.raw
 *.iso
 *.img
+.ruff_cache/
+.ansible/
+.yamllint-cache/

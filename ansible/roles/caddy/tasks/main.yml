@@ -1,0 +1,135 @@
+---
+- name: Create caddy service user
+  ansible.builtin.user:
+    name: caddy
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: true
+    home: /var/lib/caddy
+    state: present
+
+- name: Create Caddy configuration and data directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - path: /etc/caddy
+      owner: root
+      group: caddy
+      mode: "0750"
+    - path: /var/lib/caddy
+      owner: caddy
+      group: caddy
+      mode: "0700"
+
+- name: Install pinned deSEC-enabled Caddy binary
+  ansible.builtin.copy:
+    src: "{{ caddy_bin_path }}"
+    dest: /usr/local/bin/caddy
+    owner: root
+    group: root
+    mode: "0755"
+  when: caddy_bin_path is defined and caddy_bin_path | length > 0
+
+- name: Ensure Caddy binary is installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/caddy
+  register: caddy_bin_stat
+  failed_when: not caddy_bin_stat.stat.exists
+
+- name: Verify installed Caddy binary checksum
+  ansible.builtin.shell: |
+    set -euo pipefail
+    echo "{{ caddy_bin_sha256 }}  /usr/local/bin/caddy" | sha256sum -c -
+  args:
+    executable: /bin/bash
+  when: caddy_bin_sha256 is defined and caddy_bin_sha256 | length > 0
+  changed_when: false
+  no_log: true
+
+- name: Verify Caddy binary includes the deSEC DNS module
+  ansible.builtin.command:
+    cmd: /usr/local/bin/caddy list-modules
+  register: caddy_modules
+  changed_when: false
+  failed_when: "'dns.providers.desec' not in caddy_modules.stdout_lines"
+
+- name: Check controller deSEC token staging file
+  ansible.builtin.stat:
+    path: "{{ desec_token_file | default('/srv/homelab/secrets/desec-token') }}"
+  register: caddy_desec_staged
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+- name: Install protected deSEC environment file for Caddy
+  ansible.builtin.copy:
+    dest: /etc/caddy/desec.env
+    owner: root
+    group: root
+    mode: "0600"
+    content: "DESEC_TOKEN={{ lookup('file', desec_token_file | default('/srv/homelab/secrets/desec-token')) | trim }}\n"
+  no_log: true
+  when: caddy_desec_staged.stat.exists
+
+- name: Verify protected Caddy deSEC environment file exists
+  ansible.builtin.stat:
+    path: /etc/caddy/desec.env
+  register: caddy_env_stat
+  failed_when: not caddy_env_stat.stat.exists or caddy_env_stat.stat.mode != '0600' or caddy_env_stat.stat.pw_name != 'root'
+
+- name: Render Caddyfile from authoritative service catalog
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: /etc/caddy/Caddyfile
+    owner: root
+    group: caddy
+    mode: "0640"
+  notify: Restart caddy
+
+- name: Validate Caddy configuration before starting or reloading
+  ansible.builtin.shell: |
+    set -euo pipefail
+    set -a
+    . /etc/caddy/desec.env
+    set +a
+    /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  args:
+    executable: /bin/bash
+  changed_when: false
+  no_log: true
+
+- name: Install Caddy systemd unit
+  ansible.builtin.template:
+    src: caddy.service.j2
+    dest: /etc/systemd/system/caddy.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart caddy
+
+- name: Enable and start Caddy service
+  ansible.builtin.systemd_service:
+    name: caddy
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for Caddy HTTPS listener and verify plain HTTP is not listening
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for i in $(seq 1 60); do
+      if ss -ltn | grep -q ':443 '; then break; fi
+      sleep 2
+    done
+    ss -ltn | grep -q ':443 '
+    if ss -ltn | grep -Eq '[:.]80[[:space:]]'; then
+      echo "unexpected plain HTTP listener on port 80" >&2
+      exit 1
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false

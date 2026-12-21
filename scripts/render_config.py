@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Render OpenTofu variables, Ansible inventory and firewall policy from the
+authoritative homelab service catalog (config/homelab.yaml).
+
+Outputs under --out:
+  tofu.tfvars.json
+  inventory/hosts.yml
+  inventory/group_vars/all.yml
+  render.json
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    sys.exit("PyYAML is required (python3-yaml)")
+
+ACME_URLS = {
+    "staging": "https://acme-staging-v02.api.letsencrypt.org/directory",
+    "production": "https://acme-v02.api.letsencrypt.org/directory",
+}
+
+
+def load_env_file(path):
+    env = {}
+    if not path or not Path(path).exists():
+        return env
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+def firewall_rules_for(name, guest, cfg):
+    rules = []
+    role = guest.get("role")
+    if role == "caddy":
+        rules.append(
+            {
+                "proto": "tcp",
+                "port": 443,
+                "source": "100.64.0.0/10",
+                "comment": "tailnet ingress only",
+            }
+        )
+    elif role == "update_server":
+        rules += [
+            {
+                "proto": "tcp",
+                "port": 8080,
+                "source": "10.10.0.1/32",
+                "comment": "host update provider",
+            },
+            {
+                "proto": "tcp",
+                "port": 8080,
+                "source": "10.10.0.2/32",
+                "comment": "management guest",
+            },
+        ]
+    elif role == "example":
+        rules.append(
+            {
+                "proto": "tcp",
+                "port": 8080,
+                "source": "10.10.0.10/32",
+                "comment": "Caddy proxy only",
+            }
+        )
+    elif role == "hermes":
+        rules += [
+            {
+                "proto": "tcp",
+                "port": 9120,
+                "source": "10.10.0.10/32",
+                "comment": "Caddy proxy only",
+            },
+            {
+                "proto": "tcp",
+                "port": 22,
+                "source": "10.10.0.2/32",
+                "comment": "management SSH provisioning",
+            },
+            {
+                "proto": "tcp",
+                "port": 22,
+                "source": "100.64.0.0/10",
+                "comment": "tailnet SSH",
+            },
+            {
+                "proto": "tcp",
+                "port": 5900,
+                "source": "100.64.0.0/10",
+                "comment": "tailnet VNC",
+            },
+        ]
+    return rules
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--homelab", default="config/homelab.yaml")
+    ap.add_argument("--site-env", default="site.env")
+    ap.add_argument("--hermes-pubkey", default=None)
+    ap.add_argument("--out", default="out/render")
+    args = ap.parse_args()
+
+    cfg = yaml.safe_load(Path(args.homelab).read_text())
+    site = load_env_file(args.site_env)
+
+    lab_domain = site.get("LAB_DOMAIN") or cfg.get("lab_domain", "lab.example.com")
+    test_profile = str(site.get("TEST_PROFILE", "false")).lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    enable_hermes = str(site.get("ENABLE_HERMES", "true")).lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+    acme_mode = site.get("CADDY_ACME_MODE", "staging")
+    if acme_mode not in ACME_URLS:
+        raise SystemExit(f"unsupported CADDY_ACME_MODE: {acme_mode}")
+
+    out = Path(args.out)
+    (out / "inventory" / "group_vars").mkdir(parents=True, exist_ok=True)
+
+    tofu_guests = {}
+    hosts = {}
+    groups = {}
+    guest_roles = {}
+    guest_ips = {}
+    firewall = {}
+
+    for name, g in cfg["guests"].items():
+        deploy = bool(g.get("deploy_test")) if test_profile else True
+        role = g.get("role", "base")
+        if role == "hermes" and not enable_hermes:
+            deploy = False
+        guest_roles[name] = role
+        guest_ips[name] = g["ipv4"]
+        firewall[name] = firewall_rules_for(name, g, cfg)
+        devices = g.get("devices", {}) or {}
+        tofu_guests[name] = {
+            "image": g.get("image", "images:debian/13"),
+            "type": g.get("type", "container"),
+            "ipv4": g["ipv4"],
+            "cpu": str(g.get("cpu", "1")),
+            "memory": g.get("memory", "512MiB"),
+            "disk": g.get("disk", "4GiB"),
+            "role": role,
+            "deploy": deploy,
+            "devices": devices,
+        }
+        if not deploy:
+            continue
+        hosts[name] = {
+            "ansible_connection": "community.general.incus",
+            "ansible_incus_remote": "atlas",
+            "ansible_incus_project": "default",
+            "ansible_incus_host": name,
+            "ansible_user": "root",
+            "ansible_python_interpreter": "/usr/bin/python3",
+            "guest_ipv4": g["ipv4"],
+            "guest_role": role,
+        }
+        # Hermes is a VM provisioned over SSH using its cloud-init key.
+        if g.get("type") == "virtual-machine":
+            hosts[name]["ansible_connection"] = "ssh"
+            hosts[name]["ansible_host"] = g["ipv4"]
+            hosts[name]["ansible_user"] = "root"
+            hosts[name]["ansible_ssh_private_key_file"] = (
+                "/root/.ssh/homelab_hermes_ed25519"
+            )
+        if deploy:
+            groups.setdefault(f"role_{role}", []).append(name)
+
+    services = []
+    for svc in cfg.get("http_services", []):
+        deploy = bool(svc.get("deploy_test")) if test_profile else True
+        if svc.get("guest") == "hermes" and not enable_hermes:
+            deploy = False
+        if not deploy:
+            continue
+        item = dict(svc)
+        item["fqdn"] = f"{svc['host']}.{lab_domain}"
+        services.append(item)
+
+    hermes_pubkey = ""
+    pubkey_path = (
+        Path(args.hermes_pubkey)
+        if args.hermes_pubkey
+        else Path("/root/.ssh/homelab_hermes_ed25519.pub")
+    )
+    try:
+        if pubkey_path.exists():
+            hermes_pubkey = pubkey_path.read_text().strip()
+    except (PermissionError, OSError):
+        hermes_pubkey = ""
+    tofu = {
+        "lab_domain": lab_domain,
+        "test_profile": test_profile,
+        "guests": tofu_guests,
+        "hermes_ssh_public_key": hermes_pubkey,
+    }
+    (out / "tofu.tfvars.json").write_text(json.dumps(tofu, indent=2) + "\n")
+
+    inventory = {
+        "all": {
+            "hosts": hosts,
+            "children": {
+                g: {"hosts": {h: {} for h in hs}} for g, hs in sorted(groups.items())
+            },
+        }
+    }
+    (out / "inventory" / "hosts.yml").write_text(
+        yaml.safe_dump(inventory, sort_keys=False)
+    )
+
+    versions = {}
+    versions_path = Path(__file__).resolve().parent.parent / "versions.lock"
+    if versions_path.exists():
+        for line in versions_path.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            versions[k.strip().lower()] = v.strip().strip('"').strip("'")
+
+    group_vars = {
+        "lab_domain": lab_domain,
+        "tofu_version": versions.get("tofu_version", "1.13.12"),
+        "tofu_sha256": versions.get("tofu_sha256", ""),
+        "hermes_ssh_public_key": hermes_pubkey,
+        "homelab_network": "homelab0",
+        "management_name": "mgmt",
+        "site_hostname": site.get("SITE_HOSTNAME", "atlas"),
+        "site_timezone": site.get("SITE_TIMEZONE", "America/New_York"),
+        "update_server_url": site.get("UPDATE_SERVER_URL", ""),
+        "update_channel": site.get("UPDATE_CHANNEL", "custom"),
+        "test_profile": test_profile,
+        "guest_ips": guest_ips,
+        "guest_roles": guest_roles,
+        "guest_firewall": firewall,
+        "http_services": services,
+        "caddy_name": site.get("CADDY_NAME", "caddy"),
+        "caddy_ipv4": site.get("CADDY_IPV4", "10.10.0.10"),
+        "caddy_acme_mode": acme_mode,
+        "caddy_acme_ca": ACME_URLS[acme_mode],
+        "caddy_acme_email": site.get("CADDY_ACME_EMAIL", f"admin@{lab_domain}"),
+        "management_ipv4": site.get("MGMT_IPV4", "10.10.0.2"),
+        "update_server_name": site.get("UPDATE_SERVER_NAME", "update-server"),
+        "update_server_ipv4": site.get("UPDATE_SERVER_IPV4", "10.10.0.3"),
+        "example_name": site.get("EXAMPLE_NAME", "test-app"),
+        "example_ipv4": site.get("EXAMPLE_IPV4", "10.10.0.60"),
+    }
+    (out / "inventory" / "group_vars" / "all.yml").write_text(
+        yaml.safe_dump(group_vars, sort_keys=False)
+    )
+    (out / "render.json").write_text(
+        json.dumps(
+            {
+                "lab_domain": lab_domain,
+                "test_profile": test_profile,
+                "services": services,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    print(
+        f"rendered config for {lab_domain} (test_profile={test_profile}, services={len(services)})"
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,3 +1,4 @@
+---
 # Reference template only. Do NOT commit real credentials; scripts/make_seed.py
 # renders this from secrets/wifi-ssid and secrets/wifi-password.
 version: "1"

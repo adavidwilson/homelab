@@ -1,3 +1,4 @@
+---
 # Tailscale host service seed. The auth key is single-use and is scrubbed from
 # the installed seed partition after first boot.
 version: "1"

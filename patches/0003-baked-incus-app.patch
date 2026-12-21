@@ -1,0 +1,296 @@
+diff --git a/incus-osd/cmd/incus-osd/main.go b/incus-osd/cmd/incus-osd/main.go
+index e8f15871..17beba57 100644
+--- a/incus-osd/cmd/incus-osd/main.go
++++ b/incus-osd/cmd/incus-osd/main.go
+@@ -756,6 +756,14 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
+ 		return err
+ 	}
+ 
++	// Install any application sysext images baked into the installation image before
++	// consulting the update provider. This removes the first-boot dependency on an
++	// external update server for the Incus application.
++	err = applications.EnsureBakedApplications(ctx, s)
++	if err != nil {
++		return err
++	}
++
+ 	// Ensure all systemd extensions are applied.
+ 	err = applications.RefreshExtensions(ctx, s)
+ 	if err != nil {
+diff --git a/incus-osd/internal/applications/baked.go b/incus-osd/internal/applications/baked.go
+new file mode 100644
+index 00000000..13bcdb95
+--- /dev/null
++++ b/incus-osd/internal/applications/baked.go
+@@ -0,0 +1,94 @@
++package applications
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++
++	"github.com/lxc/incus-os/incus-osd/internal/seed"
++	"github.com/lxc/incus-os/incus-osd/internal/state"
++	"github.com/lxc/incus-os/incus-osd/internal/systemd"
++)
++
++// EnsureBakedApplications installs application sysext images that were baked
++// into the installation media seed-data partition (after the seed tar area).
++// This removes the first-boot dependency on an external update server for the
++// primary application. It is idempotent: an already installed matching baked
++// application is left untouched.
++func EnsureBakedApplications(ctx context.Context, s *state.State) error {
++	release := s.OS.RunningRelease
++	dstDir := filepath.Join(systemd.LocalExtensionsPath, release)
++	dst := filepath.Join(dstDir, "incus.raw")
++
++	needCopy := true
++
++	if s.Applications.Incus.State.Version == release {
++		_, err := os.Stat(dst)
++		if err == nil {
++			needCopy = false
++		}
++	}
++
++	if needCopy {
++		err := os.MkdirAll(dstDir, 0o700)
++		if err != nil {
++			return err
++		}
++
++		tmp := dst + ".tmp"
++		_ = os.Remove(tmp)
++
++		err = seed.CopyBakedArtifact("incus.raw", tmp)
++		if err != nil {
++			if errors.Is(err, seed.ErrNoBakedArtifacts) {
++				return nil
++			}
++
++			return err
++		}
++
++		err = systemd.VerifyExtension(ctx, tmp)
++		if err != nil {
++			_ = os.Remove(tmp)
++			return err
++		}
++
++		err = os.Rename(tmp, dst)
++		if err != nil {
++			_ = os.Remove(tmp)
++			return err
++		}
++
++		s.Applications.Incus.State.Version = release
++		s.Applications.Incus.State.AvailableVersions = []string{release}
++		s.Applications.Incus.State.Initialized = false
++
++		err = s.Save()
++		if err != nil {
++			return err
++		}
++	}
++
++	// Ensure the systemd-sysext symlink points at the baked image.
++	err := os.MkdirAll(systemd.SystemExtensionsPath, 0o700)
++	if err != nil {
++		return err
++	}
++
++	link := filepath.Join(systemd.SystemExtensionsPath, "incus.raw")
++
++	info, err := os.Lstat(link)
++	if err == nil {
++		if info.Mode()&os.ModeSymlink == 0 {
++			return errors.New("existing non-symlink application extension at " + link)
++		}
++
++		err = os.Remove(link)
++		if err != nil {
++			return err
++		}
++	}
++
++	return os.Symlink(dst, link)
++}
+diff --git a/incus-osd/internal/nftables/nft.go b/incus-osd/internal/nftables/nft.go
+index d1d400fc..6185f333 100644
+--- a/incus-osd/internal/nftables/nft.go
++++ b/incus-osd/internal/nftables/nft.go
+@@ -246,6 +246,13 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+ 		return err
+ 	}
+ 
++	// Allow the operator-bootstrapped management guest to reach the Incus/IncusOS API
++	// directly over the private homelab bridge. All other non-tailnet access stays dropped.
++	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "homelab0", "ip", "saddr", "10.10.0.2", "tcp", "dport", "8443", "accept")
++	if err != nil {
++		return err
++	}
++
+ 	// Restrict management API access (Incus and the IncusOS API proxied through it) to the
+ 	// private tailnet and loopback. This applies even when no per-interface firewall rules
+ 	// are configured and covers Incus-managed bridges such as incusbr0.
+diff --git a/incus-osd/internal/seed/baked.go b/incus-osd/internal/seed/baked.go
+new file mode 100644
+index 00000000..8194b6dc
+--- /dev/null
++++ b/incus-osd/internal/seed/baked.go
+@@ -0,0 +1,141 @@
++package seed
++
++import (
++	"crypto/sha256"
++	"encoding/binary"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++)
++
++const (
++	seedBakedHeaderOffset = 16 * 1024 * 1024
++	seedBakedHeaderMax    = 64 * 1024
++	seedBakedMinBlobOff   = 64 * 1024 * 1024
++)
++
++// ErrNoBakedArtifacts indicates that the seed partition has no baked artifacts header.
++var ErrNoBakedArtifacts = errors.New("no baked artifacts in seed partition")
++
++// BakedArtifact describes a baked artifact stored in the seed partition after the seed tar area.
++type BakedArtifact struct {
++	Offset int64  `json:"offset"`
++	Size   int64  `json:"size"`
++	SHA256 string `json:"sha256"`
++}
++
++// BakedHeader is stored length-prefixed at seedBakedHeaderOffset.
++type BakedHeader struct {
++	Version int                      `json:"version"`
++	Files   map[string]BakedArtifact `json:"files"`
++}
++
++// GetBakedArtifact returns the metadata for a named baked artifact.
++func GetBakedArtifact(name string) (*BakedArtifact, error) {
++	f, err := os.Open(targetSeedPartition)
++	if err != nil {
++		if os.IsNotExist(err) {
++			return nil, ErrNoBakedArtifacts
++		}
++
++		return nil, err
++	}
++	defer f.Close()
++
++	lenBuf := make([]byte, 4)
++	_, err = f.ReadAt(lenBuf, seedBakedHeaderOffset)
++	if err != nil {
++		return nil, ErrNoBakedArtifacts
++	}
++
++	headerLen := binary.LittleEndian.Uint32(lenBuf)
++	if headerLen == 0 || headerLen > seedBakedHeaderMax-4 {
++		return nil, ErrNoBakedArtifacts
++	}
++
++	headerBuf := make([]byte, headerLen)
++	_, err = f.ReadAt(headerBuf, seedBakedHeaderOffset+4)
++	if err != nil {
++		return nil, ErrNoBakedArtifacts
++	}
++
++	var header BakedHeader
++	err = json.Unmarshal(headerBuf, &header)
++	if err != nil || header.Version != 1 {
++		return nil, ErrNoBakedArtifacts
++	}
++
++	art, ok := header.Files[name]
++	if !ok {
++		return nil, fmt.Errorf("baked artifact %q not present", name)
++	}
++
++	if art.Offset < seedBakedMinBlobOff || art.Size <= 0 {
++		return nil, fmt.Errorf("baked artifact %q has invalid layout", name)
++	}
++
++	return &art, nil
++}
++
++// CopyBakedArtifact copies a baked artifact out of the seed partition to dst,
++// verifying its SHA-256 digest. dst is written atomically.
++func CopyBakedArtifact(name string, dst string) error {
++	art, err := GetBakedArtifact(name)
++	if err != nil {
++		return err
++	}
++
++	src, err := os.Open(targetSeedPartition)
++	if err != nil {
++		return err
++	}
++	defer src.Close()
++
++	tmp := dst + ".tmp"
++	_ = os.Remove(tmp)
++
++	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
++	if err != nil {
++		return err
++	}
++
++	h := sha256.New()
++	reader := io.NewSectionReader(src, art.Offset, art.Size)
++	n, err := io.Copy(io.MultiWriter(out, h), reader)
++	if err != nil {
++		out.Close()
++		_ = os.Remove(tmp)
++		return err
++	}
++
++	if n != art.Size {
++		out.Close()
++		_ = os.Remove(tmp)
++		return fmt.Errorf("baked artifact %q short copy: %d != %d", name, n, art.Size)
++	}
++
++	got := hex.EncodeToString(h.Sum(nil))
++	if got != art.SHA256 {
++		out.Close()
++		_ = os.Remove(tmp)
++		return fmt.Errorf("baked artifact %q checksum mismatch", name)
++	}
++
++	err = out.Sync()
++	if err != nil {
++		out.Close()
++		_ = os.Remove(tmp)
++		return err
++	}
++
++	err = out.Close()
++	if err != nil {
++		_ = os.Remove(tmp)
++		return err
++	}
++
++	return os.Rename(tmp, dst)
++}
+diff --git a/mkosi.repart/01-seed-data.conf b/mkosi.repart/01-seed-data.conf
+index 25e1cf0a..8c513285 100644
+--- a/mkosi.repart/01-seed-data.conf
++++ b/mkosi.repart/01-seed-data.conf
+@@ -1,5 +1,5 @@
+ [Partition]
+ Type=linux-generic
+ Label=seed-data
+-SizeMinBytes=100M
+-SizeMaxBytes=100M
++SizeMinBytes=2G
++SizeMaxBytes=2G

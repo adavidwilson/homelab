@@ -84,7 +84,7 @@ if [ -n "$UPLINK" ]; then
   ip netns exec aptest nft add rule ip testnat post oifname uplink masquerade
 fi
 
-cat > "$RUN/hostapd.conf" <<EOF
+cat >"$RUN/hostapd.conf" <<EOF
 interface=$APIF
 driver=nl80211
 ctrl_interface=$RUN/hostapd
@@ -97,13 +97,13 @@ rsn_pairwise=CCMP
 EOF
 
 if [ "$AP_SAE" = "1" ]; then
-  cat >> "$RUN/hostapd.conf" <<EOF
+  cat >>"$RUN/hostapd.conf" <<EOF
 wpa_key_mgmt=SAE
 ieee80211w=2
 sae_password=$PSK
 EOF
 else
-  cat >> "$RUN/hostapd.conf" <<EOF
+  cat >>"$RUN/hostapd.conf" <<EOF
 wpa_key_mgmt=WPA-PSK
 ieee80211w=0
 wpa_passphrase=$PSK
@@ -117,7 +117,7 @@ echo "hostapd pid: $(cat "$RUN/hostapd.pid" 2>/dev/null || echo none)"
 ip netns exec aptest ip addr add 192.168.50.1/24 dev "$APIF" || true
 ip netns exec aptest ip link set dev "$APIF" up
 
-cat > "$RUN/dnsmasq.conf" <<EOF
+cat >"$RUN/dnsmasq.conf" <<EOF
 interface=$APIF
 bind-interfaces
 except-interface=lo
@@ -134,3 +134,21 @@ EOF
 
 ip netns exec aptest dnsmasq --conf-file="$RUN/dnsmasq.conf" --pid-file="$RUN/dnsmasq.pid"
 echo "test AP started on $APIF (ssid=$SSID, sae=$AP_SAE, uplink=${UPLINK:-none})"
+
+# TEST-ONLY: when the bootstrap test seed requests it, simulate tailnet ingress
+# with a veth named tailscale0 so QEMU hostfwd traffic arrives on the same
+# interface name the real Tailscale tunnel uses. This exists only in test images.
+if tar -xOf "$SEED_DEV" probe.yaml 2>/dev/null | grep -q '^tailnet_test: *true'; then
+  ip link add tailscale0 type veth peer name tlpeer
+  ip link set tlpeer netns aptest
+  ip link set dev tailscale0 up
+  ip addr add 100.64.0.1/30 dev tailscale0
+  ip route add 10.0.2.0/24 via 100.64.0.2 dev tailscale0
+  ip netns exec aptest ip link set tlpeer name tltest0
+  ip netns exec aptest ip link set dev tltest0 up
+  ip netns exec aptest ip addr add 100.64.0.2/30 dev tltest0
+  ip netns exec aptest nft add table ip tlnat
+  ip netns exec aptest nft 'add chain ip tlnat prerouting { type nat hook prerouting priority -100 ; }'
+  ip netns exec aptest nft add rule ip tlnat prerouting iifname uplink tcp dport 8443 dnat to 100.64.0.1:8443
+  echo "test-only simulated tailnet ready (tailscale0 -> 100.64.0.1)"
+fi

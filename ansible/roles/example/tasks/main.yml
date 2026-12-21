@@ -1,0 +1,68 @@
+---
+- name: Create dedicated test application script
+  ansible.builtin.copy:
+    dest: /usr/local/bin/homelab-test-app.py
+    owner: root
+    group: root
+    mode: "0755"
+    content: |
+      #!/usr/bin/env python3
+      from http.server import BaseHTTPRequestHandler, HTTPServer
+
+      BODY = b"Homelab HTTPS ingress test: OK\n"
+
+      class Handler(BaseHTTPRequestHandler):
+          def do_GET(self):
+              self.send_response(200)
+              self.send_header("Content-Type", "text/plain; charset=utf-8")
+              self.send_header("Content-Length", str(len(BODY)))
+              self.end_headers()
+              self.wfile.write(BODY)
+
+          def log_message(self, fmt, *args):
+              pass
+
+      HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+
+- name: Install example backend systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/homelab-test-app.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Homelab HTTPS ingress example backend
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      ExecStart=/usr/bin/python3 /usr/local/bin/homelab-test-app.py
+      Restart=always
+      DynamicUser=yes
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+
+      [Install]
+      WantedBy=multi-user.target
+  register: example_unit
+
+- name: Enable and start example backend
+  ansible.builtin.systemd_service:
+    name: homelab-test-app
+    enabled: true
+    state: "{{ 'restarted' if example_unit.changed else 'started' }}"
+    daemon_reload: true
+
+- name: Verify example backend responds on loopback
+  ansible.builtin.shell: |
+    for i in $(seq 1 30); do
+      out=$(curl -fsS --max-time 2 http://127.0.0.1:8080/ 2>/dev/null || true)
+      [ "$out" = "Homelab HTTPS ingress test: OK" ] && exit 0
+      sleep 1
+    done
+    exit 1
+  args:
+    executable: /bin/bash
+  changed_when: false

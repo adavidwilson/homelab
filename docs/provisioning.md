@@ -8,7 +8,7 @@ files in `secrets/` plus `site.env`:
 
 | Mode | Files | Purpose |
 |---|---|---|
-| `base` | `install.yaml`, `applications.yaml`, `incus.yaml`, `update.yaml` | Public, credential-free seed (currently only generated for tests/validation; base image seed partition is empty by default). |
+| `base` | `install.yaml`, `applications.yaml`, `incus.yaml`, `update.yaml` | Public, credential-free seed (base image seed tar area is empty; the baked Incus app header is separate). |
 | `test-wired` | above + `network.yaml` (virtio NIC MAC, DHCP), `kernel.yaml` (serial console), `probe.yaml`, `provider.yaml` | QEMU E2E wired baseline. |
 | `test-wifi` | above + `wifi.yaml` (SSID `incusos-test`/PSK `incusos-test-psk`), Wi-Fi `network.yaml` with `hwaddr: auto` and LAN-drop rules | QEMU E2E Wi-Fi with the in-image mac80211_hwsim/hostapd AP simulator. |
 | `real` | `network.yaml` (Wi-Fi auto + Tailscale UDP 41641 accept + drop), `wifi.yaml` (from secrets), `services.yaml` (Tailscale), `provider.yaml` (custom update URL + update CA), `install.yaml` (strict Secure Boot + NVMe target), `applications.yaml` (incus), `incus.yaml` (admin client cert in preseed + defaults), `update.yaml` (custom channel, 6h checks, maintenance window, auto-reboot) | Deployment site seed. Rendered from `secrets/wifi-ssid`, `secrets/wifi-password`, `secrets/tailscale-authkey`, `keys/admin-client.crt`, `keys/update-ca.crt`, and `site.env`. |
@@ -58,7 +58,8 @@ python3 scripts/make_site.py --mode real --base-version <VER> \
 Creates:
 
 * `out/deploy/atlas.iso` / `atlas.img` — public base image with an **empty**
-  seed partition (no credentials).
+  seed tar area (no credentials; it contains only the baked signed Incus app
+  header/artifact).
 * `out/deploy/atlas-seed.img` — a 16 MiB FAT filesystem labelled `SEED_DATA`
   containing all rendered seed files.
 * `out/deploy/atlas.seed.tar` — the seed tar (kept for record; guard it).
@@ -94,17 +95,19 @@ seed USB after install.
 5. First installed boot: TPM unseals the disk; IncusOS starts; `ApplyWifiSeed`
    merges `wifi.yaml` into `network.yaml`, writes the iwd profile in
    `/var/lib/iwd`, starts iwd; networkd DHCPs on `wlan0`; the configured
-   firewall is applied; credentials are scrubbed from the seed partition;
-   the initial update check queries your provider, installs the `incus`
-   application sysext and starts Incus; `apply_defaults` creates storage pool
-   `local`, network `incusbr0` with DHCP/DNS/NAT, and adds `eth0` to the
-   default profile; the admin client certificate from `incus.yaml` is trusted;
-   if `services.yaml` enables Tailscale, `tailscaled` joins the tailnet with
-   the one-time auth key.
-6. From a machine on the tailnet, manage with `incus` using the admin client
-   certificate and remote `https://<host-tailscale-ip>:8443` (certificate
-   verification is against Incus's self-signed server cert; the client cert is
-   in `keys/admin-client.crt/key`).
+   firewall is applied; credentials are scrubbed from the seed partition.
+   `incus-osd` installs the baked signed `incus.raw` sysext from the seed-data
+   partition and starts Incus without waiting for an external update server;
+   `apply_defaults` creates storage pool `local`, default network `incusbr0`,
+   and trusts the admin client certificate from `incus.yaml`; if
+   `services.yaml` enables Tailscale, `tailscaled` joins the tailnet with the
+   one-time auth key.
+6. From a machine on the tailnet, run the operator bootstrap
+   (`scripts/bootstrap.sh --host <tailnet-ip>` or `make bootstrap HOST=...`)
+   with the admin client certificate in `keys/admin-client.crt/key`. It creates
+   `homelab0` and the management guest, initializes it, deploys the service
+   guests and hands OpenTofu state to the management guest's reconciliation
+   timer (`docs/bootstrap.md`).
 
 ### Manual steps that cannot be assumed unattended
 
@@ -119,7 +122,8 @@ seed USB after install.
 * Approving Tailscale subnet route `10.10.0.0/24` in the tailnet admin console
   (and confirming the machine appears; auth key approval if your tailnet
   requires device approval).
-* Setting up DNS/Caddy in the lab (see `docs/guests.md`).
+* Running the operator bootstrap to deploy management, update-server, Caddy
+  and other guests (see `docs/bootstrap.md` and `docs/guests.md`).
 * Retrieving the auto-generated LUKS recovery key from the IncusOS console/API
   (the TUI warns until retrieved); store it offline. Needed for recovery if
   TPM measurements change (firmware update/BIOS setting change).

@@ -1,3 +1,4 @@
+---
 # Update policy. Channel must match the channel used with publish_update.py.
 version: "1"
 auto_reboot: true

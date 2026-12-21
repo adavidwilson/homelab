@@ -1,3 +1,4 @@
+---
 # Serial console for test VMs (omit on real hardware).
 version: "1"
 console:

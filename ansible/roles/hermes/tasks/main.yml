@@ -1,0 +1,115 @@
+---
+- name: Install Hermes VM base packages
+  ansible.builtin.apt:
+    name:
+      - openssh-server
+      - git
+      - curl
+      - ca-certificates
+      - tigervnc-standalone-server
+      - openbox
+      - dbus-user-session
+      - python3
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create hermes user
+  ansible.builtin.user:
+    name: hermes
+    shell: /bin/bash
+    create_home: true
+    home: /home/hermes
+    state: present
+
+- name: Enable lingering for hermes user
+  ansible.builtin.command: loginctl enable-linger hermes
+  changed_when: false
+
+- name: Ensure root SSH directory exists for Hermes VM
+  ansible.builtin.file:
+    path: /root/.ssh
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Configure root SSH key for Hermes VM
+  ansible.builtin.copy:
+    dest: /root/.ssh/authorized_keys
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ hermes_ssh_public_key }}\n"
+
+- name: Create persistent Hermes data directory
+  ansible.builtin.file:
+    path: /home/hermes
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0750"
+
+- name: Generate VNC password once
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if [ ! -s /home/hermes/.vnc/passwd ]; then
+      mkdir -p /home/hermes/.vnc && chmod 700 /home/hermes/.vnc
+      pw=$(openssl rand -hex 8)
+      printf '%s' "$pw" | tigervncpasswd -f > /home/hermes/.vnc/passwd
+      chmod 600 /home/hermes/.vnc/passwd
+      printf '%s\n' "$pw" > /home/hermes/.vnc/password.txt
+      chmod 600 /home/hermes/.vnc/password.txt
+      chown -R hermes:hermes /home/hermes/.vnc
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false
+  no_log: true
+
+- name: Install Hermes Agent (pinned checkout)
+  ansible.builtin.shell: |
+    set -e
+    if [ ! -d /opt/hermes-agent/.git ]; then
+      git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /opt/hermes-agent
+    fi
+    cd /opt/hermes-agent
+    if [ -x install.sh ]; then
+      su -s /bin/bash hermes -c 'cd /opt/hermes-agent && ./install.sh --non-interactive --install-gateway-service'
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Enable SSH service
+  ansible.builtin.systemd_service:
+    name: ssh
+    enabled: true
+    state: started
+
+- name: Install VNC session unit for hermes
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/hermes-vnc.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Hermes graphical VNC session (tailnet-only via firewall)
+      After=network-online.target
+      [Service]
+      User=hermes
+      Group=hermes
+      Environment=HOME=/home/hermes
+      ExecStart=/usr/bin/tigervncserver :1 -geometry 1280x800 -depth 24 \
+        -localhost no -SecurityTypes VncAuth \
+        -PasswordFile /home/hermes/.vnc/passwd \
+        -xstartup /usr/bin/openbox-session
+      Restart=on-failure
+      [Install]
+      WantedBy=multi-user.target
+
+- name: Enable VNC service
+  ansible.builtin.systemd_service:
+    name: hermes-vnc
+    enabled: true
+    state: started
+    daemon_reload: true

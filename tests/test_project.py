@@ -3,8 +3,8 @@
 
 Run: python3 -m unittest discover -s tests -v
 """
+
 import importlib.util
-import io
 import os
 import shutil
 import stat
@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import gpt  # noqa: E402
+import gpt
 
 try:
     import yaml
@@ -28,7 +28,9 @@ except ImportError:  # pragma: no cover
 
 
 def load_make_seed():
-    spec = importlib.util.spec_from_file_location("make_seed", ROOT / "scripts" / "make_seed.py")
+    spec = importlib.util.spec_from_file_location(
+        "make_seed", ROOT / "scripts" / "make_seed.py"
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -55,7 +57,9 @@ def build_synthetic_raw(path, sector_size=512, partitions=None):
 
     entries_raw = gpt._build_entries(entries, 128, 128)
     entries_sectors = (128 * 128 + sector_size - 1) // sector_size
-    last_off = max((off_mib + size_mib) for _, off_mib, size_mib in partitions) * 1024 * 1024
+    last_off = (
+        max((off_mib + size_mib) for _, off_mib, size_mib in partitions) * 1024 * 1024
+    )
     backup_entries_lba = (last_off + sector_size - 1) // sector_size + 1
     backup_lba = backup_entries_lba + entries_sectors
     total_sectors = backup_lba + 1
@@ -69,12 +73,30 @@ def build_synthetic_raw(path, sector_size=512, partitions=None):
             f.seek(sector_size - 512)
             f.write(b"\0" * (sector_size - 512))
         gpt._write_gpt_at(
-            f, sector_size, 2, entries_raw, 1, backup_lba,
-            2 + entries_sectors, backup_entries_lba - 1, disk_guid, 128, 128,
+            f,
+            sector_size,
+            2,
+            entries_raw,
+            1,
+            backup_lba,
+            2 + entries_sectors,
+            backup_entries_lba - 1,
+            disk_guid,
+            128,
+            128,
         )
         gpt._write_gpt_at(
-            f, sector_size, backup_entries_lba, entries_raw, backup_lba, 1,
-            2 + entries_sectors, backup_entries_lba - 1, disk_guid, 128, 128,
+            f,
+            sector_size,
+            backup_entries_lba,
+            entries_raw,
+            backup_lba,
+            1,
+            2 + entries_sectors,
+            backup_entries_lba - 1,
+            disk_guid,
+            128,
+            128,
         )
         for i, (label, off_mib, size_mib) in enumerate(partitions):
             # Marker at the start of each partition, zero-filled remainder.
@@ -139,8 +161,12 @@ def make_temp_secrets(td: Path):
     (secrets / "tailscale-authkey").write_text("tskey-auth-real-123\n")
     keys = td / "keys"
     keys.mkdir()
-    (keys / "admin-client.crt").write_text("-----BEGIN CERTIFICATE-----\nFAKECERT\n-----END CERTIFICATE-----\n")
-    (keys / "update-ca.crt").write_text("-----BEGIN CERTIFICATE-----\nFAKEUPDATECA\n-----END CERTIFICATE-----\n")
+    (keys / "admin-client.crt").write_text(
+        "-----BEGIN CERTIFICATE-----\nFAKECERT\n-----END CERTIFICATE-----\n"
+    )
+    (keys / "update-ca.crt").write_text(
+        "-----BEGIN CERTIFICATE-----\nFAKEUPDATECA\n-----END CERTIFICATE-----\n"
+    )
     site = td / "site.env"
     site.write_text(
         "SITE_HOSTNAME=testhost\nSITE_TIMEZONE=UTC\nLAB_DOMAIN=lab.example.test\n"
@@ -178,7 +204,11 @@ class SeedTests(unittest.TestCase):
 
     def read_tar(self, path):
         with tarfile.open(path) as t:
-            return {m.name: t.extractfile(m).read().decode() for m in t.getmembers() if m.isfile()}
+            return {
+                m.name: t.extractfile(m).read().decode()
+                for m in t.getmembers()
+                if m.isfile()
+            }
 
     def test_test_wired_seed_no_secrets(self):
         out = self.td / "tw.tar"
@@ -206,7 +236,9 @@ class SeedTests(unittest.TestCase):
         if yaml:
             wifi = yaml.safe_load(files["wifi.yaml"])
             self.assertEqual(wifi["interfaces"][0]["ssid"], make_seed.TEST_WIFI_SSID)
-            self.assertEqual(wifi["interfaces"][0]["passphrase"], make_seed.TEST_WIFI_PSK)
+            self.assertEqual(
+                wifi["interfaces"][0]["passphrase"], make_seed.TEST_WIFI_PSK
+            )
             net = yaml.safe_load(files["network.yaml"])
             iface = net["interfaces"][0]
             self.assertEqual(iface["hwaddr"], "auto")
@@ -215,22 +247,28 @@ class SeedTests(unittest.TestCase):
             self.assertEqual(actions, ["accept", "drop"])
             self.assertEqual(iface["firewall_rules"][0]["protocol"], "udp")
             self.assertEqual(iface["firewall_rules"][0]["port"], 41641)
-            probe = yaml.safe_load(files["probe.yaml"]) if files["probe.yaml"].strip().startswith("{") else None
             self.assertIn("wifi_test: true", files["probe.yaml"])
             kernel = yaml.safe_load(files["kernel.yaml"])
             self.assertEqual(kernel["console"][0]["device"], "/dev/ttyS0")
 
     def test_real_seed(self):
         out = self.td / "real.tar"
-        self.assertEqual(self.render("real", out, allow=False), 0)  # temp secrets are real-looking
+        self.assertEqual(
+            self.render("real", out, allow=False), 0
+        )  # temp secrets are real-looking
         files = self.read_tar(out)
         if yaml:
             wifi = yaml.safe_load(files["wifi.yaml"])
             self.assertEqual(wifi["interfaces"][0]["ssid"], "RealNet-5G")
-            self.assertEqual(wifi["interfaces"][0]["passphrase"], "real-secret-passphrase")
+            self.assertEqual(
+                wifi["interfaces"][0]["passphrase"], "real-secret-passphrase"
+            )
             net = yaml.safe_load(files["network.yaml"])
             self.assertEqual(net["interfaces"][0]["hwaddr"], "auto")
-            self.assertEqual([r["action"] for r in net["interfaces"][0]["firewall_rules"]], ["accept", "drop"])
+            self.assertEqual(
+                [r["action"] for r in net["interfaces"][0]["firewall_rules"]],
+                ["accept", "drop"],
+            )
             svc = yaml.safe_load(files["services.yaml"])
             self.assertTrue(svc["tailscale"]["enabled"])
             self.assertEqual(svc["tailscale"]["port"], 41641)
@@ -238,7 +276,9 @@ class SeedTests(unittest.TestCase):
             upd = yaml.safe_load(files["update.yaml"])
             self.assertTrue(upd["auto_reboot"])
             prov = yaml.safe_load(files["provider.yaml"])
-            self.assertEqual(prov["config"]["server_url"], "https://updates.example.test/os")
+            self.assertEqual(
+                prov["config"]["server_url"], "https://updates.example.test/os"
+            )
             self.assertIn("FAKEUPDATECA", prov["config"]["update_ca"])
             inst = yaml.safe_load(files["install.yaml"])
             self.assertNotIn("security", inst)
@@ -261,7 +301,10 @@ class SeedTests(unittest.TestCase):
         out = self.td / "base.tar"
         self.assertEqual(self.render("base", out, allow=False), 0)
         files = self.read_tar(out)
-        self.assertEqual(set(files), {"install.yaml", "applications.yaml", "incus.yaml", "update.yaml"})
+        self.assertEqual(
+            set(files),
+            {"install.yaml", "applications.yaml", "incus.yaml", "update.yaml"},
+        )
         self.assertNotIn("wifi.yaml", files)
         self.assertNotIn("network.yaml", files)
 

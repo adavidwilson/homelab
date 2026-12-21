@@ -1,3 +1,4 @@
+---
 # Custom image provider pointing at the signed update mirror.
 version: "1"
 name: images

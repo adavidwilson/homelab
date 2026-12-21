@@ -1,0 +1,69 @@
+---
+- name: Create update server directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /srv/update-mirror
+    - /srv/update-mirror/os
+
+- name: Seed update server landing page
+  ansible.builtin.copy:
+    dest: /srv/update-mirror/os/index.html
+    mode: "0644"
+    content: |
+      Homelab signed IncusOS update server (custom channel).
+      Signed update artifacts are placed under /srv/update-mirror/os by the management guest.
+  changed_when: false
+
+- name: Stage signed update mirror artifacts from controller
+  ansible.builtin.copy:
+    src: "{{ update_mirror_dir }}/"
+    dest: /srv/update-mirror/os/
+    owner: root
+    group: root
+    mode: preserve
+  when: update_mirror_dir is defined and update_mirror_dir | length > 0
+
+- name: Install update server systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/homelab-update-server.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Homelab IncusOS update mirror HTTP server
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory /srv/update-mirror
+      Restart=always
+      DynamicUser=yes
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      ReadOnlyPaths=/srv/update-mirror
+
+      [Install]
+      WantedBy=multi-user.target
+  register: update_server_unit
+
+- name: Enable and start update server
+  ansible.builtin.systemd_service:
+    name: homelab-update-server
+    enabled: true
+    state: "{{ 'restarted' if update_server_unit.changed else 'started' }}"
+    daemon_reload: true
+
+- name: Verify update server responds on loopback
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8080/os/
+    status_code: 200
+  register: update_server_check
+  changed_when: false
+  retries: 20
+  delay: 2
+  until: update_server_check.status == 200

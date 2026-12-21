@@ -1,125 +1,108 @@
 # Guest workloads and services
 
 The host stays minimal: Incus, KVM, networking/NAT, firewall, Tailscale,
-storage, transactional updates. Workloads run as Incus guests on the host's
-`incusbr0` NAT bridge (created by `incus.yaml` `apply_defaults: true`).
+storage, transactional updates. Workloads run as unprivileged Incus guests on
+the OpenTofu-managed `homelab0` bridge (`10.10.0.1/24`, NAT).
+
+## Current guest catalog
+
+The source of truth is `config/homelab.yaml`; `scripts/render_config.py`
+derives OpenTofu variables, the Ansible inventory, per-guest firewall rules and
+Caddy route definitions from it.
+
+| Guest | Address | Type | Resources | Role |
+|---|---|---|---|---|
+| `mgmt` | `10.10.0.2` | LXC container | 2 CPU / 2 GiB / 12 GiB | Operator-bootstrapped management guest: OpenTofu, Ansible, Git and reconciliation timer. |
+| `update-server` | `10.10.0.3` | LXC container | 1 CPU / 512 MiB / 4 GiB | Serves the signed IncusOS update mirror over HTTP on port 8080. |
+| `caddy` | `10.10.0.10` | LXC container | 1 CPU / 512 MiB / 4 GiB | HTTPS ingress for `*.lab.<domain>` using the deSEC DNS-01 module. |
+| `hermes` | `10.10.0.40` | VM | 4 CPU / 5 GiB / 60 GiB | Hermes Agent with SSH and a graphical VNC session; the only VM. |
+| `test-app` | `10.10.0.60` | LXC container | 1 CPU / 256 MiB / 3 GiB | Example backend used to verify Caddy proxying and firewall isolation. |
+
+Incus containers are unprivileged by default. The `homelab` profile explicitly
+sets `security.nesting=false`; no guest uses `security.privileged` or nesting.
+
+## Caddy runtime
+
+Caddy is an unprivileged LXC container running the pinned custom Caddy native
+binary as a systemd system service (`/usr/local/bin/caddy`, user `caddy`,
+`CAP_NET_BIND_SERVICE` for port 443). Debian's packaged Caddy does not include
+the `caddy-dns/desec` module required for DNS-01, so the builder uses rootless
+Podman/`xcaddy` (`applications/caddy/Containerfile`) to compile the binary and
+exports it as `out/artifacts/caddy` (`sha256` + version metadata). The bootstrap
+copies that binary into the `caddy` guest; there is no Podman or OCI runtime
+inside the guest.
+
+Hermes is the only VM: it carries a desktop/VNC session and the Hermes Agent
+installation, which is cleaner to isolate with its own kernel and disk. Its
+Ansible role installs no Podman stack.
 
 ## Networking model for guests
 
-```
-guest eth0 -> incusbr0 (10.x.x.0/24, Incus DHCP+DNS, NAT) -> host routing ->
+```text
+guest eth0 -> homelab0 (10.10.0.1/24, NAT by OpenTofu/Incus) -> host routing ->
 wlan0 -> Wi-Fi AP
 ```
 
-* Guests receive DHCP/DNS from Incus's bridge dnsmasq; outbound IPv4 is
-  masqueraded by Incus's nftables rules through the host's Wi-Fi default route.
-* Static DHCP leases/IP reservations are configured via Incus:
-  `incus network set incusbr0 ipv4.dhcp.ranges ...` and per-instance
-  `ipv4.address` (or `ipv4.dhcp.gateway`/static allocation via
-  `security.ipv4_filtering` etc. if needed).
-* Guest-to-guest traffic on `incusbr0` is allowed by default; isolation can be
-  added later using Incus network ACLs (`incus network acl`) on the bridge.
-* Guest access from the tailnet: host advertises `10.10.0.0/24` via Tailscale
-  (`services.yaml`). Approve the subnet route in the tailnet admin console;
-  then tailnet clients can reach guest `10.x` addresses via the host. If only
-  per-service tailnet exposure is wanted, run Tailscale inside each guest
-  (e.g. Hermes VM) instead of advertising the guest subnet.
-* Management of the host API is tailnet-only (nftables drop on 8443 except
-  lo/tailscale0). Guest SSH/VNC should listen only on `incusbr0` or tailscale
-  inside the guest, not on the public internet; the host has no port forwards
-  to guests.
+* `homelab0` is created by the operator bootstrap through OpenTofu with
+  `ipv4.address=10.10.0.1/24`, `ipv4.nat=true`, `ipv6.address=none`.
+* Guests receive static IPv4 addresses from the catalog (`10.10.0.2`,
+  `10.10.0.3`, `10.10.0.10`, etc.).
+* Tailnet access to guests arrives through the host's advertised
+  `10.10.0.0/24` Tailscale route (approve it in the tailnet admin console).
+  The host is the only Tailscale node; guests do not need Tailscale.
+* Each guest gets an `nftables` input firewall generated from the catalog:
+  * Caddy accepts TCP 443 from the tailnet (`100.64.0.0/10`).
+  * The update server accepts TCP 8080 from the host (`10.10.0.1`) and the
+    management guest (`10.10.0.2`).
+  * The test backend accepts TCP 8080 from Caddy only (`10.10.0.10`).
+  * Hermes accepts SSH from the management guest and SSH/VNC from the tailnet,
+    plus HTTP 9120 from Caddy.
+  * The management guest has default-deny ingress; operator and Ansible access
+    it through the host Incus API, and it reaches the host API directly over
+    `homelab0` at `https://10.10.0.1:8443`.
+* Host firewall: TCP 8443 is dropped on every interface except loopback,
+  `tailscale0`, and the management guest exception on `homelab0`
+  (`10.10.0.2`). Guest-to-guest traffic is not routed by the guest firewall;
+  Caddy is the only intended ingress path to backend services.
 
-## MVP: Hermes Agent VM
+The host's default `incusbr0` remains available for Incus's own defaults and
+testing, but service guests are intentionally placed on `homelab0`.
 
-Intended definition (to be applied with `incus` over the tailnet using the
-admin client certificate; provisioning script is future work — the commands
-below are the verified upstream Incus interface):
+## Caddy and deSEC
 
-```bash
-# On the admin machine (tailnet), using keys/admin-client.crt/key:
-INCUS_CONF_DIR=~/.config/incus
-incus remote add atlas https://<host-tailscale-ip>:8443 --auth-type tls \
-    --accept-certificate --token="" # or configure client.crt/key in remote dir
-incus launch images:debian/13 hermes --vm \
-    -c limits.cpu=4 -c limits.memory=6GiB \
-    -c security.secureboot=false \
-    -d root,size=60GiB
-```
+* Caddy runs as the system `caddy` user (home/data `/var/lib/caddy`, mode
+  `0700`) with `/etc/caddy/Caddyfile` (root:`caddy`, mode `0640`).
+* The binary is built from `applications/caddy/Containerfile` with pinned Caddy
+  `2.11.9` and `github.com/caddy-dns/desec@v1.1.1`; `scripts/build_caddy.sh`
+  exports `out/artifacts/caddy`, `caddy.sha256` and `caddy.version` for the
+  bootstrap to stage and checksum-verify.
+* `Caddyfile.j2` renders a wildcard route for `LAB_DOMAIN` plus one host route
+  per entry in `http_services`; static responses and reverse proxies are
+  configured from the catalog.
+* The deSEC token is stored mode `0600` root-owned in
+  `/etc/caddy/desec.env` on the Caddy guest and mode `0600` on the management
+  guest (`/srv/homelab/secrets/desec-token`). It is never committed or baked
+  into images. The systemd unit loads the environment file (`EnvironmentFile=`).
+* ACME defaults to Let's Encrypt staging (`CADDY_ACME_MODE=staging` in
+  `site.env`); switch to `production` deliberately after DNS and ingress work.
 
-* Dedicated VM (not a system container) per requirements: independent guest
-  OS, SSH administration, graphical access via VNC, resource limits,
-  persistent disk, backup/recovery independent of host A/B rollback, and no
-  unnecessary host privileges.
-* Inside the VM: Debian 13, openssh-server, a VNC server (e.g. x11vnc/TigerVNC)
-  bound to the Incus bridge/tailnet only, Podman optional for app containers,
-  Hermes Agent installed in its own environment.
-* Access: SSH and VNC via the guest's address over the tailnet (either the
-  advertised `10.x` route or Install Tailscale inside the VM and restrict
-  credentials to tailscale0). Do not expose VNC to the LAN.
-* Backups: `incus export`/snapshot the VM (own volume) to the NAS/Borg target;
-  host rollback does not include guest data.
+## Hermes
 
-**Status:** the VM has not been created automatically by this project yet
-(no guest provisioning script exists); the QEMU E2E tests prove that an Incus
-container can be launched, get DHCP/DNS, and reach the Internet through the
-NAT bridge, but Hermes VM provisioning/backup remains manual/future work.
-
-## Caddy + deSEC DNS-01 (`*.lab.<domain>`)
-
-Design (not yet deployed in this iteration):
-
-* Caddy runs as an **Incus guest** (system container or small VM), not on the
-  host. Build Caddy with the deSEC DNS provider module:
-  `xcaddy build --with github.com/caddy-dns/desec`.
-* Domain: configurable `LAB_DOMAIN` (example `lab.example.com`); delegated
-  zone (e.g. `lab.<yourdomain>`) hosted at deSEC with DNSSEC. Replace example
-  values; do not hard-code a real domain in project files.
-* DNS-01 challenge for all `*.lab.<domain>` hostnames via deSEC API; the
-  deSEC token should be scoped as narrowly as deSEC allows (token limited to
-  the delegated zone / TXT challenges; do not use an account-wide token).
-* Token handling: store in `secrets/desec-token` locally and inject into the
-  Caddy guest at provisioning time (e.g. via Incus `file push` or cloud-init
-  config), never into the host seed/ISO or Git. Caddy config references an
-  environment variable/file with mode 600 inside the guest.
-* Tailnet-only exposure: either run Tailscale inside the Caddy guest and bind
-  Caddy to its tailscale interface, or bind to `incusbr0` and rely on the host's
-  advertised subnet route + tailnet ACLs to restrict access (no port forwards).
-  Prefer Tailscale split DNS or public DNS A records pointing to the tailnet
-  IP only? Public DNS records pointing at `100.x` Tailscale addresses are
-  possible (split-horizon not needed for tailnet clients); alternatively use
-  tailnet split DNS for `*.lab.<domain>` to route to the Caddy guest's
-  tailnet IP. Choose during deployment; do not expose Caddy publicly just for
-  ACME — DNS-01 removes that need.
-* Certificate issuance works without opening inbound HTTP/HTTPS: Caddy performs
-  DNS-01 via deSEC API.
-
-**Status:** documented design only; Caddy guest, deSEC token injection and
-DNS records were not implemented/tested in this iteration. `secrets/desec-token`
-exists in the local secrets store but is not read by any build script and is
-never embedded in images/seeds.
+* Hermes is a `type: virtual-machine` guest with a cloud-init root SSH key
+  generated per install by `scripts/bootstrap.sh` and stored on the management
+  guest at `/root/.ssh/homelab_hermes_ed25519`.
+* The role installs the Debian packages, creates the `hermes` user, runs the
+  pinned Hermes Agent installer, and enables SSH plus a TigerVNC/openbox user
+  session. VNC and SSH are reachable only from the tailnet through the
+  generated guest firewall rules.
+* Back up the VM disk with Incus export/snapshots or a guest-level backup tool;
+  host A/B rollback does not include guest disks.
 
 ## Future services
 
-Anticipated: AdGuard Home, Gitea, Jellyfin, Borg backup, etc.
-
-* Prefer Incus system containers for simple services; use VMs where stronger
-  isolation or a separate kernel/application-container environment is needed
-  (Podman quadlets inside a dedicated "services" guest is a good pattern; do
-  not create a VM per service automatically).
-* AdGuard Home could be run in a container and set as DHCP DNS for guests
-  (and optionally for the host via `network.yaml` `dns.nameservers` pointing at
-  the guest IP after it exists; careful bootstrap ordering).
-* Quick Sync for Jellyfin needs the i915 GPU firmware consideration in
-  `docs/hardware.md` and `/dev/dri` passthrough through Incus.
-* Backup: Borg/restic target on the NAS; guest-level backups.
-
-## Preseed and profiles
-
-`incus.yaml` currently enables `apply_defaults` (storage pool `local`,
-network `incusbr0`, default profile `eth0` on `incusbr0`, root disk on `local`)
-and trusts the admin client certificate. Additional projects/profiles (e.g. a
-`services` project with resource limits) can be added to the preseed or via the
-API after first boot; they were deliberately kept minimal to avoid
-storage-pool ordering issues during initial preseed application. Guests
-should get explicit CPU/memory/disk limits and no host devices unless needed
-(least privilege).
+Additional services should be added as unprivileged LXC containers in
+`config/homelab.yaml` with their own Ansible role, least-privilege `nftables`
+rules and Caddy route. Use a VM only when a service needs its own kernel or a
+desktop session that cannot reasonably live in a container. Prefer native
+packages inside the unprivileged container over nested container runtimes
+unless a custom image is required (as with Caddy's deSEC module).

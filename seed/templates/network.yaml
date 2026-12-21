@@ -1,3 +1,4 @@
+---
 # Reference template (rendered by scripts/make_seed.py; placeholders only).
 version: "1"
 dns:

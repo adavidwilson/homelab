@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Send a progress notification to the user's ntfy topic without printing it."""
-import sys, urllib.request, urllib.parse
+
+import sys
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent

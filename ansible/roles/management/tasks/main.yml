@@ -1,0 +1,209 @@
+---
+- name: Install management guest base packages
+  ansible.builtin.apt:
+    name:
+      - ansible
+      - ca-certificates
+      - curl
+      - git
+      - incus-client
+      - jq
+      - openssl
+      - openssh-client
+      - python3
+      - python3-yaml
+      - unzip
+      - nftables
+      - iproute2
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create management directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - path: /srv/homelab
+      mode: "0755"
+    - path: /srv/homelab/secrets
+      mode: "0700"
+    - path: /srv/homelab/out
+      mode: "0755"
+    - path: /root/.homelab
+      mode: "0700"
+    - path: /root/.config/incus/servercerts
+      mode: "0700"
+    - path: /root/.ssh
+      mode: "0700"
+    - path: /var/lib/homelab
+      mode: "0750"
+    - path: /var/lib/homelab/state-backups
+      mode: "0750"
+
+- name: Install pinned OpenTofu binary
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if [ -x /usr/local/bin/tofu ] && /usr/local/bin/tofu version | grep -q "v{{ tofu_version }}"; then
+      exit 0
+    fi
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    url="https://github.com/opentofu/opentofu/releases/download/v{{ tofu_version }}/tofu_{{ tofu_version }}_linux_amd64.zip"
+    curl -fsSL "$url" -o "$tmp/tofu.zip"
+    echo "{{ tofu_sha256 }}  $tmp/tofu.zip" | sha256sum -c -
+    unzip -q "$tmp/tofu.zip" -d "$tmp"
+    install -m 0755 "$tmp/tofu" /usr/local/bin/tofu
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Upload repository bundle to management guest
+  ansible.builtin.copy:
+    src: "{{ repo_bundle_path }}"
+    dest: /root/.homelab/repo.tar.gz
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Extract repository snapshot
+  ansible.builtin.shell: |
+    set -e
+    tar -xzf /root/.homelab/repo.tar.gz -C /srv/homelab
+    chmod 0755 /srv/homelab/scripts/*.py /srv/homelab/scripts/*.sh 2>/dev/null || true
+  args:
+    executable: /bin/bash
+  changed_when: true
+
+- name: Install Ansible collections for local reconciliation
+  ansible.builtin.command:
+    cmd: ansible-galaxy collection install -r /srv/homelab/ansible/requirements.yml
+    creates: /root/.ansible/collections/ansible_collections/community/general
+
+- name: Upload site environment file
+  ansible.builtin.copy:
+    src: "{{ site_env_path }}"
+    dest: /srv/homelab/site.env
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Install deSEC token for management guest reconciliation
+  ansible.builtin.copy:
+    dest: /srv/homelab/secrets/desec-token
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ lookup('file', desec_token_path) | trim }}\n"
+  no_log: true
+
+- name: Upload Hermes SSH private key
+  ansible.builtin.copy:
+    src: "{{ hermes_key_path }}"
+    dest: /root/.ssh/homelab_hermes_ed25519
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Upload Hermes SSH public key
+  ansible.builtin.copy:
+    src: "{{ hermes_pub_path }}"
+    dest: /root/.ssh/homelab_hermes_ed25519.pub
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Upload per-install management Incus client certificate
+  ansible.builtin.copy:
+    src: "{{ mgmt_client_cert_path }}"
+    dest: /root/.config/incus/client.crt
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Upload per-install management Incus client key
+  ansible.builtin.copy:
+    src: "{{ mgmt_client_key_path }}"
+    dest: /root/.config/incus/client.key
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Upload pinned host Incus server certificate
+  ansible.builtin.copy:
+    src: "{{ incus_server_cert_path }}"
+    dest: /root/.config/incus/servercerts/atlas.crt
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure management guest Incus remote
+  ansible.builtin.copy:
+    dest: /root/.config/incus/config.yml
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      default-remote: atlas
+      remotes:
+        atlas:
+          addr: https://10.10.0.1:8443
+          auth_type: tls
+          protocol: incus
+          public: false
+        images:
+          addr: https://images.linuxcontainers.org
+          protocol: simplestreams
+          public: true
+
+- name: Verify management guest can reach host Incus API directly
+  ansible.builtin.command:
+    cmd: incus list --format csv
+  changed_when: false
+
+- name: Initialize management guest Git repository
+  ansible.builtin.shell: |
+    set -e
+    cd /srv/homelab
+    if [ ! -d .git ]; then
+      git init -q -b main
+      git config user.name "Homelab Management"
+      git config user.email "mgmt@{{ lab_domain }}"
+      git add -A
+      git commit -q -m "operator bootstrap snapshot"
+      git init -q --bare /srv/git/homelab.git
+      git remote add origin /srv/git/homelab.git
+      git push -q -u origin main
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Install reconciliation systemd units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: homelab-reconcile.service.j2
+      dest: /etc/systemd/system/homelab-reconcile.service
+    - src: homelab-reconcile.timer.j2
+      dest: /etc/systemd/system/homelab-reconcile.timer
+
+- name: Install health check helper executable bit
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: file
+    mode: "0755"
+  loop:
+    - /srv/homelab/scripts/reconcile.py
+    - /srv/homelab/scripts/health_checks.py
+    - /srv/homelab/scripts/render_config.py

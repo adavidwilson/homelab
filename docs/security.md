@@ -24,9 +24,10 @@ needs manual hardware provisioning.
   root cleanup and updates. Wi-Fi credentials also exist in the encrypted state
   file because IncusOS config is the source of truth.
 * **Firewall hardening**: the management port 8443 (Incus API + IncusOS API +
-  UI) is unconditionally dropped on every interface except `lo` and
-  `tailscale0`. This is stricter than upstream and applies to the LAN and all
-  guest bridges. DHCPv4/v6 client replies are explicitly accepted in the input
+  UI) is dropped on every interface except `lo`, `tailscale0`, and the single
+  operator-bootstrapped management guest (`iifname homelab0 ip saddr
+  10.10.0.2 tcp dport 8443 accept`). The LAN and all other guest bridges stay
+  dropped. DHCPv4/v6 client replies are explicitly accepted in the input
   baseline; per-interface rules for `wlan0` accept only UDP 41641 (Tailscale
   WireGuard, authenticated) and drop everything else from the LAN.
 * **Seed Wi-Fi/Tailscale provisioning**: `wifi.yaml` and `services.yaml` may
@@ -34,8 +35,9 @@ needs manual hardware provisioning.
   `ScrubWifiSeed` removes `wifi.yaml` and strips `passphrase` from
   `network.*` and `auth_key` from `services.*` on the installed seed partition,
   leaving no plaintext Wi-Fi PSK or Tailscale auth key in the unencrypted
-  partition. The seed partition is small, but until scrub it is plaintext on
-  disk — see "Credential exposure" below.
+  partition. The seed-data partition is 2 GiB and also holds the baked signed
+  Incus application (no secrets), but the seed tar credentials are plaintext
+  for the first boot after apply — see "Credential exposure" below.
 
 ## What cannot be preserved / is weaker than upstream
 
@@ -43,11 +45,11 @@ needs manual hardware provisioning.
   certificates with our personal chain (upstream's test scripts put `TestOS`
   CNs; upstream production CAs are not available to us), **upstream update
   servers cannot be used**. The appliance must use our custom signed update
-  mirror (`provider.yaml` `server_url` + `update_ca`), otherwise the initial
-  checked update fails with an S/MIME verification error (non-fatal, but Incus
-  app installation fails because apps are downloaded from the provider). There
-  is no way to trust both upstream and our personal images without upstream
-  signing keys.
+  mirror (`provider.yaml` `server_url` + `update_ca`). To avoid a first-boot
+  dependency on that mirror, the build bakes only the signed `incus` application
+  sysext into the image's seed-data partition behind the seed tar area;
+  `incus-osd` installs it before the startup update check. There is no way to
+  trust both upstream and our personal images without upstream signing keys.
 * **Secure Boot on restrictive firmware**: some N100 mini-PC firmware does not
   expose Setup Mode / custom key enrollment. If the N100 cannot enroll our
   keys, upstream's supported degraded mode (`security.missing_secure_boot:
@@ -73,7 +75,8 @@ needs manual hardware provisioning.
    scrubs the **installed disk's** seed partition; the original ISO/USB still
    contains them until overwritten/destroyed.
 2. **Two-USB flow** (`scripts/make_site.py --separate-seed`): public base
-   image (empty seed partition, no secrets) plus a small FAT image labelled
+   image (empty seed tar area, no secrets; contains only the baked signed Incus
+   application header/artifact) plus a small FAT image labelled
    `SEED_DATA` holding `install.yaml`, `network.yaml`, `wifi.yaml`,
    `services.yaml`, etc. Keep the SEED_DATA USB separately; remove it after
    install (IncusOS copies the files to the target seed partition during
@@ -90,7 +93,8 @@ needs manual hardware provisioning.
 ## Management access
 
 * No host SSH; IncusOS remains API/console only.
-* API 8443 restricted by nftables to `lo` and `tailscale0` (LAN and guest
+* API 8443 restricted by nftables to `lo`, `tailscale0`, and the operator
+  management guest at `10.10.0.2` on `homelab0` (LAN and all other guest
   bridges dropped). Tailscale's own connection to `localhost:8443` is on
   loopback and still allowed.
 * Tailscale service seeded with a single-use auth key, fixed port 41641,
@@ -125,9 +129,13 @@ needs manual hardware provisioning.
 
 * Host remains minimal (Incus, KVM, network, firewall, Tailscale, storage,
   updates). Applications run in Incus guests.
-* Planned Hermes VM gets its own disk, SSH/VNC only on the tailnet, no host
-  privileges. Caddy runs in a guest for `*.lab.<domain>` with DNS-01 deSEC;
-  tokens are injected into the guest at provisioning time, never baked into
-  host images or seed files.
-* Guest isolation on `incusbr0` is default bridge connectivity; enable Incus
-  network ACLs later if stricter isolation is wanted (`docs/guests.md`).
+* `mgmt`, `update-server`, `caddy` and `test-app` are unprivileged Incus
+  containers; Hermes is the only VM and gets its own disk, SSH/VNC restricted
+  to the tailnet by its guest firewall. Caddy runs in a container for
+  `*.lab.<domain>` with DNS-01 deSEC; the deSEC token exists only in the
+  management guest and Caddy guest (mode 0600/0400), never in images or seed
+  files.
+* Guests are on the private `homelab0` bridge with per-guest nftables default-
+  deny input rules generated from the service catalog. The management guest is
+  the only guest allowed to reach the host Incus API (TCP 8443) directly; the
+  host firewall drops 8443 everywhere else except loopback and `tailscale0`.

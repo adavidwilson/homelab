@@ -10,12 +10,12 @@ Usage:
   python3 scripts/publish_update.py --version 202612211627 \
       --mirror out/update-mirror [--src out/src/incus-os] [--channel custom]
 """
+
 import argparse
 import gzip
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -43,7 +43,11 @@ def main():
     ap.add_argument("--src", default=str(ROOT / "out" / "src" / "incus-os"))
     ap.add_argument("--channel", default="custom")
     ap.add_argument("--origin", default="incusos-wifi-appliance")
-    ap.add_argument("--no-os", action="store_true", help="publish only application artifacts (fast test)")
+    ap.add_argument(
+        "--no-os",
+        action="store_true",
+        help="publish only application artifacts (fast test)",
+    )
     args = ap.parse_args()
 
     src = Path(args.src).resolve()
@@ -52,15 +56,28 @@ def main():
     mirror.mkdir(parents=True, exist_ok=True)
     tools = Path.home() / ".local" / "tools" / "usr" / "bin"
     env = dict(os.environ)
-    env["PATH"] = ":".join([str(Path.home() / ".local/bin"), str(Path.home() / ".local/go/bin"),
-                            str(tools), env.get("PATH", "")])
+    env["PATH"] = ":".join(
+        [
+            str(Path.home() / ".local/bin"),
+            str(Path.home() / ".local/go/bin"),
+            str(tools),
+            env.get("PATH", ""),
+        ]
+    )
 
     if not (src / "incus-osd" / "image-publisher").exists():
-        raise SystemExit(f"build tree {src} lacks incus-osd/image-publisher; run scripts/build.sh first")
+        raise SystemExit(
+            f"build tree {src} lacks incus-osd/image-publisher; run scripts/build.sh first"
+        )
     if not (out / f"IncusOS_{args.version}.manifest.json").exists():
         # Generate IncusOS manifests (requires upstream generate-manifests binary).
         (src / "upload").mkdir(exist_ok=True)
-        subprocess.run([str(src / "incus-osd" / "generate-manifests"), "."], cwd=src, env=env, check=True)
+        subprocess.run(
+            [str(src / "incus-osd" / "generate-manifests"), "."],
+            cwd=src,
+            env=env,
+            check=True,
+        )
         upload = src / "upload"
         for p in upload.glob("*.json"):
             shutil.move(str(p), str(out / p.name))
@@ -79,7 +96,11 @@ def main():
     zip_path = stage / f"image-{args.version}-amd64.zip"
     try:
         with zipfile.ZipFile(zip_path, "w", allowZip64=True) as zf:
-            for name in [f"IncusOS_{args.version}.manifest.json", "incus.manifest.json", "debug.manifest.json"]:
+            for name in [
+                f"IncusOS_{args.version}.manifest.json",
+                "incus.manifest.json",
+                "debug.manifest.json",
+            ]:
                 p = out / name
                 if p.exists():
                     add_to_zip(zf, name + ".gz", gz_bytes(p))
@@ -101,19 +122,36 @@ def main():
 
         keys_src = src
         pub_env = dict(env)
-        pub_env.update({
-            "SIG_KEY": str(keys_src / "certs" / "cas" / "update-E1.key"),
-            "SIG_CERTIFICATE": str(keys_src / "incus-osd" / "certs" / "files" / "update-E1.crt"),
-            "SIG_CHAIN": str(keys_src / "incus-osd" / "certs" / "files" / "root-E1.crt"),
-            "UPDATE_CHANNEL": args.channel,
-            "UPDATE_ORIGIN": args.origin,
-        })
-        subprocess.run([str(src / "incus-osd" / "image-publisher"), "sync", str(mirror), str(zip_path)], env=pub_env, check=True)
+        pub_env.update(
+            {
+                "SIG_KEY": str(keys_src / "certs" / "cas" / "update-E1.key"),
+                "SIG_CERTIFICATE": str(
+                    keys_src / "incus-osd" / "certs" / "files" / "update-E1.crt"
+                ),
+                "SIG_CHAIN": str(
+                    keys_src / "incus-osd" / "certs" / "files" / "root-E1.crt"
+                ),
+                "UPDATE_CHANNEL": args.channel,
+                "UPDATE_ORIGIN": args.origin,
+            }
+        )
+        subprocess.run(
+            [
+                str(src / "incus-osd" / "image-publisher"),
+                "sync",
+                str(mirror),
+                str(zip_path),
+            ],
+            env=pub_env,
+            check=True,
+        )
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
     print(f"published {args.version} (channel {args.channel}) to {mirror}")
-    print(f"serve as provider server_url = http://<host>:<port>/... where index.sjson is at {mirror}/index.sjson")
+    print(
+        f"serve as provider server_url = http://<host>:<port>/... where index.sjson is at {mirror}/index.sjson"
+    )
     for p in sorted(mirror.iterdir()):
         print("  ", p.name)
 

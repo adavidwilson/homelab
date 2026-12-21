@@ -1,0 +1,29 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible for the homelab. Default-deny ingress; only the exact
+# flows declared in config/homelab.yaml are permitted.
+flush ruleset
+
+table inet filter {
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        iif "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+        ip protocol icmp accept
+        ip6 nexthdr icmpv6 icmpv6 type { echo-request, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
+        udp sport 67 udp dport 68 accept
+        udp sport 547 udp dport 546 accept
+{% for rule in guest_firewall[inventory_hostname] | default([]) %}
+        ip saddr {{ rule.source }} {{ rule.proto }} dport {{ rule.port }} accept comment "{{ rule.comment }}"
+{% endfor %}
+    }
+
+    chain output {
+        type filter hook output priority 0; policy accept;
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+    }
+}

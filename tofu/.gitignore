@@ -1,0 +1,8 @@
+# OpenTofu state is stored locally inside the management guest and is never
+# committed to Git. Runtime files are ignored here as a second line of defence.
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform/
+.terraform.lock.hcl
+generated.auto.tfvars.json

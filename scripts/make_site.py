@@ -12,6 +12,7 @@ Examples:
 
 The base image itself is never modified; outputs are written under out/deploy/.
 """
+
 import argparse
 import hashlib
 import shutil
@@ -23,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-import inject_seed  # noqa: E402
+import inject_seed
 
 TOOLS = Path.home() / ".local/tools/usr/bin"
 
@@ -49,15 +50,24 @@ def make_seed_usb(seed_tar: Path, out_img: Path, size_mb: int = 16):
             t.extractall(td, filter="data")
         for entry in sorted(Path(td).iterdir()):
             if entry.is_file():
-                subprocess.run([mcopy, "-i", str(out_img), str(entry), "::/"], check=True)
+                subprocess.run(
+                    [mcopy, "-i", str(out_img), str(entry), "::/"], check=True
+                )
 
     # Quick verification: list files and check the volume label.
     mdir = shutil.which("mdir") or str(TOOLS / "mdir")
-    listing = subprocess.run([mdir, "-i", str(out_img), "::/"], capture_output=True, text=True, check=True).stdout
+    listing = subprocess.run(
+        [mdir, "-i", str(out_img), "::/"], capture_output=True, text=True, check=True
+    ).stdout
     if "SEED_DATA" not in listing and "seed_data" not in listing.lower():
         # mdir may not print the label depending on mtools version; verify with mlabel.
         mlabel = shutil.which("mlabel") or str(TOOLS / "mlabel")
-        label = subprocess.run([mlabel, "-s", "-i", str(out_img), "::"], capture_output=True, text=True, check=True).stdout
+        label = subprocess.run(
+            [mlabel, "-s", "-i", str(out_img), "::"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
         if "seed_data" not in label.lower():
             raise RuntimeError(f"SEED_DATA label missing from {out_img}: {label!r}")
     return out_img
@@ -65,19 +75,36 @@ def make_seed_usb(seed_tar: Path, out_img: Path, size_mb: int = 16):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["base", "test-wired", "test-wifi", "real"], default="real")
-    ap.add_argument("--base-version", help="version suffix of out/images/incusos-wifi-<ver>.{iso,img}")
+    ap.add_argument(
+        "--mode", choices=["base", "test-wired", "test-wifi", "real"], default="real"
+    )
+    ap.add_argument(
+        "--base-version",
+        help="version suffix of out/images/incusos-wifi-<ver>.{iso,img}",
+    )
     ap.add_argument("--base-iso", help="explicit base ISO path")
     ap.add_argument("--base-img", help="explicit base raw image path")
-    ap.add_argument("--seed", help="existing seed tar (otherwise render with make_seed.py)")
+    ap.add_argument(
+        "--seed", help="existing seed tar (otherwise render with make_seed.py)"
+    )
     ap.add_argument("--allow-placeholder", action="store_true")
-    ap.add_argument("--out-prefix", required=True, help="output path prefix, e.g. out/deploy/atlas")
-    ap.add_argument("--separate-seed", action="store_true", help="do not embed seed; also build SEED_DATA FAT image")
+    ap.add_argument(
+        "--out-prefix", required=True, help="output path prefix, e.g. out/deploy/atlas"
+    )
+    ap.add_argument(
+        "--separate-seed",
+        action="store_true",
+        help="do not embed seed; also build SEED_DATA FAT image",
+    )
     ap.add_argument("--skip-iso", action="store_true")
     ap.add_argument("--skip-img", action="store_true")
     args = ap.parse_args()
 
-    prefix = (ROOT / args.out_prefix).resolve() if not Path(args.out_prefix).is_absolute() else Path(args.out_prefix)
+    prefix = (
+        (ROOT / args.out_prefix).resolve()
+        if not Path(args.out_prefix).is_absolute()
+        else Path(args.out_prefix)
+    )
     prefix.parent.mkdir(parents=True, exist_ok=True)
     seeds_dir = ROOT / "out" / "seeds"
     seeds_dir.mkdir(parents=True, exist_ok=True)
@@ -86,7 +113,14 @@ def main():
         seed_tar = Path(args.seed).resolve()
     else:
         seed_tar = seeds_dir / f"{args.mode}.tar"
-        cmd = [sys.executable, str(ROOT / "scripts" / "make_seed.py"), "--mode", args.mode, "--out", str(seed_tar)]
+        cmd = [
+            sys.executable,
+            str(ROOT / "scripts" / "make_seed.py"),
+            "--mode",
+            args.mode,
+            "--out",
+            str(seed_tar),
+        ]
         if args.allow_placeholder:
             cmd.append("--allow-placeholder")
         subprocess.run(cmd, check=True)
@@ -136,16 +170,19 @@ def main():
 
     sums = Path(str(prefix) + ".sha256")
     with open(sums, "w") as f:
-        for p in outputs:
-            f.write(f"{sha256(p)}  {p.name}\n")
+        f.writelines(f"{sha256(p)}  {p.name}\n" for p in outputs)
     outputs.append(sums)
 
     print("wrote:")
     for p in outputs:
         print(f"  {p} ({p.stat().st_size / 1048576:.1f} MiB)")
     if not args.separate_seed and args.mode != "base":
-        print("WARNING: this image embeds plaintext Wi-Fi/Tailscale credentials in the seed partition.")
-        print("         Treat it as a secret; first boot scrubs the target seed partition after applying.")
+        print(
+            "WARNING: this image embeds plaintext Wi-Fi/Tailscale credentials in the seed partition."
+        )
+        print(
+            "         Treat it as a secret; first boot scrubs the target seed partition after applying."
+        )
         print("         Use --separate-seed for the safer two-USB flow.")
 
 

@@ -1,0 +1,68 @@
+---
+lab_domain: lab.example.com
+guests:
+  mgmt:
+    ipv4: 10.10.0.2
+    image: images:debian/13
+    type: container
+    cpu: '2'
+    memory: 2GiB
+    disk: 12GiB
+    role: management
+    deploy_test: false
+  update-server:
+    ipv4: 10.10.0.3
+    image: images:debian/13
+    type: container
+    cpu: '1'
+    memory: 512MiB
+    disk: 4GiB
+    role: update_server
+    deploy_test: true
+  caddy:
+    ipv4: 10.10.0.10
+    image: images:debian/13
+    type: container
+    cpu: '1'
+    memory: 512MiB
+    disk: 4GiB
+    role: caddy
+    deploy_test: true
+  hermes:
+    ipv4: 10.10.0.40
+    image: images:debian/13
+    type: virtual-machine
+    cpu: '4'
+    memory: 5GiB
+    disk: 60GiB
+    role: hermes
+    deploy_test: false
+  test-app:
+    ipv4: 10.10.0.60
+    image: images:debian/13
+    type: container
+    cpu: '1'
+    memory: 256MiB
+    disk: 3GiB
+    role: example
+    deploy_test: true
+http_services:
+  - name: caddy
+    host: caddy
+    guest: caddy
+    kind: static
+    response: "Homelab Caddy HTTPS ingress: OK"
+    deploy_test: true
+  - name: test
+    host: test
+    guest: test-app
+    backend_ip: 10.10.0.60
+    backend_port: 8080
+    deploy_test: true
+    health_path: /
+  - name: hermes
+    host: hermes
+    guest: hermes
+    backend_ip: 10.10.0.40
+    backend_port: 9120
+    deploy_test: false

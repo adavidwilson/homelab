@@ -4,6 +4,8 @@
 Only what IncusOS images need: 128-byte entries, protective MBR, primary + backup GPT.
 GUIDs, names, attributes and type GUIDs are copied verbatim from the source image.
 """
+
+import itertools
 import struct
 import sys
 import zlib
@@ -25,7 +27,9 @@ class Partition:
     def __init__(self, raw: bytes, entry_size: int):
         self.type_guid = raw[0:16]
         self.unique_guid = raw[16:32]
-        self.first_lba, self.last_lba, self.attributes = struct.unpack("<QQQ", raw[32:56])
+        self.first_lba, self.last_lba, self.attributes = struct.unpack(
+            "<QQQ", raw[32:56]
+        )
         name = raw[56:128].decode("utf-16-le").rstrip("\x00")
         self.name = name
         self.raw = bytearray(raw[:entry_size])
@@ -118,11 +122,14 @@ class GPT:
             # Check partitions are within usable bounds and non-overlapping.
             ranges = []
             for p in self.partitions:
-                if p.first_lba < self.first_usable_lba or p.last_lba > self.last_usable_lba:
+                if (
+                    p.first_lba < self.first_usable_lba
+                    or p.last_lba > self.last_usable_lba
+                ):
                     raise ValueError(f"partition {p.name} outside usable LBA range")
                 ranges.append((p.first_lba, p.last_lba, p.name))
             ranges.sort()
-            for (a1, a2, an), (b1, b2, bn) in zip(ranges, ranges[1:]):
+            for (a1, a2, an), (b1, b2, bn) in itertools.pairwise(ranges):
                 if b1 <= a2:
                     raise ValueError(f"partitions {an} and {bn} overlap")
 
@@ -148,8 +155,19 @@ def _build_entries(partitions, num_entries, entry_size):
     return bytes(raw)
 
 
-def _write_gpt_at(f, sector_size, entries_lba, entries_raw, header_lba, backup_lba,
-                  first_usable, last_usable, disk_guid, num_entries, entry_size):
+def _write_gpt_at(
+    f,
+    sector_size,
+    entries_lba,
+    entries_raw,
+    header_lba,
+    backup_lba,
+    first_usable,
+    last_usable,
+    disk_guid,
+    num_entries,
+    entry_size,
+):
     entries_crc = zlib.crc32(entries_raw) & 0xFFFFFFFF
     header = bytearray(
         struct.pack(
@@ -183,8 +201,10 @@ def _write_gpt_at(f, sector_size, entries_lba, entries_raw, header_lba, backup_l
 def _protective_mbr(total_sectors: int, sector_size: int) -> bytes:
     mbr = bytearray(512)
     size = min(total_sectors - 1, 0xFFFFFFFF)
-    struct.pack_into("<BBBBBBBBII", mbr, 446, 0x00, 0x00, 0x02, 0x00, 0xEE, 0xFF, 0xFF, 0xFF, 1, size)
-    mbr[510:512] = b"\x55\xAA"
+    struct.pack_into(
+        "<BBBBBBBBII", mbr, 446, 0x00, 0x00, 0x02, 0x00, 0xEE, 0xFF, 0xFF, 0xFF, 1, size
+    )
+    mbr[510:512] = b"\x55\xaa"
     return bytes(mbr)
 
 
@@ -204,9 +224,13 @@ def write_iso_from_raw(src: Path, dst: Path, sector_size: int = 2048, progress=N
     for p in gpt.partitions:
         offset, size = gpt.partition_bytes(p)
         if offset % sector_size != 0:
-            raise ValueError(f"partition {p.name} offset {offset} not aligned to {sector_size}")
+            raise ValueError(
+                f"partition {p.name} offset {offset} not aligned to {sector_size}"
+            )
         if size % sector_size != 0:
-            raise ValueError(f"partition {p.name} size {size} not aligned to {sector_size}")
+            raise ValueError(
+                f"partition {p.name} size {size} not aligned to {sector_size}"
+            )
         first = offset // sector_size
         last = first + size // sector_size - 1
         parts.append(p.with_lbas(first, last))
@@ -233,7 +257,7 @@ def write_iso_from_raw(src: Path, dst: Path, sector_size: int = 2048, progress=N
             while remaining:
                 chunk = fin.read(min(8 * 1024 * 1024, remaining))
                 if not chunk:
-                    raise IOError(f"short read while copying {sp.name}")
+                    raise OSError(f"short read while copying {sp.name}")
                 fout.write(chunk)
                 remaining -= len(chunk)
             if progress:
@@ -252,13 +276,31 @@ def write_iso_from_raw(src: Path, dst: Path, sector_size: int = 2048, progress=N
         last_usable = backup_entries_lba - 1
 
         _write_gpt_at(
-            fout, sector_size, 2, entries_raw, 1, backup_lba,
-            first_usable, last_usable, gpt.disk_guid, gpt.num_entries, gpt.entry_size,
+            fout,
+            sector_size,
+            2,
+            entries_raw,
+            1,
+            backup_lba,
+            first_usable,
+            last_usable,
+            gpt.disk_guid,
+            gpt.num_entries,
+            gpt.entry_size,
         )
         # Backup GPT (entries then header).
         _write_gpt_at(
-            fout, sector_size, backup_entries_lba, entries_raw, backup_lba, 1,
-            first_usable, last_usable, gpt.disk_guid, gpt.num_entries, gpt.entry_size,
+            fout,
+            sector_size,
+            backup_entries_lba,
+            entries_raw,
+            backup_lba,
+            1,
+            first_usable,
+            last_usable,
+            gpt.disk_guid,
+            gpt.num_entries,
+            gpt.entry_size,
         )
 
     return total_size
@@ -270,11 +312,15 @@ def main():
         sector = int(sys.argv[3]) if len(sys.argv) > 3 else 512
         g = GPT(path, sector)
         g.verify()
-        print(f"disk_guid={_guid_str(g.disk_guid)} sector_size={sector} partitions={len(g.partitions)}")
+        print(
+            f"disk_guid={_guid_str(g.disk_guid)} sector_size={sector} partitions={len(g.partitions)}"
+        )
         for p in g.partitions:
             off, size = g.partition_bytes(p)
-            print(f"  {p.name:24s} type={_guid_str(p.type_guid)} guid={_guid_str(p.unique_guid)} "
-                  f"offset={off} size={size}")
+            print(
+                f"  {p.name:24s} type={_guid_str(p.type_guid)} guid={_guid_str(p.unique_guid)} "
+                f"offset={off} size={size}"
+            )
         return
 
     if len(sys.argv) == 4 and sys.argv[1] == "raw2iso":
@@ -287,7 +333,10 @@ def main():
         print(f"wrote {dst} ({size / 1048576:.1f} MiB)")
         return
 
-    print("usage: gpt.py show <image> [sector_size] | gpt.py raw2iso <raw> <iso>", file=sys.stderr)
+    print(
+        "usage: gpt.py show <image> [sector_size] | gpt.py raw2iso <raw> <iso>",
+        file=sys.stderr,
+    )
     sys.exit(2)
 
 

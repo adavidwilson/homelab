@@ -49,9 +49,11 @@ Steps performed (all under `out/`, never touching `secrets/` except reading):
 1. **Upstream fetch** — clones `https://github.com/lxc/incus-os.git` (or
    reuses `out/src/incus-os`), checks out the pinned commit from
    `upstream.lock`, resets tracked files.
-2. **Patch application** — applies `patches/0001-…patch` and
-   `patches/0002-…patch` with `git apply`. Fails loudly if the pinned upstream
-   moves and a patch no longer applies; never silently drops a change.
+2. **Patch application** — applies all `patches/*.patch` in order
+   (`0001` Wi-Fi support, `0002` rootless build adjustments, `0003` baked Incus
+   app and management firewall exception) with `git apply`. Fails loudly if the
+   pinned upstream moves and a patch no longer applies; never silently drops a
+   change.
 3. **Subimage selection** — moves unused `mkosi.images/*` directories out of
    the build tree (default keeps `base incus debug`; set `--images` to change)
    so mkosi builds only what this appliance needs. `app-build` is told the same
@@ -88,9 +90,11 @@ Steps performed (all under `out/`, never touching `secrets/` except reading):
 9. **mkosi build** — writes `mkosi.version` to echo the chosen version (or UTC
    `YYYYMMDDHHMM`) and runs `mkosi -f --cache-dir out/cache/mkosi build`.
    Output in `out/src/incus-os/mkosi.output/`.
-10. **Signing injection** — `scripts/inject-secure-boot-vars.sh` (writes
-    `keys/`, `mkosi.der`, DB/KEX/PK `.auth` files to the ESP) and
-    `scripts/inject-random-seed.sh` (random seed file for systemd).
+10. **Signing and baked-app injection** — `scripts/inject-secure-boot-vars.sh`
+    (writes `keys/`, `mkosi.der`, DB/KEX/PK `.auth` files to the ESP),
+    `scripts/inject-random-seed.sh` (random seed file for systemd) and
+    `scripts/inject_baked_incus.py` (writes the baked-app header at seed offset
+    16 MiB and `incus.raw` at offset 64 MiB).
 11. **Artifacts** — copies the raw disk image to
     `out/images/incusos-wifi-<ver>.img`, converts it to
     `out/images/incusos-wifi-<ver>.iso` with `scripts/gpt.py raw2iso`,

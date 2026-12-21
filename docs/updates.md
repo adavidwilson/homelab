@@ -36,9 +36,10 @@ unless one has upstream's production keys. Therefore:
 * The real seed points `provider.yaml` at `UPDATE_SERVER_URL` with our update
   CA (`keys/update-ca.crt` / `update-E1.crt`), and `update.yaml` channel
   `custom`.
-* If the provider is unreachable/wrong (e.g., upstream default), the initial
-  update check logs an S/MIME error and the Incus application is not installed
-  (as observed in the first E2E attempt). Always configure the provider.
+* The signed `incus` application is baked into the image and installed before
+  the startup update check, so an unreachable provider does not block Incus
+  startup. Configure the provider for later OS/app updates; the internal
+  update-server guest (`10.10.0.3:8080`) is deployed by bootstrap.
 
 ## Publishing pipeline
 
@@ -67,17 +68,19 @@ unless one has upstream's production keys. Therefore:
 4. Mirror layout (serve at provider `server_url`, e.g. `http://host:8123/os`
    if the mirror dir is `<root>/os`):
 
-   ```
+   ```text
    index.json / index.sjson / index.html
    <version>/update.json, update.sjson, changelog.json?, x86_64/*.gz
    ```
 
-5. Deployment of the update channel (real): host the mirror on the tailnet
-   (e.g. behind the Caddy guest or a simple static HTTPS server on the builder;
-   the TLS certificate should be trusted by the appliance or use HTTP on the
-   tailnet — index authenticity comes from S/MIME, downloads are SHA-256
-   verified and the usr image/verity signature are checked). Point
-   `site.env` `UPDATE_SERVER_URL` at it and rebuild/install the seed.
+5. Deployment of the update channel (real): the update-server guest
+   (`10.10.0.3`) serves the mirror over HTTP on port 8080 under
+   `/srv/update-mirror/os`; the operator bootstrap stages the directory from
+   `out/update-mirror`. The real seed points `UPDATE_SERVER_URL` at
+   `http://10.10.0.3:8080/os`; index authenticity comes from S/MIME, downloads
+   are SHA-256 verified and the usr image/verity signature is checked. The
+   update server is reachable only from the host, the management guest and
+   Caddy according to its guest firewall rules.
 
 ## Staging, activation and rollback
 
@@ -107,7 +110,7 @@ update; the QEMU probe implements the equivalents inside the guest):
 3. IPv4 address + default route (`ip -4 addr`, `ip route`); ping gateway.
 4. DNS resolution (`resolvectl query` / `getent hosts`).
 5. Tailscale connected (`tailscale status`; host reachable over tailnet).
-6. Incus service running (`incus list`, `incus network show incusbr0`).
+6. Incus service running (`incus list`, `incus network show homelab0`).
 7. Guests started (Hermes VM running; containers running) and guest network
    works (ping gateway, DNS, HTTP from a guest).
 8. LUKS recovery key still available/valid if firmware changed.
@@ -119,9 +122,9 @@ remains manual).
 
 ## Rollback caveat: guest data
 
-Host A/B rollback restores the host OS only. `incusbr0` network, guest root
-disks, VM disks and application data (including the Hermes VM) live in
-`/var/lib/incus` on the encrypted state partition and are **not** snapshot or
+Host A/B rollback restores the host OS only. `homelab0` network configuration,
+guest root disks, VM disks and application data (including the Hermes VM) live
+in `/var/lib/incus` on the encrypted state partition and are **not** snapshot or
 rollback-protected by this mechanism. A host rollback may leave newer guest
 files with an older host OS. Plan independent guest backups (future: Borg/
 restic guest backup jobs, Incus project export/restore) — not implemented in

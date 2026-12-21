@@ -1,0 +1,3 @@
+# Unified diffs for upstream patches necessarily contain context lines that
+# begin with a space followed by Go tabs; do not report them as whitespace errors.
+*.patch -whitespace

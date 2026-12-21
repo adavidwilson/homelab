@@ -1,0 +1,13 @@
+# Build carrier for the pinned custom Caddy binary with the deSEC DNS-01 provider.
+# Versions are pinned in versions.lock; no deSEC token is passed at build time.
+FROM docker.io/library/caddy:2.11.9-builder AS builder
+
+RUN xcaddy build v2.11.9 \
+      --with github.com/caddy-dns/desec@v1.1.1
+
+FROM docker.io/library/caddy:2.11.9
+
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy
+
+# Build-time validation: fail the build if the deSEC module is absent.
+RUN caddy list-modules | grep -qx "dns.providers.desec"

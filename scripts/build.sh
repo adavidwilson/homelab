@@ -24,13 +24,31 @@ usage() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --version) OS_VERSION="$2"; shift 2 ;;
-    --images) IMAGES="$2"; shift 2 ;;
-    --clean) CLEAN=1; shift ;;
-    --skip-apps) SKIP_APPS=1; shift ;;
-    --test) TEST_IMAGE=1; shift ;;
-    -h|--help) usage ;;
-    *) echo "unknown option: $1" >&2; usage ;;
+    --version)
+      OS_VERSION="$2"
+      shift 2
+      ;;
+    --images)
+      IMAGES="$2"
+      shift 2
+      ;;
+    --clean)
+      CLEAN=1
+      shift
+      ;;
+    --skip-apps)
+      SKIP_APPS=1
+      shift
+      ;;
+    --test)
+      TEST_IMAGE=1
+      shift
+      ;;
+    -h | --help) usage ;;
+    *)
+      echo "unknown option: $1" >&2
+      usage
+      ;;
   esac
 done
 
@@ -72,7 +90,7 @@ git -C "$SRC" fetch --all --tags --quiet || true
 git -C "$SRC" checkout --force "$UPSTREAM_COMMIT"
 git -C "$SRC" reset --hard "$UPSTREAM_COMMIT" >/dev/null
 git -C "$SRC" clean -fdq \
-  -e app-build -e mkosi.images -e mkosi.packages -e incus-osd -e certs \
+  -e app-build -e mkosi.packages -e certs \
   -e mkosi.crt -e mkosi.key -e .cache -e mkosi.output -e mkosi.tools 2>/dev/null || true
 
 echo "== applying local patches"
@@ -102,14 +120,23 @@ for img in "$SRC"/mkosi.images/*; do
   esac
 done
 
+# Remove any previous test-only overlay files so a production build after a
+# test build never inherits the probe or simulated AP service.
+rm -rf "$SRC/mkosi.images/base/mkosi.extra/usr/local/bin/incusos-test-probe" \
+  "$SRC/mkosi.images/base/mkosi.extra/usr/local/lib/incusos-test" \
+  "$SRC/mkosi.images/base/mkosi.extra/usr/lib/systemd/system/incusos-test-ap.service" \
+  "$SRC/mkosi.images/base/mkosi.extra/usr/lib/systemd/system/incusos-test-probe.service" \
+  "$SRC/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/99-incusos-test.preset" \
+  "$SRC/mkosi.images/base/mkosi.conf.d/95-test.conf"
+
 # Optional test-only overlay: an in-guest probe service and mac80211_hwsim/hostapd
 # AP simulator. Never included in production images.
 if [ "$TEST_IMAGE" = 1 ]; then
   echo "== adding TEST-ONLY overlay (probe + simulated AP)"
   cp -a "$ROOT/test/overlay/." "$SRC/mkosi.images/base/mkosi.extra/"
   chmod 755 "$SRC/mkosi.images/base/mkosi.extra/usr/local/bin/incusos-test-probe" \
-            "$SRC/mkosi.images/base/mkosi.extra/usr/local/lib/incusos-test/ap-setup.sh"
-  cat > "$SRC/mkosi.images/base/mkosi.conf.d/95-test.conf" <<'EOF'
+    "$SRC/mkosi.images/base/mkosi.extra/usr/local/lib/incusos-test/ap-setup.sh"
+  cat >"$SRC/mkosi.images/base/mkosi.conf.d/95-test.conf" <<'EOF'
 [Content]
 Packages=
     bash
@@ -161,6 +188,11 @@ cp "$SRC/incus-osd/certs/files/secureboot-DB-"*.crt "$SRC/mkosi.images/base/mkos
 # --- Build Go binaries, helper debs, and app artifacts.
 echo "== building incus-osd and helper binaries"
 (cd "$SRC" && make incus-osd flasher-tool generate-licenses generate-manifests image-publisher initrd-utils)
+# Always refresh the incus-osd binary embedded in the base image. A full
+# app-build would do this, but --skip-apps skips app-build, which can otherwise
+# leave a stale patched binary in the base tree.
+mkdir -p "$SRC/mkosi.images/base/mkosi.extra/usr/local/bin"
+install -m 0755 "$SRC/incus-osd/incus-osd" "$SRC/mkosi.images/base/mkosi.extra/usr/local/bin/incus-osd"
 
 echo "== building helper .debs (rootless dpkg-deb)"
 cp "$SRC/incus-osd/initrd-utils" "$SRC/mkosi.packages/initrd-utils/initrd-utils"
@@ -171,7 +203,10 @@ python3 "$ROOT/scripts/build_debs.py" "$SRC" "$SRC/mkosi.packages"
 if [ "$SKIP_APPS" = 0 ]; then
   echo "== building application artifacts for images: $IMAGES"
   (cd "$SRC/app-build" && INCUSOS_IMAGES="$IMAGES" python3 build-applications.py) \
-    > "$LOGS/app-build.log" 2>&1 || { tail -40 "$LOGS/app-build.log" >&2; exit 1; }
+    >"$LOGS/app-build.log" 2>&1 || {
+    tail -40 "$LOGS/app-build.log" >&2
+    exit 1
+  }
 else
   echo "== skipping application artifact build (--skip-apps)"
 fi
@@ -179,18 +214,18 @@ fi
 if [ -z "$OS_VERSION" ]; then
   OS_VERSION="$(date -u +%Y%m%d%H%M)"
 fi
-printf '#!/bin/sh\necho %s\n' "$OS_VERSION" > "$SRC/mkosi.version"
+printf '#!/bin/sh\necho %s\n' "$OS_VERSION" >"$SRC/mkosi.version"
 chmod +x "$SRC/mkosi.version"
 
 echo "== building image with mkosi (version $OS_VERSION, images: $IMAGES)"
 BUILD_LOG="$LOGS/mkosi-build-${OS_VERSION}.log"
 set +e
-(cd "$SRC" && mkosi -f --cache-dir "$CACHE/mkosi" build) > "$BUILD_LOG" 2>&1
+(cd "$SRC" && mkosi -f --cache-dir "$CACHE/mkosi" build) >"$BUILD_LOG" 2>&1
 rc=$?
 set -e
 if [ $rc -ne 0 ]; then
   echo "ERROR: mkosi build failed; last log lines:" >&2
-  tr '\r' '\n' < "$BUILD_LOG" | tail -40 >&2
+  tr '\r' '\n' <"$BUILD_LOG" | tail -40 >&2
   exit $rc
 fi
 
@@ -204,6 +239,13 @@ fi
 echo "== injecting Secure Boot variables and random seed"
 (cd "$SRC" && ./scripts/inject-secure-boot-vars.sh "$RAW" && ./scripts/inject-random-seed.sh "$RAW")
 
+if [ ! -f "$SRC/mkosi.output/incus.raw" ]; then
+  echo "ERROR: $SRC/mkosi.output/incus.raw missing; cannot bake Incus application" >&2
+  exit 1
+fi
+echo "== baking signed Incus application into seed-data partition"
+python3 "$ROOT/scripts/inject_baked_incus.py" "$RAW" --incus "$SRC/mkosi.output/incus.raw"
+
 IMG_NAME="incusos-wifi-${OS_VERSION}"
 if [ "$TEST_IMAGE" = 1 ]; then
   IMG_NAME="${IMG_NAME}-test"
@@ -211,14 +253,13 @@ fi
 RAW_OUT="$OUT/images/${IMG_NAME}.img"
 ISO_OUT="$OUT/images/${IMG_NAME}.iso"
 cp "$RAW" "$RAW_OUT"
-python3 "$ROOT/scripts/gpt.py" raw2iso "$RAW_OUT" "$ISO_OUT" > "$LOGS/raw2iso.log"
-sha256sum "$RAW_OUT" "$ISO_OUT" > "$OUT/images/${IMG_NAME}.sha256"
+python3 "$ROOT/scripts/gpt.py" raw2iso "$RAW_OUT" "$ISO_OUT" >"$LOGS/raw2iso.log"
+sha256sum "$RAW_OUT" "$ISO_OUT" >"$OUT/images/${IMG_NAME}.sha256"
 
-for f in incus.raw debug.raw; do
-  [ -f "$SRC/mkosi.output/$f" ] && cp "$SRC/mkosi.output/$f" "$OUT/artifacts/${IMG_NAME}-$f"
-done
-for f in base.manifest; do
-  [ -f "$SRC/mkosi.output/$f" ] && cp "$SRC/mkosi.output/$f" "$OUT/artifacts/${IMG_NAME}-$f"
+for f in incus.raw debug.raw base.manifest; do
+  if [ -f "$SRC/mkosi.output/$f" ]; then
+    cp "$SRC/mkosi.output/$f" "$OUT/artifacts/${IMG_NAME}-$f"
+  fi
 done
 
 echo "== done"

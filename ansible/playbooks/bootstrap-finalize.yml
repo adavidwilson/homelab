@@ -1,0 +1,59 @@
+---
+- name: Finalize management guest state and turn on reconciliation
+  hosts: role_management
+  gather_facts: false
+  tasks:
+    - name: Push OpenTofu state to management guest
+      ansible.builtin.copy:
+        src: "{{ tofu_state_path }}"
+        dest: /srv/homelab/tofu/terraform.tfstate
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Push OpenTofu provider lock file
+      ansible.builtin.copy:
+        src: "{{ tofu_lock_path }}"
+        dest: /srv/homelab/tofu/.terraform.lock.hcl
+        owner: root
+        group: root
+        mode: "0600"
+      when: tofu_lock_path is defined
+
+    - name: Initialize OpenTofu provider metadata on management guest
+      ansible.builtin.command:
+        cmd: tofu -chdir=/srv/homelab/tofu init -input=false -no-color
+      changed_when: false
+
+    - name: Validate OpenTofu configuration on management guest
+      ansible.builtin.command:
+        cmd: tofu -chdir=/srv/homelab/tofu validate -no-color
+      changed_when: false
+
+    - name: Verify management guest sees all guests through its own Incus certificate
+      ansible.builtin.command:
+        cmd: incus list --format csv
+      changed_when: false
+      register: mgmt_incus_list
+
+    - name: Enable and start reconciliation timer
+      ansible.builtin.systemd_service:
+        name: homelab-reconcile.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Record bootstrap completion marker
+      ansible.builtin.copy:
+        dest: /srv/homelab/out/bootstrap-complete.json
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          {
+            "state": "complete",
+            "management": "{{ inventory_hostname }}",
+            "lab_domain": "{{ lab_domain }}",
+            "incus_remote": "atlas"
+          }

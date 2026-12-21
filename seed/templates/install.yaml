@@ -1,3 +1,4 @@
+---
 # Strict Secure Boot + TPM target for the N100 appliance.
 version: "1"
 force_reboot: true

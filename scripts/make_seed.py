@@ -10,15 +10,12 @@ Modes:
 
 Secrets are only read for real mode and never printed.
 """
+
 import argparse
 import io
 import json
 import os
-import shutil
-import subprocess
-import sys
 import tarfile
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,7 +56,9 @@ def load_site_env() -> dict:
 def admin_cert_pem() -> str:
     cert = KEYS / "admin-client.crt"
     if not cert.exists():
-        raise SystemExit(f"missing admin client certificate {cert}; run scripts/gen_admin_cert.sh")
+        raise SystemExit(
+            f"missing admin client certificate {cert}; run scripts/gen_admin_cert.sh"
+        )
     return cert.read_text()
 
 
@@ -142,11 +141,7 @@ def install_yaml(mode: str, env: dict) -> str:
 
 
 def applications_yaml() -> str:
-    return (
-        'version: "1"\n'
-        "applications:\n"
-        "  - name: incus\n"
-    )
+    return 'version: "1"\napplications:\n  - name: incus\n'
 
 
 def incus_yaml(include_cert: bool) -> str:
@@ -234,10 +229,7 @@ def build_files(mode: str) -> dict[str, str]:
             files["wifi.yaml"] = wifi
     if mode in ("test-wired", "test-wifi"):
         files["kernel.yaml"] = (
-            'version: "1"\n'
-            "console:\n"
-            "  - device: /dev/ttyS0\n"
-            "    baud_rate: 115200\n"
+            'version: "1"\nconsole:\n  - device: /dev/ttyS0\n    baud_rate: 115200\n'
         )
         probe = [
             "poweroff: true",
@@ -260,19 +252,35 @@ def build_files(mode: str) -> dict[str, str]:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["base", "test-wired", "test-wifi", "real"], required=True)
+    parser.add_argument(
+        "--mode", choices=["base", "test-wired", "test-wifi", "real"], required=True
+    )
     parser.add_argument("--out", required=True)
-    parser.add_argument("--allow-placeholder", action="store_true", help="allow real mode with placeholder credentials")
-    parser.add_argument("--show-files", action="store_true", help="print rendered non-secret files")
+    parser.add_argument(
+        "--allow-placeholder",
+        action="store_true",
+        help="allow real mode with placeholder credentials",
+    )
+    parser.add_argument(
+        "--show-files", action="store_true", help="print rendered non-secret files"
+    )
     args = parser.parse_args()
 
     if args.mode == "real" and not args.allow_placeholder:
         ssid = read_secret("wifi-ssid")
         psk = read_secret("wifi-password")
         key = read_secret("tailscale-authkey")
-        if any(word in (ssid + " " + psk).lower() for word in ("dummy", "placeholder", "changeme", "example", "replace")):
-            raise SystemExit("secrets/wifi-{ssid,password} look like placeholders; replace them or pass --allow-placeholder")
-        if any(word in key.lower() for word in ("replace", "dummy", "placeholder", "example")):
+        if any(
+            word in (ssid + " " + psk).lower()
+            for word in ("dummy", "placeholder", "changeme", "example", "replace")
+        ):
+            raise SystemExit(
+                "secrets/wifi-{ssid,password} look like placeholders; replace them or pass --allow-placeholder"
+            )
+        if any(
+            word in key.lower()
+            for word in ("replace", "dummy", "placeholder", "example")
+        ):
             raise SystemExit("secrets/tailscale-authkey looks like a placeholder")
 
     files = build_files(args.mode)
@@ -296,7 +304,9 @@ def main():
             info.mtime = 0
             tar.addfile(info, io.BytesIO(data))
     os.chmod(out, 0o600)
-    print(f"wrote {out} ({sum(len(v) for v in files.values())} bytes, files: {', '.join(files)})")
+    print(
+        f"wrote {out} ({sum(len(v) for v in files.values())} bytes, files: {', '.join(files)})"
+    )
 
 
 if __name__ == "__main__":

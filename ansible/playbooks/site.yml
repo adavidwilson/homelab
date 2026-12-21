@@ -1,0 +1,41 @@
+---
+- name: Ensure Python and base prerequisites in Incus guests (no SSH required)
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Bootstrap python3 in guest over Incus exec
+      ansible.builtin.raw: |
+        if ! command -v python3 >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3 python3-apt python3-yaml ca-certificates
+        fi
+      changed_when: false
+
+- name: Provision update server guest
+  hosts: role_update_server
+  become: false
+  roles:
+    - base
+    - update_server
+
+- name: Provision Caddy ingress guest
+  hosts: role_caddy
+  become: false
+  roles:
+    - base
+    - caddy
+
+- name: Provision example backend guest
+  hosts: role_example
+  become: false
+  roles:
+    - base
+    - example
+
+- name: Provision Hermes VM
+  hosts: role_hermes
+  become: false
+  roles:
+    - base
+    - hermes

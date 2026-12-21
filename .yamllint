@@ -1,0 +1,11 @@
+---
+extends: default
+
+rules:
+  comments-indentation: disable
+  document-start:
+    present: true
+  line-length:
+    max: 160
+  truthy:
+    check-keys: false

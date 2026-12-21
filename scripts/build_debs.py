@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build the two small helper .debs IncusOS needs (initrd-utils, microcode-metapackage)
 without debhelper/debuild, so the build works on a rootless builder."""
-import os
+
+import glob
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -46,7 +46,7 @@ def build_initrd_utils(src: Path, out: Path):
             parts = line.split()
             sources, dest_dir = parts[0], parts[-1]
             dest = root / dest_dir.lstrip("/")
-            for source in __import__("glob").glob(str(pkg / sources)):
+            for source in glob.glob(str(pkg / sources)):
                 src_path = Path(source)
                 dst_path = dest / src_path.name
                 if src_path.is_dir():
@@ -68,17 +68,21 @@ def build_initrd_utils(src: Path, out: Path):
             link_path.symlink_to("/" + target.lstrip("/"))
 
         # os-release (generated from the template during the upstream debuild).
-        os_release = (pkg / "os-release.in").read_text().replace("@IMAGE_ID@", "IncusOS")
+        os_release = (
+            (pkg / "os-release.in").read_text().replace("@IMAGE_ID@", "IncusOS")
+        )
         (root / "usr" / "lib").mkdir(parents=True, exist_ok=True)
         (root / "usr" / "lib" / "os-release").write_text(os_release)
 
-        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(out)], check=True)
+        subprocess.run(
+            ["dpkg-deb", "--root-owner-group", "--build", str(root), str(out)],
+            check=True,
+        )
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
 def build_microcode(src: Path, out: Path):
-    pkg = src / "mkosi.packages" / "microcode-metapackage"
     root = Path(tempfile.mkdtemp(prefix="microcode-deb-"))
     try:
         control = root / "DEBIAN"
@@ -94,14 +98,19 @@ def build_microcode(src: Path, out: Path):
             "Description: Metapackage for installing CPU microcode\n"
             " Metapackage pinning CPU microcode updates on amd64 builds.\n"
         )
-        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(out)], check=True)
+        subprocess.run(
+            ["dpkg-deb", "--root-owner-group", "--build", str(root), str(out)],
+            check=True,
+        )
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
 def main():
     if len(sys.argv) != 3:
-        print("usage: build_debs.py <incus-os-src> <mkosi.packages dir>", file=sys.stderr)
+        print(
+            "usage: build_debs.py <incus-os-src> <mkosi.packages dir>", file=sys.stderr
+        )
         sys.exit(2)
     src = Path(sys.argv[1]).resolve()
     out = Path(sys.argv[2]).resolve()

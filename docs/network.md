@@ -2,7 +2,7 @@
 
 ## Topology
 
-```
+```text
                  Wi-Fi access point (WPA2/WPA3-Personal)
                           │  802.11 association only
                           ▼
@@ -12,13 +12,12 @@
    │     • networkd   : DHCPv4/static IPv4, routes, DNS, MTU           │
    │     • nftables   : input policy, API restriction, host firewall   │
    │                                                                   │
-   │   IPv4 forwarding + Incus bridge NAT (incusbr0, 10.x.x.0/24)      │
+   │   IPv4 forwarding + homelab0 NAT bridge (10.10.0.0/24)            │
    │        │                                                          │
-   │        ├── system containers / VMs  (DHCP + DNS from Incus)       │
-   │        └── Hermes VM                (SSH/VNC, persistent volume)  │
+   │        ├── LXC containers: mgmt/update-server/caddy/test-app      │
+   │        └── Hermes VM: SSH/VNC + persistent disk                   │
    │                                                                   │
-   │  Tailscale (host)  ── management access only (API 8443 via        │
-   │                       tailscale0 or loopback; advertised 10.x/24) │
+   │  Tailscale (host)  ── advertised 10.10.0.0/24 subnet route        │
    └───────────────────────────────────────────────────────────────────┘
 ```
 
@@ -27,28 +26,30 @@
 Standard 802.11 client (infrastructure) mode does not provide a transparent
 Ethernet bridge: the AP enforces the 3-address frame format and MAC addresses
 of arbitrary guest frames cannot be sent over the air without WDS/4-address
-support. IncusOS's default **Incus-managed NAT bridge** is retained unchanged:
-`apply_defaults: true` in `incus.yaml` creates storage pool `local`, network
-`incusbr0` (IPv4 + IPv6 ULA, DHCP, DNS via Incus's dnsmasq) and puts `eth0` on
-the default profile. Guest traffic is routed and source-NATed by the host
-through `wlan0`, so it survives Wi-Fi reconnects and host reboots exactly as
-wired Internet sharing does.
+support. IncusOS's default `incusbr0` remains available for Incus defaults, but
+the service layer creates a dedicated NAT bridge through OpenTofu:
 
-Guest-side controls available without changing Incus:
-* static DHCP leases / IP reservations via Incus `network` config
-  (`ipv4.dhcp.ranges`, `bridge.hwaddr`, per-instance `ipv4.address`),
-* guest-to-guest connectivity on `incusbr0` (Incus default),
-* ACLs/firewall on `incusbr0` via Incus network ACLs (`incus network acl`) if
-  guest isolation is desired later.
+* `homelab0`: `10.10.0.1/24`, `ipv4.nat=true`, `ipv6.address=none`, created
+  during operator bootstrap.
+* Service guests have static addresses on `homelab0`; outbound traffic is
+  routed and source-NATed by the host through `wlan0` and survives Wi-Fi
+  reconnects and host reboots.
+* Each guest receives an nftables input policy rendered by
+  `scripts/render_config.py` and installed by the `base` Ansible role: Caddy
+  accepts 443 from the tailnet, backends accept their port from Caddy, Hermes
+  accepts SSH/VNC from the tailnet and management, and all other guest ingress
+  is dropped.
+* Guest-to-guest traffic uses the `homelab0` bridge; backend services rely on
+  their guest firewalls to restrict sources to Caddy or management.
 
 ## Interface ownership (one manager per layer)
 
 | Layer | Owner | Configuration |
 |---|---|---|
 | 802.11 association, WPA2-PSK / WPA3-SAE, reconnect | **iwd** | profiles in `/var/lib/iwd` (0600); `/etc/iwd/main.conf` sets `EnableNetworkConfiguration=false` |
-| IPv4 addressing (DHCP/static), default route, DNS, NTP servers, MTU | **systemd-networkd** + resolved | generated `20-wireless-<name>.network` matched by `PermanentMACAddress`, same template logic as wired |
-| Firewall / NAT | **nftables** (IncusOS `inet incus-osd` chains + Incus's own NAT rules for `incusbr0`) | `ApplyInputFilters`, `ApplyForwardFilters`, `ApplyNotrackFilters` |
-| Guest bridge DHCP/DNS/NAT | **Incus** | default `incusbr0` from `apply_defaults` |
+| IPv4 addressing (DHCP/static), default route, DNS, NTP servers, MTU | **systemd-networkd** + resolved | generated `20-wireless-<name>.network` matched by `MACAddress`, same template logic as wired |
+| Firewall / NAT | **nftables** (IncusOS `inet incus-osd` chains + Incus NAT rules for `homelab0`) | `ApplyInputFilters`, `ApplyForwardFilters`, `ApplyNotrackFilters` |
+| Guest bridge DHCP/DNS/NAT | **Incus / OpenTofu** | `homelab0` created in `tofu/` (10.10.0.1/24, NAT) |
 
 `iwd` is explicitly told not to configure addresses, so there is no
 competition with `systemd-networkd`; `iwd` profiles are rewritten from the
@@ -97,8 +98,8 @@ bridge/veth devices or link files.
 ### Persistence across boots and updates
 
 * After first boot the merged network config (including the SSID/passphrase)
-  is stored in IncusOS's encrypted state file (`/var/lib/incus-os/state.txt`,
-  TPM-sealed LUKS partition).
+  is stored in IncusOS's encrypted state file
+  (`/var/lib/incus-os/state.txt`, TPM-sealed LUKS partition).
 * The iwd profile (`=<hex-ssid>.psk` or `<ssid>.psk`, 0600) lives in
   `/var/lib/iwd`, which is in the initrd cleanup allowlist so it survives root
   partition cleanup and A/B updates.
@@ -127,12 +128,12 @@ bridge/veth devices or link files.
 
 Table `inet incus-osd`, chain `input` (rebuilt on every apply):
 
-1. **Management restriction (always first):**
-   `iifname != lo iifname != tailscale0 tcp dport 8443 drop`
-   — Incus API, IncusOS API (`/os` proxy) and UI port 8443 are unreachable
-   from the LAN or guests; only loopback or the Tailscale interface can reach
-   it. Tailscale itself dials `https+insecure://localhost:8443` (upstream
-   behaviour).
+1. **Management access and restriction:**
+   `iifname homelab0 ip saddr 10.10.0.2 tcp dport 8443 accept` followed by
+   `iifname != lo iifname != tailscale0 tcp dport 8443 drop` — Incus API,
+   IncusOS API (`/os` proxy) and UI port 8443 are reachable from loopback, the
+   Tailscale interface and the management guest only; the LAN and all other
+   guests stay dropped.
 2. **Per-interface chain** (only for interfaces with `firewall_rules`, matched
    on the real kernel device `wlan0` for wireless):
    * baseline accept/drop rules: established/related, invalid drop, ICMP
@@ -144,25 +145,24 @@ Table `inet incus-osd`, chain `input` (rebuilt on every apply):
 
 Forward filtering (`ApplyForwardFilters`) treats the wireless device like a
 wired physical interface (skips renaming/MAC tables, includes it in the
-managed-interface set). Incus's own NAT rules for `incusbr0` are unchanged;
-outbound guest traffic is masqueraded out `wlan0`.
+managed-interface set). Incus's NAT rules for `homelab0` are created with the
+network; outbound guest traffic is masqueraded out `wlan0`.
 
-## Tailscale and remote management
+## Service ingress and tailnet access
 
-`services.yaml` (real seed) enables Tailscale with `port: 41641` (matching the
-firewall acceptance), `advertised_routes: [10.10.0.0/24]` (so the tailnet can
-reach guests behind IncusOS when subnet routes are approved), and
-`accept_routes: false`, `accept_dns: false` (the host uses DNS from DHCP unless
-configured otherwise; split DNS for `*.lab.<domain>` is handled on the tailnet
-side). Host SSH is not enabled; management uses the Incus/IncusOS API over the
-tailnet and the Tailscale SSH/ Incus console as configured later.
+The host is the only Tailscale node and advertises `10.10.0.0/24` (approve the
+subnet route in the tailnet admin console). Tailnet clients reach Caddy at
+`10.10.0.10:443`; Caddy proxies to backend guests on `homelab0`. Backend guest
+firewalls accept only Caddy (`10.10.0.10`) for HTTP ports and management
+(`10.10.0.2`) or the tailnet (`100.64.0.0/10`) for Hermes SSH/VNC. The host
+API on 8443 is never exposed to the LAN.
 
 ## IPv6
 
 IPv4 is the reliability target. `addresses: [dhcp4]` is what the appliance
 seed configures; networkd's IPv6 support is inherited from upstream and link-
-local addresses may exist, but no SLAAC/DHCPv6 is configured by default. Guest
-IPv6 on `incusbr0` is Incus's default ULA; it is independent of Wi-Fi IPv6.
-This is documented as a deliberate scope decision, not a regression: enabling
-`dhcp6`/`slaac` on the wireless interface is a config change, not a code
-change, and was not tested.
+local addresses may exist, but no SLAAC/DHCPv6 is configured by default.
+`homelab0` is IPv4-only (`ipv6.address=none`); this is independent of Wi-Fi
+IPv6. This is documented as a deliberate scope decision, not a regression:
+enabling `dhcp6`/`slaac` on the wireless interface is a config change, not a
+code change, and was not tested.

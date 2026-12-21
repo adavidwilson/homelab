@@ -23,14 +23,15 @@ Runs without building an image or needing hardware:
 * Static assertions on the current build tree (if present): package manifest
   contains `iwd`, `firmware-iwlwifi`, `wireless-regdb`; production manifest
   contains **no** `hostapd`; raw and ISO GPT verified with identical
-  labels/offsets/GUIDs; production image seed partition is empty; public UKI
+  labels/offsets/GUIDs; production image seed tar area is empty and the baked Incus app header is present; public UKI
   signature verifies with `sbverify --cert keys/mkosi.crt` when `sbverify` is
   available.
 * `--e2e` additionally runs the QEMU tests below.
 
-**Reference run result:** 19 passed, 0 failed (before the final rebuild;
-see final report for the final counts). The only skipped check in the first
-run was UKI `sbverify` before `keys/mkosi.crt` was copied by the build script.
+**Reference run result:** 27 passed, 0 failed (sequential application of all
+three patches, Go build/unit tests, gofmt, patch assertions, seed hygiene,
+GPT/raw→ISO checks, baked Incus app header, wireless package manifest checks,
+no test-only hostapd in the production manifest, and UKI signature check).
 
 ## 2. QEMU install/boot/Wi-Fi E2E (`scripts/test_e2e.py` + test image probe)
 
@@ -54,10 +55,11 @@ The harness builds a real disk-level simulation:
   `ovmf_vars.fd`), then removes the USB via QMP `device_del` so the installed
   NVMe disk boots.
 * Installed system boots with Secure Boot on + TPM -> LUKS unlock; network
-  config comes from the seed; the **local signed update mirror**
-  (`out/update-mirror`, served on host `:8123`, guest reaches host at
-  `10.0.2.2:8123`) provides the `incus` application sysext and manifests, so
-  first-boot app installation exercises the real signed-index path.
+  config comes from the seed; the baked signed `incus.raw` sysext in the
+  seed-data partition is installed by `incus-osd` before the startup update
+  check, so the E2E run does not require an update server. A local signed
+  update mirror (`out/update-mirror`, served on host `:8123`, guest reaches host
+  at `10.0.2.2:8123`) can still be used to exercise the signed-index path.
 * The in-guest probe waits for `/run/incus-os/unix.socket` and
   `system_is_ready=true`, runs checks, appends TAP-style `RESULT <name>
   PASS|FAIL` lines (plus diagnostics) to `/boot/incusos-test-results.txt` on
@@ -77,7 +79,7 @@ also passed 19/19):
 * `api_network_state`, `default_route` (`_vmgmt via 10.0.2.2`),
   `gateway_reachable`, `host_dns`, `host_outbound_http` (code 200),
   `fw_mgmt_tailnet_only`;
-* Incus app installed from the custom update mirror; `incus_incusbr0`,
+* Incus app installed (baked sysext); `incus_incusbr0`,
   `incus_container_running`, `guest_ipv4` (10.80.252.63),
   `guest_gateway`, `guest_nat_outbound`, `guest_dns`, `guest_outbound_http`
   via an `images:alpine/3.21` container on `incusbr0`;
@@ -106,8 +108,8 @@ setup **inside the VM** before `incus-osd` starts:
   and waits for reconnect + DHCP + gateway), then guest container NAT/DNS/HTTP
   through the Wi-Fi path, reboot persistence, and second-boot connectivity.
 
-Reference result on test image `202612211739-test` (final code):
-**PASS — 43/43 checks, 2 boots, 0 failures, ~230 s**:
+Reference result on test image `202612211700-test`:
+**PASS — 43/43 checks, 2 boots, 0 failures, ~382 s**:
 
 * boot 1: API/network state, route/DNS/HTTP via `wlan0` → `192.168.50.1`,
   `wifi_associated` (ssid `incusos-test`, API state `connected`),
@@ -217,3 +219,28 @@ strings out/test-e2e/<mode>-<stamp>/serial.log | less
 # Validation
 bash scripts/validate_project.sh
 ```
+
+## Operator bootstrap end-to-end QEMU test
+
+`scripts/test_bootstrap_e2e.py` exercises the real `scripts/bootstrap.sh`
+against a test image without touching a real tailnet or real secret files:
+
+* builds a `test-wifi` seed with `tailnet_test: true` so the test-only AP
+  simulator creates a veth named `tailscale0` and DNATs QEMU hostfwd traffic
+  from `127.0.0.1:8443` into the guest API path;
+* boots the image, waits for the baked Incus app and host API, and runs the
+  operator bootstrap with a temporary `site.env` (`ENABLE_HERMES=false`), a
+  placeholder deSEC token, the built Caddy image tar, and a tiny test update
+  mirror directory;
+* verifies all expected guests are running, the management guest can reach the
+  host Incus API directly through `homelab0` with its own certificate, the
+  bootstrap completion marker exists, the reconciliation timer is active, and
+  the update-server guest serves HTTP;
+* copies `out/evidence/bootstrap-e2e-{summary.json,log,serial.log}` and powers
+  off QEMU.
+
+The test requires an `incus` client on the operator `PATH` (and the Ansible
+`community.general` collection) in addition to the normal bootstrap tooling.
+Operator state/artifacts created by the test must be removed before a real
+bootstrap (`out/bootstrap`, `tofu/terraform.tfstate*`) because they belong to
+the disposable QEMU host.

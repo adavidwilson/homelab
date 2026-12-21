@@ -1,3 +1,4 @@
+---
 # Incus application seed: create default storage pool/network and trust the
 # admin client certificate (public certificate only; private key stays in keys/).
 version: "1"

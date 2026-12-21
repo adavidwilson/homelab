@@ -1,0 +1,25 @@
+# Pinned versions for reproducible builds and deployments.
+# Upstream IncusOS revision is pinned in upstream.lock as well.
+UPSTREAM_COMMIT=464517a425e5e06992f4aa8e7ba1a450e34d06ef
+
+# OpenTofu (installed inside the management guest)
+TOFU_VERSION=1.13.12
+TOFU_SHA256=8b3aaaedb04ee0744419d9af85b19f86f7c2e9573c1624bb6cadd3d7ed4634db
+
+# Incus OpenTofu provider (registry.opentofu.org/lxc/incus)
+INCUS_PROVIDER_VERSION=1.2.1
+
+# Ansible collections pinned in ansible/requirements.yml
+# Guest OS image (Incus image server)
+GUEST_IMAGE_DEBIAN=images:debian/13
+GUEST_IMAGE_ALPINE=images:alpine/3.21
+
+# Custom Caddy image (built with xcaddy, pinned Caddy + deSEC DNS module)
+CADDY_VERSION=2.11.9
+CADDY_BUILDER_IMAGE=docker.io/library/caddy:2.11.9-builder
+CADDY_RUNTIME_IMAGE=docker.io/library/caddy:2.11.9
+CADDY_DNS_DESEC_VERSION=v1.1.1
+
+# Builder tools used by the existing Wi-Fi image build
+MKOSI_VERSION=27.1
+GO_VERSION=1.27.5

@@ -1,0 +1,28 @@
+{
+    admin off
+    auto_https disable_redirects
+    email {{ caddy_acme_email }}
+    acme_ca {{ caddy_acme_ca }}
+    storage file_system /var/lib/caddy
+}
+
+{{ lab_domain }}, *.{{ lab_domain }} {
+    tls {
+        dns desec "{$DESEC_TOKEN}"
+        propagation_delay 90s
+        propagation_timeout 10m
+    }
+{% for svc in http_services %}
+    @svc_{{ loop.index }} host {{ svc.fqdn }}
+    handle @svc_{{ loop.index }} {
+{% if svc.kind | default('proxy') == 'static' %}
+        respond "{{ svc.response }}" 200
+{% else %}
+        reverse_proxy {{ svc.backend_ip }}:{{ svc.backend_port }}
+{% endif %}
+    }
+{% endfor %}
+    handle {
+        respond "Not found" 404
+    }
+}

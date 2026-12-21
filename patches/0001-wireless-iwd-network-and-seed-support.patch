@@ -1,6 +1,6 @@
 diff --git a/incus-osd/api/seed/wifi.go b/incus-osd/api/seed/wifi.go
 new file mode 100644
-index 0000000..7d9bfbd
+index 00000000..7d9bfbd8
 --- /dev/null
 +++ b/incus-osd/api/seed/wifi.go
 @@ -0,0 +1,21 @@
@@ -26,7 +26,7 @@ index 0000000..7d9bfbd
 +	SSID       string `json:"ssid"                 yaml:"ssid"`
 +}
 diff --git a/incus-osd/api/system_network.go b/incus-osd/api/system_network.go
-index d1bab93..785a111 100644
+index d1bab932..785a1116 100644
 --- a/incus-osd/api/system_network.go
 +++ b/incus-osd/api/system_network.go
 @@ -86,6 +86,16 @@ type SystemNetworkInterface struct {
@@ -63,7 +63,7 @@ index d1bab93..785a111 100644
  
  // SystemNetworkInterfaceStats holds RX/TX stats for an interface.
 diff --git a/incus-osd/cmd/incus-osd/main.go b/incus-osd/cmd/incus-osd/main.go
-index 3645602..f30d1e5 100644
+index 36456022..e8f15871 100644
 --- a/incus-osd/cmd/incus-osd/main.go
 +++ b/incus-osd/cmd/incus-osd/main.go
 @@ -691,6 +691,12 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
@@ -109,8 +109,32 @@ index 3645602..f30d1e5 100644
  	// Configure logging.
  	err = systemd.SetSyslog(ctx, s.System.Logging.Config.Syslog)
  	if err != nil {
+@@ -758,6 +781,23 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
+ 		}
+ 	}
+ 
++	// Now that the services seed has been applied and persisted in encrypted state,
++	// strip one-time service credentials (such as the Tailscale auth key) from the
++	// unencrypted seed partition.
++	if !s.ServicesSeedScrubbed {
++		err = seed.ScrubServicesSeed(ctx)
++		if err != nil {
++			slog.WarnContext(ctx, "Failed to scrub service credentials from the seed partition", "err", err)
++		} else {
++			s.ServicesSeedScrubbed = true
++
++			err = s.Save()
++			if err != nil {
++				return err
++			}
++		}
++	}
++
+ 	// Run services startup actions. This must be done before bringing up any storage pools.
+ 	for _, srvName := range services.Supported(s) {
+ 		srv, err := services.Load(ctx, s, srvName)
 diff --git a/incus-osd/cmd/initrd-utils/cleanup.go b/incus-osd/cmd/initrd-utils/cleanup.go
-index 06b04df..3117a28 100644
+index 06b04df0..3117a282 100644
 --- a/incus-osd/cmd/initrd-utils/cleanup.go
 +++ b/incus-osd/cmd/initrd-utils/cleanup.go
 @@ -9,6 +9,7 @@ import (
@@ -130,7 +154,7 @@ index 06b04df..3117a28 100644
  	"var/lib/migration-manager",
  	"var/lib/netbird",
 diff --git a/incus-osd/internal/network/network_templates.go b/incus-osd/internal/network/network_templates.go
-index 57ce2b6..7087b1f 100644
+index 57ce2b62..7087b1f6 100644
 --- a/incus-osd/internal/network/network_templates.go
 +++ b/incus-osd/internal/network/network_templates.go
 @@ -33,6 +33,7 @@ type netdevFileVariables struct {
@@ -142,7 +166,7 @@ index 57ce2b6..7087b1f 100644
  	MTU               int
  	VLANs             []api.SystemNetworkVLAN
 diff --git a/incus-osd/internal/network/networkd.go b/incus-osd/internal/network/networkd.go
-index 0753f41..62b72bd 100644
+index 0753f41d..62b72bd2 100644
 --- a/incus-osd/internal/network/networkd.go
 +++ b/incus-osd/internal/network/networkd.go
 @@ -132,6 +132,18 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
@@ -521,7 +545,7 @@ index 0753f41..62b72bd 100644
  			Name:      config.Interfaces[i].Name,
  			Interface: "_p" + strings.ToLower(strings.ReplaceAll(config.Interfaces[i].Hwaddr, ":", "")),
 diff --git a/incus-osd/internal/network/networkd_validate.go b/incus-osd/internal/network/networkd_validate.go
-index 1ac663c..442f2db 100644
+index 1ac663c4..442f2dbd 100644
 --- a/incus-osd/internal/network/networkd_validate.go
 +++ b/incus-osd/internal/network/networkd_validate.go
 @@ -85,6 +85,67 @@ func validateInterfaces(ctx context.Context, interfaces []api.SystemNetworkInter
@@ -636,7 +660,7 @@ index 1ac663c..442f2db 100644
  	for index, vlan := range cfg.VLANs {
  		err := validateName(vlan.Name)
 diff --git a/incus-osd/internal/network/templates/network-common.txt b/incus-osd/internal/network/templates/network-common.txt
-index 382e08d..b71d82a 100644
+index 382e08d2..b71d82ae 100644
 --- a/incus-osd/internal/network/templates/network-common.txt
 +++ b/incus-osd/internal/network/templates/network-common.txt
 @@ -1,5 +1,9 @@
@@ -652,7 +676,7 @@ index 382e08d..b71d82a 100644
  Name={{.Name}}
 diff --git a/incus-osd/internal/network/wireless.go b/incus-osd/internal/network/wireless.go
 new file mode 100644
-index 0000000..41762b8
+index 00000000..41762b83
 --- /dev/null
 +++ b/incus-osd/internal/network/wireless.go
 @@ -0,0 +1,417 @@
@@ -1075,7 +1099,7 @@ index 0000000..41762b8
 +}
 diff --git a/incus-osd/internal/network/wireless_test.go b/incus-osd/internal/network/wireless_test.go
 new file mode 100644
-index 0000000..71d055c
+index 00000000..71d055cb
 --- /dev/null
 +++ b/incus-osd/internal/network/wireless_test.go
 @@ -0,0 +1,190 @@
@@ -1270,7 +1294,7 @@ index 0000000..71d055c
 +	}
 +}
 diff --git a/incus-osd/internal/nftables/nft.go b/incus-osd/internal/nftables/nft.go
-index 66d4e74..d1d400f 100644
+index 66d4e745..d1d400fc 100644
 --- a/incus-osd/internal/nftables/nft.go
 +++ b/incus-osd/internal/nftables/nft.go
 @@ -3,7 +3,10 @@ package nftables
@@ -1392,7 +1416,7 @@ index 66d4e74..d1d400f 100644
  		if err != nil {
  			return err
 diff --git a/incus-osd/internal/rest/api_system_network.go b/incus-osd/internal/rest/api_system_network.go
-index af78b9a..d081e41 100644
+index af78b9a4..d081e41e 100644
 --- a/incus-osd/internal/rest/api_system_network.go
 +++ b/incus-osd/internal/rest/api_system_network.go
 @@ -120,8 +120,8 @@ func (s *Server) apiSystemNetwork(w http.ResponseWriter, r *http.Request) {
@@ -1454,7 +1478,7 @@ index af78b9a..d081e41 100644
  	err := nftables.ApplyHwaddrFilters(ctx, networkCfg)
  	if err != nil {
 diff --git a/incus-osd/internal/seed/network.go b/incus-osd/internal/seed/network.go
-index 92fc4d5..969825d 100644
+index 92fc4d56..969825d0 100644
 --- a/incus-osd/internal/seed/network.go
 +++ b/incus-osd/internal/seed/network.go
 @@ -79,6 +79,13 @@ func getDefaultNetworkConfig() (*api.SystemNetworkConfig, error) {
@@ -1473,10 +1497,10 @@ index 92fc4d5..969825d 100644
  			slog.Warn("Skipping network interface without a permanent MAC address", "name", attrs.Name)
 diff --git a/incus-osd/internal/seed/wifi.go b/incus-osd/internal/seed/wifi.go
 new file mode 100644
-index 0000000..cdd8c3b
+index 00000000..4d4eb129
 --- /dev/null
 +++ b/incus-osd/internal/seed/wifi.go
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,404 @@
 +package seed
 +
 +import (
@@ -1649,7 +1673,22 @@ index 0000000..cdd8c3b
 +		}
 +	}
 +
-+	// Strip one-time secrets from services seed files (Tailscale auth key).
++	return nil
++}
++
++// ScrubServicesSeed removes one-time service credentials (currently the Tailscale
++// auth key) from the installed system's seed partition. It must only be called
++// after the services seed has been applied and persisted into the encrypted state;
++// scrubbing earlier would remove credentials before the services can use them.
++func ScrubServicesSeed(ctx context.Context) error {
++	if _, err := os.Stat(targetSeedPartition); err != nil {
++		if os.IsNotExist(err) {
++			return nil
++		}
++
++		return err
++	}
++
 +	for _, ext := range []string{".json", ".yaml", ".yml"} {
 +		name := "services" + ext
 +
@@ -1868,7 +1907,7 @@ index 0000000..cdd8c3b
 +}
 diff --git a/incus-osd/internal/seed/wifi_test.go b/incus-osd/internal/seed/wifi_test.go
 new file mode 100644
-index 0000000..57d5599
+index 00000000..57d55992
 --- /dev/null
 +++ b/incus-osd/internal/seed/wifi_test.go
 @@ -0,0 +1,188 @@
@@ -2061,19 +2100,30 @@ index 0000000..57d5599
 +	require.Equal(t, "version: \"1\"\n", string(contents))
 +}
 diff --git a/incus-osd/internal/state/struct.go b/incus-osd/internal/state/struct.go
-index ee467e8..3e98783 100644
+index ee467e87..2b7eb765 100644
 --- a/incus-osd/internal/state/struct.go
 +++ b/incus-osd/internal/state/struct.go
-@@ -64,6 +64,7 @@ type State struct {
- 	SecureBootDisabled  bool       `json:"secure_boot_disabled"`
- 	FullAgentEnabled    bool       `json:"full_agent_enabled"`
- 	ServicesSeedApplied bool       `json:"services_seed_applied"`
-+	WifiSeedScrubbed    bool       `json:"wifi_seed_scrubbed"`
+@@ -59,11 +59,13 @@ type State struct {
+ 	TriggerNoSecureBootUpdate chan bool `json:"-"`
+ 	TriggerFallbackListener   chan bool `json:"-"`
+ 
+-	SecureBoot          SecureBoot `json:"secure_boot"`
+-	UsingSWTPM          bool       `json:"using_swtpm"`
+-	SecureBootDisabled  bool       `json:"secure_boot_disabled"`
+-	FullAgentEnabled    bool       `json:"full_agent_enabled"`
+-	ServicesSeedApplied bool       `json:"services_seed_applied"`
++	SecureBoot           SecureBoot `json:"secure_boot"`
++	UsingSWTPM           bool       `json:"using_swtpm"`
++	SecureBootDisabled   bool       `json:"secure_boot_disabled"`
++	FullAgentEnabled     bool       `json:"full_agent_enabled"`
++	ServicesSeedApplied  bool       `json:"services_seed_applied"`
++	ServicesSeedScrubbed bool       `json:"services_seed_scrubbed"`
++	WifiSeedScrubbed     bool       `json:"wifi_seed_scrubbed"`
  
  	Applications struct {
  		Debug            api.Application        `json:"debug"`
 diff --git a/mkosi.images/base/mkosi.conf.d/03-core-packages.conf b/mkosi.images/base/mkosi.conf.d/03-core-packages.conf
-index bb918d1..ccf76fa 100644
+index bb918d1d..ccf76fa5 100644
 --- a/mkosi.images/base/mkosi.conf.d/03-core-packages.conf
 +++ b/mkosi.images/base/mkosi.conf.d/03-core-packages.conf
 @@ -10,9 +10,11 @@ Packages=
@@ -2098,7 +2148,7 @@ index bb918d1..ccf76fa 100644
  # The libarchive and libxml2 removal is temporary, drop it after January 2027, the libnuma one after March 2027.
 diff --git a/mkosi.images/base/mkosi.extra/etc/iwd/main.conf b/mkosi.images/base/mkosi.extra/etc/iwd/main.conf
 new file mode 100644
-index 0000000..59391e5
+index 00000000..59391e50
 --- /dev/null
 +++ b/mkosi.images/base/mkosi.extra/etc/iwd/main.conf
 @@ -0,0 +1,3 @@
@@ -2106,7 +2156,7 @@ index 0000000..59391e5
 +# iwd handles L2 association only; systemd-networkd owns IPv4/IPv6 addressing.
 +EnableNetworkConfiguration=false
 diff --git a/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset b/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset
-index fdb7ac7..f66fde3 100644
+index fdb7ac7e..f66fde3f 100644
 --- a/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset
 +++ b/mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset
 @@ -1,6 +1,9 @@
@@ -2121,7 +2171,7 @@ index fdb7ac7..f66fde3 100644
  disable iscsid.socket
 diff --git a/mkosi.images/base/mkosi.extra/usr/lib/systemd/system/iwd.service.d/10-incusos.conf b/mkosi.images/base/mkosi.extra/usr/lib/systemd/system/iwd.service.d/10-incusos.conf
 new file mode 100644
-index 0000000..9aa2d51
+index 00000000..9aa2d51d
 --- /dev/null
 +++ b/mkosi.images/base/mkosi.extra/usr/lib/systemd/system/iwd.service.d/10-incusos.conf
 @@ -0,0 +1,6 @@

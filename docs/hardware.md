@@ -67,10 +67,11 @@ things to verify on first boot.
   Install wipes existing partition tables on the selected disk (upstream
   `ForceInstall` not set by default; if a GPT already exists install refuses
   unless `force_install` is configured).
-* Install creates the upstream partition layout (ESP 2 GiB, seed 100 MiB,
-  verity/usr slots, encrypted root, `_empty` scratch partitions for A/B
-  re-partitioning). `incus` `apply_defaults` creates storage pool `local`
-  (ZFS on the encrypted partition).
+* Install creates the upstream partition layout (ESP 2 GiB, seed-data 2 GiB
+  with the baked Incus application behind the seed tar, verity/usr slots,
+  encrypted root, `_empty` scratch partitions for A/B re-partitioning).
+  `incus` `apply_defaults` creates storage pool `local` (ZFS on the encrypted
+  partition); the service layer uses the OpenTofu-managed `homelab0` bridge.
 
 ## Graphics / Quick Sync
 
@@ -111,4 +112,5 @@ things to verify on first boot.
    only via tailnet.
 7. Tailscale join with a single-use auth key; approve subnet route
    `10.10.0.0/24` if guests need tailnet access.
-8. Hermes VM launch/SSH/VNC over tailnet.
+8. Run the operator bootstrap and verify all guests; check Hermes VM
+   SSH/VNC over the tailnet.

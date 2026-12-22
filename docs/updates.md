@@ -55,11 +55,24 @@ unless one has upstream's production keys. Therefore:
    `usr-verity-sig`). Gzip is deterministic (mtime 0). The `gpu-support`
    component is version-locked to the OS release and is only downloaded when
    the application is installed.
+
+   `publish_update.py` also packages signed Secure Boot key updates from
+   `keys/incusos/certs/efi/updates/*.auth` as a deterministic gzip-compressed
+   `SecureBootKeys_<version>.tar.gz` (tar members are bare
+   `KEK_`/`db_`/`dbx_<SHA256>.auth` files) and passes it to `image-publisher`
+   as `UPDATE_SECUREBOOT`. The images provider streams every asset through
+   `gzip.NewReader`, so the mirror file must be gzip-compressed; the appliance
+   decompresses it to `/tmp/SecureBootKeys_<version>.tar`. Use
+   `--secureboot-keys-dir <dir>` to override the source directory or
+   `--no-secureboot` to omit it (used for OS-only test mirrors).
 3. Runs upstream `image-publisher sync <mirror> <zip>` with:
    * `SIG_KEY=out/src/incus-os/certs/cas/update-E1.key`
    * `SIG_CERTIFICATE=out/src/incus-os/incus-osd/certs/files/update-E1.crt`
    * `SIG_CHAIN=out/src/incus-os/incus-osd/certs/files/root-E1.crt`
    * `UPDATE_CHANNEL=custom`, `UPDATE_ORIGIN=incusos-wifi-appliance`.
+   * `UPDATE_SECUREBOOT=<staged SecureBootKeys_<version>.tar.gz>` when key
+     updates exist; `image-publisher` adds an `update-secureboot` file entry
+     to the release index.
 
    Note: upstream's README example signs with `root-E1.key`/`root-E1.crt`,
    which does not pass the guest's `VerifySMIME` expected-intermediate check
@@ -72,7 +85,8 @@ unless one has upstream's production keys. Therefore:
 
    ```text
    index.json / index.sjson / index.html
-   <version>/update.json, update.sjson, changelog.json?, x86_64/*.gz
+   <version>/update.json, update.sjson, SecureBootKeys_<version>.tar.gz,
+   <version>/x86_64/*.gz
    ```
 
 5. Deployment of the update channel (real): the update-server guest
@@ -87,11 +101,29 @@ unless one has upstream's production keys. Therefore:
 ## Staging, activation and rollback
 
 * Automatic: with `update.yaml` `check_frequency: 6h`, `auto_reboot: true`,
-  maintenance window 03:30–05:00, IncusOS checks within the window, stages the
-  update, and reboots when allowed; boot confirmation marks success after
-  IncusOS starts (and `SuccessfulBoot` state). Application updates tied to the
-  OS version (`gpu-support`) are downloaded with the OS update and become
-  active after the reboot into the new slot.
+  `skip_startup_check: true`, maintenance window 03:30–05:00, IncusOS skips
+  the pre-Incus startup check (the update server is itself a guest started by
+  the Incus application) and checks during the maintenance window once the
+  update-server guest is up, stages the update, and reboots when allowed; boot
+  confirmation marks success after IncusOS starts (and `SuccessfulBoot`
+  state). Application updates tied to the OS version (`gpu-support`) are
+  downloaded with the OS update and become active after the reboot into the
+  new slot.
+* Secure Boot key updates: a full check compares the release version with
+  `SecureBoot.Version`; when an `update-secureboot` file is present, the
+  gzipped tar is downloaded and one absent KEK/`db`/`dbx` certificate is
+  appended per pass via `efi-updatevar` with TPM PCR7 binding. The system sets
+  `needs_reboot` and — when already ready — waits for a reboot (the automatic
+  reboot path only triggers during early startup). On the next boot
+  `VerifySecureBootUpdateApplied` confirms the firmware kept the variable
+  (journal: `Secure Boot update confirmed`); if the firmware dropped it, the
+  certificate must be enrolled from firmware setup. Verified on the N100 on
+  2026-12-22: `TestOS - Secure Boot 3 R1` (`db`, SHA256
+  `FA48633B…B828190`) and `TestOS - Secure Boot 4 R1` (`dbx`, `250A5E12…238DBB3`)
+  were applied and confirmed across two reboots, and the following full check
+  completed with `needs_reboot=false`. Manual checks can be triggered from a
+  trusted client with `POST /os/1.0/system/update/:check` (`{}` or
+  `{"os_only":true}` / `{"skip_secure_boot":true}`).
 * **Rollback is manual, not automatic.** IncusOS keeps the previous slot's UKI
   and usr image next to the new one, but the update path strips systemd-boot's
   boot-counting suffixes and relies on UKI profiles, so a failed boot into a new

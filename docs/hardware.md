@@ -141,16 +141,18 @@ Validated on a real N100 mini-PC from the single-USB site image
   webapp sign-in/basic login/status, SSH root + `hermes`, VNC RFB/VncAuth;
   mgmt-triggered OS-only update check upgraded the host `202612221200` →
   `202612222120` with `auto_reboot` (~4 min reboot, six guests Running,
-  23/23 health, HTTPS redirect/SSH/VNC re-verified).
+  23/23 health, HTTPS redirect/SSH/VNC re-verified); later full update checks
+  from `mgmt` applied and confirmed both pending Secure Boot key updates
+  (`TestOS - Secure Boot 3 R1` in `db`, `TestOS - Secure Boot 4 R1` in `dbx`)
+  across two reboots, finishing with `needs_reboot=false` and 23/23 health.
 * **Still to verify**: WPA3-SAE association on the real AP; exact Wi-Fi
   chipset/firmware load (`lspci -nnk`/`dmesg` not captured during bring-up);
   retrieving and storing the encryption recovery key
   (`encryption_recovery_keys_retrieved` was still `false` after bootstrap) and
   the recovery-key restore path; LAN-side `:8443` isolation from a separate
   LAN host; firmware boot-menu rollback / `next_boot_version: oldest`;
-  scheduled maintenance-window update checks (full checks currently fail at
-  the Secure Boot key-update step because the custom publisher does not emit
-  `SecureBootKeys_*.tar`; OS-only API checks work); GPU/Quick Sync transcode.
+  scheduled maintenance-window update checks and the firmware-dropped Secure
+  Boot manual-enrollment path; GPU/Quick Sync transcode.
 * **TUI note**: the original N100 image `202612221200` omitted Wi-Fi IPs from
   the TUI `Network configuration` footer (logical `wifi` name vs `wlan0`); the
   host now runs the fixed image `202612222120` after the live upgrade.

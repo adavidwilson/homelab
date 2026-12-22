@@ -14,8 +14,10 @@ Usage:
 import argparse
 import gzip
 import os
+import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
@@ -47,6 +49,16 @@ def main():
         "--no-os",
         action="store_true",
         help="publish only application artifacts (fast test)",
+    )
+    ap.add_argument(
+        "--secureboot-keys-dir",
+        default=str(ROOT / "keys" / "incusos" / "certs" / "efi" / "updates"),
+        help="directory with signed KEK_/db_/dbx_*.auth Secure Boot updates",
+    )
+    ap.add_argument(
+        "--no-secureboot",
+        action="store_true",
+        help="do not publish SecureBootKeys_<version>.tar even if updates exist",
     )
     args = ap.parse_args()
 
@@ -121,6 +133,50 @@ def main():
                 for p in sorted(out.glob(f"IncusOS_{args.version}.usr-*.raw")):
                     add_to_zip(zf, p.name + ".gz", gz_bytes(p))
 
+        secureboot_tar = None
+        if not args.no_secureboot:
+            sb_dir = Path(args.secureboot_keys_dir).resolve()
+            auth_files = (
+                sorted(p for p in sb_dir.glob("*.auth") if p.is_file())
+                if sb_dir.is_dir()
+                else []
+            )
+            if auth_files:
+                bad = [
+                    p.name
+                    for p in auth_files
+                    if not re.fullmatch(r"(KEK|db|dbx)_[0-9A-F]+\.auth", p.name)
+                ]
+                if bad:
+                    raise SystemExit(
+                        "invalid Secure Boot update filenames (expected "
+                        "KEK_/db_/dbx_<SHA256>.auth at top level): " + ", ".join(bad)
+                    )
+                secureboot_tar = stage / f"SecureBootKeys_{args.version}.tar.gz"
+                tar_path = stage / f"SecureBootKeys_{args.version}.tar"
+                with tarfile.open(tar_path, "w", format=tarfile.USTAR_FORMAT) as tf:
+                    for p in auth_files:
+                        info = tf.gettarinfo(str(p), arcname=p.name)
+                        info.uid = 0
+                        info.gid = 0
+                        info.uname = ""
+                        info.gname = ""
+                        info.mtime = 0
+                        info.mode = 0o644
+                        with open(p, "rb") as f:
+                            tf.addfile(info, f)
+                # The images provider streams every asset through gzip.NewReader,
+                # so serve SecureBootKeys_<version>.tar.gz (decompressed on the
+                # appliance to SecureBootKeys_<version>.tar).
+                secureboot_tar.write_bytes(
+                    gzip.compress(tar_path.read_bytes(), compresslevel=9, mtime=0)
+                )
+                tar_path.unlink()
+                print(
+                    "packaged Secure Boot key updates: "
+                    + ", ".join(p.name for p in auth_files)
+                )
+
         keys_src = src
         pub_env = dict(env)
         pub_env.update(
@@ -136,6 +192,8 @@ def main():
                 "UPDATE_ORIGIN": args.origin,
             }
         )
+        if secureboot_tar is not None:
+            pub_env["UPDATE_SECUREBOOT"] = str(secureboot_tar)
         subprocess.run(
             [
                 str(src / "incus-osd" / "image-publisher"),

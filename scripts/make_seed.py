@@ -191,6 +191,7 @@ def update_yaml(mode: str, env: dict) -> str:
         "auto_reboot: true\n"
         f"channel: {yaml_str(env['UPDATE_CHANNEL'])}\n"
         "check_frequency: 6h\n"
+        "skip_startup_check: true\n"
         "maintenance_windows:\n"
         "  - start_hour: 3\n"
         "    start_minute: 30\n"

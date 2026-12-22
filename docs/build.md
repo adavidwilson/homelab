@@ -145,9 +145,14 @@ in `app-build/applications.json`, and the timestamp version unless
   backups shared with others; back it up encrypted offline (losing it means
   you can no longer sign an update that installed appliances trust, and you
   must reinstall them).
-* Rotation is not implemented: changing keys requires a new image+install or
-  a planned Secure Boot key-update distribution (upstream index supports
-  `SecureBootKeys_*.tar`; our publisher does not produce one yet).
+* Signed KEK/`db`/`dbx` updates are distributed in
+  `SecureBootKeys_<version>.tar.gz` (gzip-compressed tar, because the images
+  provider streams assets through gzip), built by `scripts/publish_update.py`
+  from `keys/incusos/certs/efi/updates/*.auth` and published as an
+  `update-secureboot` index entry. Verified on the N100 on 2026-12-22 (DB-3 and
+  the DBX-4 certificate applied and confirmed across reboots). Replacing the
+  root/update/PK chain still requires a new image+install; keep `keys/incusos/`
+  offline.
 
 ## Rootless build limitations encountered
 

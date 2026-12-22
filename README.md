@@ -237,15 +237,19 @@ production image `202612222120`; latest test image `202612221700-test`):
   basic login + `/api/status`, SSH root/`hermes`, and VNC RFB 3.8 + VncAuth.
   N100 was live-upgraded to `202612222120` on 2026-12-22 via a
   mgmt-triggered OS-only API update check (`auto_reboot`; ~4 min reboot; all six
-  guests Running; 23/23 health; HTTPS redirect/SSH/VNC re-verified). Recovery-key retrieval is still pending
+  guests Running; 23/23 health; HTTPS redirect/SSH/VNC re-verified). Startup
+  update checks are skipped (`skip_startup_check: true`) because the
+  update-server guest starts after Incus; full update checks via the mgmt API
+  then applied and confirmed the pending Secure Boot key updates (DB-3 `db`,
+  DBX-4 `dbx`) across two reboots, and the publisher now emits
+  `SecureBootKeys_<version>.tar.gz`. Recovery-key retrieval is still pending
   (`encryption_recovery_keys_retrieved=false`).
 
 Still untested on the physical N100: WPA3-SAE, exact chipset/firmware log
 capture, LAN-side `:8443` isolation check, recovery-key restore, scheduled
-maintenance-window update checks (full checks currently stop at the missing
-`SecureBootKeys_*.tar` step), `next_boot_version: oldest` firmware boot-menu
-rollback, guest backups, visual TUI footer confirmation, and Quick Sync/i915
-transcode.
+maintenance-window update checks, firmware-dropped Secure Boot manual
+enrollment, `next_boot_version: oldest` firmware boot-menu rollback, guest
+backups, visual TUI footer confirmation, and Quick Sync/i915 transcode.
 
 ## Known limitations and security notes (summary)
 

@@ -229,7 +229,7 @@ python3 scripts/test_bootstrap_e2e.py \
 
 Two test images are built from the same tree: V1 (the installed base image,
 e.g. `202612221500-test`) and V2 (e.g. `202612221600-test`, built with
-`--skip-apps` and published with `python3 scripts/publish_update.py --version
+`--skip-apps` and published with `python3 scripts/publish_update.py --no-secureboot --version
 <V2> --mirror out/test-update-mirror`).
 
 The harness renders the `test-wifi` bootstrap seed with `update_test: true`,

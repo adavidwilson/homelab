@@ -36,9 +36,11 @@ area). `incus-osd` installs it before the first update check. This avoids any
 dependency on a temporary update server during install.
 
 The install seed's provider URL points at the internal update server
-(`http://10.10.0.3:8080/os`). Startup checks are skipped while the internal
-server does not exist yet; once bootstrap deploys the update-server guest, the
-host updates from it over the homelab bridge.
+(`http://10.10.0.3:8080/os`). Production `update.yaml` sets
+`skip_startup_check: true` because the update server is part of the Incus
+application, which starts after the blocking startup update check; the
+scheduled maintenance-window check (and manual API checks) run once the
+update-server guest is reachable.
 
 ## What bootstrap does
 

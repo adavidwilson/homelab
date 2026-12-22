@@ -179,10 +179,14 @@ production image `202612221200`; latest test image `202612221700-test`):
   package manifest checks and UKI signature verification.
 * Production image `202612221200` built (base, incus, debug, gpu-support;
   both sysexts baked; NVIDIA userland/kernel modules skipped). Signed update
-  mirror published in `out/update-mirror` (2.2 GiB). Real site image built
-  with the two-USB flow: `out/deploy/atlas.{iso,img}` (public base, empty seed
-  area) and `out/deploy/atlas-seed.img` (SEED_DATA with the real Wi-Fi/
-  Tailscale credentials; ACME still staging per `site.env`).
+  mirror published in `out/update-mirror` (2.2 GiB). Site image switched to
+  Let's Encrypt **production** ACME (`site.env` `CADDY_ACME_MODE=production`)
+  and rebuilt for the **single-USB flow**: `out/deploy/atlas.{iso,img}` now
+  contain the embedded rendered seed (real Wi-Fi/Tailscale credentials; 0600,
+  treat as a secret), with `atlas.seed.tar` and `atlas.sha256` (checksums
+  verified). The earlier separate `atlas-seed.img` was removed; `--separate-seed`
+  remains available for the two-USB flow. ACME mode is read from `site.env` by
+  `bootstrap.sh` at deploy time (the site image itself carries no ACME setting).
 * QEMU E2E on `202612221600-test`: wired **PASS 19/19** (2 boots, 173.6 s);
   Wi-Fi **PASS 43/43** (2 boots, 284.6 s; baked app install, association/
   DHCP/DNS/HTTP, firewall isolation, AP outage recovery, seed scrub, reboot

@@ -219,9 +219,12 @@ gaps were closed:
   with mac80211_hwsim is a simulation.
 * **WPA3-SAE E2E**: supported in code and test AP (`TEST_AP_SAE=1`), not
   executed; verify on the N100.
-* **Real site image on hardware**: built (`out/deploy/atlas.*`, real Wi-Fi/
-  Tailscale secrets, ACME staging); not booted on the N100. Switch
-  `site.env` to `production` ACME and rebuild before relying on public certs.
+* **Real site image on hardware**: single-USB image built
+  (`out/deploy/atlas.{iso,img}` with embedded real Wi-Fi/Tailscale seed;
+  `site.env` now `CADDY_ACME_MODE=production`, rebuilt 2026-12-22 15:10);
+  not booted on the N100 and the first **production** Let's Encrypt issuance
+  during bootstrap is not yet exercised (staging flow verified end-to-end).
+  Treat the single-USB image/USB as secret-bearing.
 * **Update policy on hardware / full OS A/B with auto_reboot**: the E2E test
   staged and activated an OS update explicitly; the maintenance-window +
   auto_reboot path and a full OS A/B rollback triggered by an unbootable new
@@ -244,12 +247,14 @@ gaps were closed:
 ## Required manual steps
 
 1. Real credentials are in place (`secrets/wifi-ssid`, `secrets/wifi-password`,
-   `secrets/tailscale-authkey` — fresh key; `secrets/desec-token`). Switch
-   `site.env` to production ACME and rebuild the site image when ready for
-   public certificates.
+   `secrets/tailscale-authkey`; `secrets/desec-token`). `site.env` is set to
+   `CADDY_ACME_MODE=production` (it is gitignored — keep it with the repo on
+   the tailnet operator machine used for `make bootstrap`).
 2. Artifacts are built for image `202612221200`: production image, signed
-   update mirror (`out/update-mirror`) and site image
-   (`out/deploy/atlas.{iso,img}` + `atlas-seed.img`).
+   update mirror (`out/update-mirror`) and the single-USB site image
+   (`out/deploy/atlas.{iso,img}` with embedded seed + `atlas.seed.tar` +
+   `atlas.sha256`; overwrite/destroy the USB and treat the image as secret
+   after install).
 3. Firmware: UEFI boot, TPM 2.0/PTT, Secure Boot Setup Mode/custom keys (or
    degraded seed), USB boot selection.
 4. Boot USB, wait for install, retrieve the LUKS recovery key, approve the

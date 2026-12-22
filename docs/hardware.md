@@ -2,9 +2,13 @@
 
 Target: Intel N100 mini-PC (e.g. Beelink S12 Pro class), 16 GB RAM, 512 GB
 NVMe SSD, UEFI, TPM 2.0 (Intel PTT), Wi-Fi only, Intel Quick Sync (iGPU).
-None of the hardware-specific items below has been validated on the physical
-machine in this environment; treat this as the expected path and the list of
-things to verify on first boot.
+First physical bring-up was validated on a real N100 mini-PC on 2026-12-22
+(single-USB install, WPA2-class Wi-Fi association, custom Secure Boot keys,
+TPM-sealed root/swap, Tailscale join, operator bootstrap, production ACME and
+tailnet modalities); see "Physical bring-up status" at the end for what passed
+and what still needs checking. Other hardware-specific items remain
+vendor/variant-dependent: treat the rest as expected behavior and checks for
+your unit.
 
 ## Wi-Fi chipset
 
@@ -118,3 +122,32 @@ things to verify on first boot.
    `10.10.0.0/24` if guests need tailnet access.
 8. Run the operator bootstrap and verify all guests; check Hermes VM
    SSH/VNC over the tailnet.
+
+## Physical bring-up status (2026-12-22)
+
+Validated on a real N100 mini-PC from the single-USB site image
+(`202612221200` base + real Wi-Fi/Tailscale/deSEC seed; `site.env`
+`CADDY_ACME_MODE=production`):
+
+* **Passed**: UEFI/USB boot + unattended install; custom Secure Boot keys
+  enrolled (`TestOS` PK/KEK/db certificates present via
+  `/os/1.0/system/security`); TPM 2.0 sealing (`root` and `swap` volumes
+  `unlocked (TPM)`); real Wi-Fi association with DHCP on `wlan0` (WPA2-class
+  network); Tailscale join as `atlas` with `10.10.0.0/24` advertised and route
+  approved; operator bootstrap over the tailnet (six guests Running, all play
+  recaps 0 failed, 2133 s); production Let's Encrypt wildcard certificate
+  issued by deSEC DNS-01 and accepted by system trust; `mgmt` reconciliation
+  `healthy` with 23/23 health checks; tailnet client verified DNS names,
+  webapp sign-in/basic login/status, SSH root + `hermes`, VNC RFB/VncAuth.
+* **Still to verify**: WPA3-SAE association on the real AP; exact Wi-Fi
+  chipset/firmware load (`lspci -nnk`/`dmesg` not captured during bring-up);
+  retrieving and storing the encryption recovery key
+  (`encryption_recovery_keys_retrieved` was still `false` after bootstrap) and
+  the recovery-key restore path; LAN-side `:8443` isolation from a separate
+  LAN host; firmware boot-menu rollback / `next_boot_version: oldest`;
+  maintenance-window auto update/reboot on hardware; GPU/Quick Sync transcode.
+* **TUI note**: the image on the N100 is `202612221200`, where the TUI
+  `Network configuration` footer left out Wi-Fi IPs (logical `wifi` name vs
+  `wlan0`); fixed in `202612222120`, which is staged in the host's signed
+  update mirror for the next update (or re-flash the single-USB image rebuilt
+  from `202612222120`).

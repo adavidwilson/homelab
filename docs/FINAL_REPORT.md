@@ -211,26 +211,68 @@ gaps were closed:
   error on `/etc/ssh/ssh_config.d`; test clients now reuse the reusable
   `secrets/tailscale-authkey` (the separate client key is gone).
 
+## Physical N100 deployment (2026-12-22)
+
+The appliance was installed and bootstrapped on a physical N100 mini-PC.
+
+* **Boot/install**: UEFI boot from the single-USB site image (`202612221200`
+  base with the real Wi-Fi/Tailscale/deSEC seed) wiped and encrypted the NVMe
+  target; custom Secure Boot keys were enrolled (`/os/1.0/system/security`
+  reports `TestOS` PK/KEK/db certificates) and `root`/`swap` unlocked via TPM
+  (`unlocked (TPM)`). Wi-Fi associated on `wlan0` with DHCP; Tailscale joined
+  as `atlas` and advertised `10.10.0.0/24` (route approved).
+* **Operator bootstrap**: `scripts/bootstrap.sh --host <tailnet-ip>` from an
+  operator machine on the tailnet completed in **2133 s** with all play recaps
+  `failed=0`: six guests Running (`mgmt`, `update-server`, `caddy`, `dns`,
+  `test-app`, `hermes`). Stale QEMU OpenTofu state was moved aside first
+  (`out/backup-prehardware/`). Because the builder did not accept the
+  `10.10.0.0/24` tailnet route, this run rendered a one-off `site.env` with
+  `HERMES_ANSIBLE_CONNECTION=incus` so Ansible drove the Hermes VM through the
+  Incus agent; afterwards `mgmt` was restored to the production `site.env`
+  (SSH inventory) and `reconcile.py --once --force-plan` reported `healthy`.
+* **Production ACME**: Caddy provisioned a real Let's Encrypt wildcard
+  certificate for `*.lab.example.com` via deSEC DNS-01 (issuer
+  `Let's Encrypt YE2`, valid 2026-12-22 → 2027-03-22). Verified with system
+  trust: `caddy` 200, `test` 200, `hermes` 302, wildcard host 404.
+* **Management and health**: `mgmt` reconciliation status `healthy` with all
+  **23/23** health checks passing (host API, six guests, DNS records incl.
+  `hermes-ssh`/`hermes-vnc`, Caddy TLS listener, test-app via Caddy,
+  update-server HTTP, Hermes SSH/VNC/listeners/agent marker). `update-server`
+  serves the signed mirror (4.3 GiB staged, ~3.8 GiB free on its 8 GiB disk).
+* **Tailnet modalities on hardware**: a disposable tailnet client
+  (route-accepting user/net namespace) verified split DNS, private names
+  (`caddy`/`test`/`hermes` → `10.10.0.10`, `hermes-ssh`/`hermes-vnc` →
+  `10.10.0.40`), HTTPS with the production cert verified against the system
+  trust store, Hermes webapp sign-in page + basic password login +
+  `/api/auth/me` (`basic`) + `/api/status` (`gateway_running=true`,
+  `auth_required=true`), SSH as `root` and `hermes`, and VNC RFB 3.8 + VncAuth.
+  The test script's `tls_cert_staging` line echoes FAIL only because it still
+  asserts the staging issuer string for setup-time tests; the production
+  certificate verified successfully with `curl --cacert` system roots.
+* **Hardware-side findings**: the TUI `Network configuration` footer was blank
+  for Wi-Fi on `202612221200` (logical `wifi` name vs kernel `wlan0`), fixed
+  in `202612222120`; the N100 is still running `202612221200` with
+  `202612222120` staged in its signed update mirror for the next update check /
+  maintenance window. Encryption recovery keys are present on the host
+  (`encryption_recovery_keys_retrieved=false`) and must still be retrieved and
+  stored offline. Tailscale split DNS for `lab.example.com` → `10.10.0.53`
+  was already configured.
+
 ## What remains untested / needs manual work
 
-* **Physical N100 hardware**: actual Wi-Fi chipset/firmware, firmware Secure
-  Boot Setup Mode/custom key enrollment, physical TPM 2.0/Intel PTT sealing,
-  USB boot, performance/power, and Quick Sync/i915 with real hardware. QEMU
-  with mac80211_hwsim is a simulation.
-* **WPA3-SAE E2E**: supported in code and test AP (`TEST_AP_SAE=1`), not
-  executed; verify on the N100.
-* **Real site image on hardware**: single-USB image built from `202612222120`
-  (`out/deploy/atlas.{iso,img}` with embedded real Wi-Fi/Tailscale seed;
-  `site.env` now `CADDY_ACME_MODE=production`; includes the TUI Wi-Fi IP footer
-  fix); not booted on the N100 and the first **production** Let's Encrypt
-  issuance during bootstrap is not yet exercised (staging flow verified
-  end-to-end). The TUI fix itself is Go-build/test verified only, not yet
-  observed on the N100. Treat the single-USB image/USB as secret-bearing.
+* **Hardware validation follow-ups on the N100**: WPA3-SAE association (bring-up
+  used a WPA2-class AP); exact Wi-Fi chipset/firmware load (`lspci -nnk`/`dmesg`
+  not recorded); LAN-side `:8443` isolation from a separate LAN host; recovery
+  key retrieval/storage and the recovery-key restore path
+  (`encryption_recovery_keys_retrieved=false`); Quick Sync/i915 transcode;
+  long-run stability/power.
 * **Update policy on hardware / full OS A/B with auto_reboot**: the E2E test
   staged and activated an OS update explicitly; the maintenance-window +
   auto_reboot path and a full OS A/B rollback triggered by an unbootable new
-  slot (panic) were not exercised. `next_boot_version: oldest` selection
-  needs verification on the N100 firmware.
+  slot (panic) were not exercised on the physical N100. `next_boot_version:
+  oldest` selection needs verification on the N100 firmware. The TUI Wi-Fi
+  footer fix (`202612222120`) is staged in the host's update mirror but not yet
+  applied/observed on the N100 (running `202612221200`).
 * **Manual boot-menu rollback path** on hardware.
 * **Guest backups**: host A/B rollback does not cover guest disks; independent
   backup jobs are future work.
@@ -257,18 +299,27 @@ gaps were closed:
    (`out/deploy/atlas.{iso,img}` with embedded seed + `atlas.seed.tar` +
    `atlas.sha256`; overwrite/destroy the USB and treat the image as secret
    after install).
-3. Firmware: UEFI boot, TPM 2.0/PTT, Secure Boot Setup Mode/custom keys (or
-   degraded seed), USB boot selection.
-4. Boot USB, wait for install, retrieve the LUKS recovery key, approve the
-   Tailscale route, and run `make bootstrap HOST=<tailnet-ip>` from a tailnet
-   operator machine.
-5. Verify the hardware checklist in `docs/hardware.md`; back up `keys/incusos/`
-   offline and rotate the reusable Tailscale auth key.
+3. **Done on the physical N100 (2026-12-22)**: firmware UEFI/TPM/Secure Boot
+   Setup Mode, USB boot/install, Tailscale join + subnet route approval,
+   production ACME certificate, operator bootstrap and tailnet modality
+   verification (see "Physical N100 deployment" above).
+4. **Still outstanding on the physical N100**: retrieve and store the
+   encryption recovery key (`encryption_recovery_keys_retrieved=false`);
+   revoke/rotate the reusable Tailscale auth key used in the seed; destroy the
+   single-USB install media; verify the update to `202612222120` (TUI Wi-Fi
+   footer fix) and then exercise the maintenance-window/auto_reboot and
+   rollback path; complete `docs/hardware.md` hardware checklist items still
+   open; back up `keys/incusos/` offline.
 
 ## Suitability for deployment on the target N100
 
-**Conditional.** The software path builds reproducibly rootless and passes
-QEMU E2E tests for Secure Boot/TPM/LUKS, unattended install, WPA2 Wi-Fi,
-firewall isolation, signed custom update channel, guest NAT and the full
-operator bootstrap. Validate the physical N100 Wi-Fi/firmware/TPM/USB path and
-run with real credentials before relying on it for the personal appliance.
+**Validated on hardware; remaining caveats.** The software path builds
+reproducibly rootless and passes QEMU E2E tests plus a full physical N100
+bring-up on 2026-12-22 (single-USB install, custom Secure Boot keys, TPM LUKS,
+real Wi-Fi association, Tailscale, operator bootstrap, production Let's
+Encrypt ACME, healthy reconciliation and tailnet webapp/SSH/VNC checks). Before
+treating it as a fully production-hardened appliance, finish the remaining
+items above: store the encryption recovery key, revoke the seed's Tailscale
+auth key and destroy the USB, verify the update to `202612222120`, exercise
+update/rollback and the maintenance-window policy, add guest backups, and test
+WPA3 if used.

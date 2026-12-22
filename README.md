@@ -224,18 +224,31 @@ production image `202612222120`; latest test image `202612221700-test`):
   `hermes-vnc.lab.example.com:5900`, staging TLS verified without `-k`
   (`caddy` 200, `test` 200, wildcard 404). Evidence in
   `out/evidence/real-tailnet-*`.
+* Physical N100 deployment (2026-12-22): installed on a real N100 mini-PC from
+  the single-USB site image (`202612221200` base with real Wi-Fi/Tailscale/deSEC
+  seed). Custom Secure Boot keys enrolled (`TestOS` PK/KEK/db verified via
+  `/os/1.0/system/security`), `root`/`swap` unlocked via TPM, real Wi-Fi DHCP on
+  `wlan0`, Tailscale `atlas` joined with `10.10.0.0/24` approved. Operator
+  bootstrap over the tailnet **PASS in 2133 s** (all play recaps 0 failed; six
+  guests Running) with production Let's Encrypt wildcard certificate issued by
+  deSEC DNS-01; `mgmt` reconciliation **healthy (23/23 health checks)**. A
+  tailnet client verified split DNS, `caddy`/`test`/`hermes`/
+  `hermes-ssh`/`hermes-vnc` names, production HTTPS, Hermes webapp sign-in +
+  basic login + `/api/status`, SSH root/`hermes`, and VNC RFB 3.8 + VncAuth.
+  N100 still runs `202612221200`; the TUI Wi-Fi footer fix (`202612222120`) is
+  staged in its update mirror. Recovery-key retrieval is still pending
+  (`encryption_recovery_keys_retrieved=false`).
 
-Not yet tested on the physical N100 (Wi-Fi chipset/firmware incl. WPA3-SAE,
-firmware Secure Boot key enrollment, physical TPM, Quick Sync/i915, USB boot),
-the startup auto-update/maintenance-window reboot policy on hardware,
-`next_boot_version: oldest` slot selection (LoaderEntryOneShot was written but
-OVMF/systemd-boot 263 still booted the newest UKI), or booting the built site
-image.
+Still untested on the physical N100: WPA3-SAE, exact chipset/firmware log
+capture, LAN-side `:8443` isolation check, recovery-key restore, the
+maintenance-window auto-update/reboot policy and `next_boot_version: oldest`
+firmware boot-menu rollback, guest backups, and Quick Sync/i915 transcode.
 
 ## Known limitations and security notes (summary)
 
-* Hardware-specific validation on the actual N100 has **not** been performed;
-  see `docs/hardware.md`.
+* Physical N100 bring-up was validated on 2026-12-22 (boot, Wi-Fi, Secure
+  Boot/TPM, bootstrap, production ACME, tailnet modalities); remaining hardware
+  follow-ups are listed in `docs/hardware.md` and `docs/FINAL_REPORT.md`.
 * A single-USB site image necessarily contains the Wi-Fi PSK and Tailscale
   auth key in plaintext on the seed partition until first boot scrubs them.
   Use the separate `SEED_DATA` USB flow for better hygiene. See

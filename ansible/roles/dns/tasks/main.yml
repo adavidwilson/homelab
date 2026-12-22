@@ -58,8 +58,14 @@
   ansible.builtin.shell: |
     set -euo pipefail
     for _ in $(seq 1 30); do
+      ok=1
       out=$(dig +short @127.0.0.1 "caddy.{{ lab_domain }}" A 2>/dev/null || true)
-      if [ "$out" = "{{ caddy_ipv4 }}" ]; then
+      [ "$out" = "{{ caddy_ipv4 }}" ] || ok=0
+    {% for rec in dns_records | default([]) %}
+      out=$(dig +short @127.0.0.1 "{{ rec.fqdn }}" A 2>/dev/null || true)
+      [ "$out" = "{{ rec.ip }}" ] || ok=0
+    {% endfor %}
+      if [ "$ok" = "1" ]; then
         exit 0
       fi
       sleep 1

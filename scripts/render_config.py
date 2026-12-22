@@ -173,6 +173,20 @@ def main():
     site = load_env_file(args.site_env)
 
     lab_domain = site.get("LAB_DOMAIN") or cfg.get("lab_domain", "lab.example.com")
+    dns_records = []
+    for rec in cfg.get("dns_records", []) or []:
+        name = str(rec.get("name", "")).strip()
+        ip = str(rec.get("ip", "")).strip()
+        if not name or not ip:
+            raise SystemExit(f"invalid dns_records entry: {rec!r}")
+        dns_records.append(
+            {
+                "name": name,
+                "fqdn": f"{name}.{lab_domain}",
+                "ip": ip,
+                "comment": str(rec.get("comment", "")),
+            }
+        )
     test_profile = str(site.get("TEST_PROFILE", "false")).lower() in (
         "1",
         "true",
@@ -312,6 +326,7 @@ def main():
         "guest_roles": guest_roles,
         "guest_firewall": firewall,
         "http_services": services,
+        "dns_records": dns_records,
         "caddy_name": site.get("CADDY_NAME", "caddy"),
         "caddy_ipv4": site.get("CADDY_IPV4", "10.10.0.10"),
         "caddy_acme_mode": acme_mode,

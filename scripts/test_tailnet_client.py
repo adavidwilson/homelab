@@ -2,8 +2,8 @@
 """Real tailnet client test: split-DNS resolution + HTTPS through Caddy.
 
 Runs a disposable Tailscale client inside an unprivileged user/network/mount
-namespace (real TUN interface, no host root needed), joins the tailnet with a
-second auth key, resolves the private `*.lab.<domain>` names through Tailscale
+namespace (real TUN interface, no host root needed), joins the tailnet with the
+reusable operator auth key, resolves the private `*.lab.<domain>` names through Tailscale
 split DNS, and verifies Caddy's Let's Encrypt staging certificate chain for each
 name (no `-k`).  The auth key is passed to `tailscale up` as a file: reference.
 """
@@ -137,7 +137,32 @@ for label in caddy test wildcard-probe hermes; do
   fi
 done
 
+if [ "${MODALITIES:-0}" = "1" ]; then
+  for label in hermes-ssh hermes-vnc; do
+    fqdn="$label.$LAB_DOMAIN"
+    ip=""
+    for _ in $(seq 1 60); do
+      ip=$(getent ahostsv4 "$fqdn" 2>/dev/null | awk 'NR==1{print $1}')
+      [ "$ip" = "$HERMES_IP" ] && break
+      sleep 2
+    done
+    if [ "$ip" = "$HERMES_IP" ]; then
+      res "dns_${label}" PASS "fqdn=$fqdn ip=$ip"
+    else
+      res "dns_${label}" FAIL "fqdn=$fqdn ip=${ip:-none}"
+    fi
+  done
+fi
+
 $TS dns query "caddy.$LAB_DOMAIN" A > "$WORKDIR/dns-query.txt" 2>&1 || true
+
+# Wait for Caddy HTTPS to answer (guest containers may still be starting after boot).
+for _ in $(seq 1 36); do
+  code=$(curl -sS --max-time 10 --cacert "$CA_FILE" -o /dev/null -w '%{http_code}' \
+    "https://caddy.$LAB_DOMAIN/" 2>/dev/null || true)
+  [ "$code" = "200" ] && break
+  sleep 5
+done
 
 certinfo=$(printf '' | timeout 20 openssl s_client -connect "caddy.$LAB_DOMAIN:443" \
   -servername "caddy.$LAB_DOMAIN" -CAfile "$CA_FILE" -verify_return_error \
@@ -178,13 +203,157 @@ else
   res tls_hermes FAIL "no verified HTTPS response"
 fi
 res http_hermes_status INFO "code=${hermes_code:-none}"
+
+if [ "${MODALITIES:-0}" = "1" ]; then
+  # --- Webapp: HTTPS + sign-in through Caddy with the private DNS name ---
+  # The Hermes VM boots inside the host after incus starts, so wait for its
+  # webapp to come up (up to ~6 min).
+  login_code=""
+  for _ in $(seq 1 36); do
+    login_code=$(curl -sS -L --max-time 20 --cacert "$CA_FILE" \
+      -o "$WORKDIR/webapp-login-page.html" -w '%{http_code}' \
+      "https://hermes.$LAB_DOMAIN/" 2>"$WORKDIR/webapp-login.err" || true)
+    if [ "$login_code" = "200" ] && grep -Fq "Sign in" "$WORKDIR/webapp-login-page.html" \
+        && grep -Fq "Hermes" "$WORKDIR/webapp-login-page.html"; then
+      break
+    fi
+    sleep 10
+  done
+  if [ "$login_code" = "200" ] && grep -Fq "Sign in" "$WORKDIR/webapp-login-page.html" \
+      && grep -Fq "Hermes" "$WORKDIR/webapp-login-page.html"; then
+    res webapp_https_login PASS "fqdn=hermes.$LAB_DOMAIN code=$login_code"
+  else
+    res webapp_https_login FAIL "code=${login_code:-none}"
+  fi
+  prov_code=$(curl -sS --max-time 25 --cacert "$CA_FILE" \
+    -o "$WORKDIR/auth-providers.json" -w '%{http_code}' \
+    "https://hermes.$LAB_DOMAIN/api/auth/providers" || true)
+  if [ "$prov_code" = "200" ] && python3 - "$WORKDIR/auth-providers.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+providers = data.get("providers") or []
+sys.exit(0 if any(p.get("name") == "basic" and p.get("supports_password") for p in providers) else 1)
+PY
+  then
+    res webapp_auth_providers PASS "basic provider offered"
+  else
+    res webapp_auth_providers FAIL "code=${prov_code:-none}"
+  fi
+
+  # --- SSH as root and as hermes (operator key) + fetch the webapp password ---
+  : > "$WORKDIR/ssh_config"
+  SSH_OPTS="-F $WORKDIR/ssh_config -i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=15"
+  for _ in $(seq 1 30); do
+    if timeout 5 bash -c "exec 3<>/dev/tcp/hermes-ssh.$LAB_DOMAIN/22" 2>/dev/null; then
+      break
+    fi
+    sleep 5
+  done
+  hn=$(timeout 30 ssh $SSH_OPTS "root@hermes-ssh.$LAB_DOMAIN" hostname 2>"$WORKDIR/ssh-root.err" || true)
+  if [ "$hn" = "hermes" ]; then
+    res ssh_root_hostname PASS "fqdn=hermes-ssh.$LAB_DOMAIN host=$hn"
+  else
+    res ssh_root_hostname FAIL "host=${hn:-none} $(tail -1 "$WORKDIR/ssh-root.err" 2>/dev/null)"
+  fi
+  who=$(timeout 30 ssh $SSH_OPTS "hermes@hermes-ssh.$LAB_DOMAIN" whoami 2>"$WORKDIR/ssh-hermes.err" || true)
+  if [ "$who" = "hermes" ]; then
+    res ssh_hermes_whoami PASS "fqdn=hermes-ssh.$LAB_DOMAIN user=$who"
+  else
+    res ssh_hermes_whoami FAIL "user=${who:-none} $(tail -1 "$WORKDIR/ssh-hermes.err" 2>/dev/null)"
+  fi
+  pw=$(timeout 30 ssh $SSH_OPTS "root@hermes-ssh.$LAB_DOMAIN" \
+    "cat /home/hermes/.hermes/webapp-password.txt" 2>"$WORKDIR/ssh-pw.err" || true)
+  if [ -n "$pw" ]; then
+    printf '{"provider":"basic","username":"hermes","password":"%s"}' "$pw" \
+      > "$WORKDIR/login-request.json"
+    chmod 600 "$WORKDIR/login-request.json"
+    pw_code=$(curl -sS --max-time 25 --cacert "$CA_FILE" -c "$WORKDIR/cookies.txt" \
+      -H 'Content-Type: application/json' --data-binary @"$WORKDIR/login-request.json" \
+      -o "$WORKDIR/login-response.json" -w '%{http_code}' \
+      "https://hermes.$LAB_DOMAIN/auth/password-login" || true)
+    rm -f "$WORKDIR/login-request.json"
+    if [ "$pw_code" = "200" ] && grep -Fq '"ok":true' "$WORKDIR/login-response.json"; then
+      res webapp_password_login PASS "user=hermes"
+    else
+      res webapp_password_login FAIL "code=${pw_code:-none}"
+    fi
+    me_code=$(curl -sS --max-time 25 --cacert "$CA_FILE" -b "$WORKDIR/cookies.txt" \
+      -o "$WORKDIR/auth-me.json" -w '%{http_code}' \
+      "https://hermes.$LAB_DOMAIN/api/auth/me" || true)
+    if [ "$me_code" = "200" ] && python3 - "$WORKDIR/auth-me.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+sys.exit(0 if data.get("provider") == "basic" else 1)
+PY
+    then
+      res webapp_auth_me PASS "provider=basic"
+    else
+      res webapp_auth_me FAIL "code=${me_code:-none}"
+    fi
+    st_code=$(curl -sS --max-time 25 --cacert "$CA_FILE" -b "$WORKDIR/cookies.txt" \
+      -o "$WORKDIR/status.json" -w '%{http_code}' \
+      "https://hermes.$LAB_DOMAIN/api/status" || true)
+    if [ "$st_code" = "200" ] && python3 - "$WORKDIR/status.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+ok = data.get("gateway_running") is True and data.get("auth_required") is True
+sys.exit(0 if ok else 1)
+PY
+    then
+      res webapp_status PASS "gateway_running=true auth_required=true"
+    else
+      res webapp_status FAIL "code=${st_code:-none}"
+    fi
+  else
+    res webapp_password_login FAIL "could not read webapp password over SSH"
+    res webapp_auth_me FAIL "skipped: no password"
+    res webapp_status FAIL "skipped: no password"
+  fi
+
+  # --- VNC: RFB banner and VncAuth security type on the private DNS name ---
+  vnc_result=$(timeout 150 python3 - "$LAB_DOMAIN" <<'PY' 2>&1
+import socket, sys, time
+host = "hermes-vnc." + sys.argv[1]
+last = None
+for _ in range(24):
+    try:
+        s = socket.create_connection((host, 5900), timeout=10)
+        banner = s.recv(12)
+        if not banner.startswith(b"RFB "):
+            print("banner_bad", banner)
+            sys.exit(2)
+        print("banner " + banner.decode(errors="replace").strip())
+        s.sendall(b"RFB 003.008\n")
+        n = s.recv(1)
+        types = list(s.recv(n[0])) if n else []
+        names = {1: "None", 2: "VncAuth", 16: "Tight", 18: "TLS", 19: "VeNCrypt"}
+        print("security " + " ".join(names.get(t, str(t)) for t in types))
+        sys.exit(0)
+    except Exception as exc:  # noqa: BLE001 - retry while the VM boots
+        last = exc
+        time.sleep(5)
+print("error", repr(last))
+sys.exit(1)
+PY
+)
+  if printf '%s' "$vnc_result" | grep -q '^banner RFB 003\.'; then
+    res vnc_rfb_banner PASS "$(printf '%s' "$vnc_result" | head -n1)"
+  else
+    res vnc_rfb_banner FAIL "$vnc_result"
+  fi
+  if printf '%s' "$vnc_result" | grep -q 'VncAuth'; then
+    res vnc_auth_methods PASS "VncAuth offered on hermes-vnc.$LAB_DOMAIN:5900"
+  else
+    res vnc_auth_methods FAIL "$vnc_result"
+  fi
+fi
 """
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "--auth-key-file", default=str(ROOT / "secrets/tailscale-client-authkey")
+        "--auth-key-file", default=str(ROOT / "secrets/tailscale-authkey")
     )
     ap.add_argument(
         "--staging-roots",
@@ -195,6 +364,15 @@ def main() -> int:
     ap.add_argument("--caddy-ip", default="10.10.0.10")
     ap.add_argument("--client-hostname", default="atlas-test-client")
     ap.add_argument("--workdir", default=None)
+    ap.add_argument(
+        "--modalities",
+        action="store_true",
+        help="Also test SSH, VNC and the Hermes webapp through lab DNS names",
+    )
+    ap.add_argument("--hermes-ip", default="10.10.0.40")
+    ap.add_argument(
+        "--ssh-key", default=str(ROOT / "out/bootstrap/hermes_ed25519")
+    )
     args = ap.parse_args()
 
     workdir = Path(
@@ -225,6 +403,9 @@ def main() -> int:
             "LAB_DOMAIN": args.lab_domain,
             "CADDY_IP": args.caddy_ip,
             "CLIENT_HOSTNAME": args.client_hostname,
+            "MODALITIES": "1" if args.modalities else "0",
+            "HERMES_IP": args.hermes_ip,
+            "SSH_KEY": str(Path(args.ssh_key).resolve()),
         }
     )
     cmd = ["unshare", "-Urnm", "--propagation", "private", "bash", str(script)]
@@ -262,7 +443,7 @@ def main() -> int:
                 stderr=subprocess.STDOUT,
             )
             try:
-                output = proc.communicate(timeout=900)[0] or ""
+                output = proc.communicate(timeout=1500)[0] or ""
             except subprocess.TimeoutExpired:
                 proc.kill()
                 output = (proc.communicate()[0] or "") + "\nTIMEOUT\n"
@@ -303,6 +484,20 @@ def main() -> int:
         "http_test",
         "http_wildcard-probe",
     ]
+    if args.modalities:
+        required += [
+            "dns_hermes-ssh",
+            "dns_hermes-vnc",
+            "ssh_root_hostname",
+            "ssh_hermes_whoami",
+            "webapp_https_login",
+            "webapp_auth_providers",
+            "webapp_password_login",
+            "webapp_auth_me",
+            "webapp_status",
+            "vnc_rfb_banner",
+            "vnc_auth_methods",
+        ]
     missing = [k for k in required if k not in results]
     failed = [k for k in required if results.get(k, {}).get("status") != "PASS"]
     summary = {

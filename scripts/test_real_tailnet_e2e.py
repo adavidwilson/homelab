@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real tailnet join test in QEMU (consumes a single-use Tailscale auth key).
+"""Real tailnet join test in QEMU (uses the reusable operator Tailscale auth key).
 
 Builds a test-tailnet seed (test Wi-Fi AP + real `services.yaml` Tailscale auth
 key from `secrets/tailscale-authkey`), boots the test image, and lets the
@@ -63,7 +63,7 @@ def main() -> int:
     ).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     log(f"workdir: {workdir}")
-    log("NOTE: this test consumes the single-use Tailscale auth key")
+    log("NOTE: this test uses the reusable Tailscale auth key (delete the QEMU node when done)")
 
     seed = workdir / "tailnet-test-seed.tar"
     p = subprocess.run(

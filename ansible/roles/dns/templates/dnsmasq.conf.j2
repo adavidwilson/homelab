@@ -10,3 +10,6 @@ bogus-priv
 cache-size=0
 local=/{{ lab_domain }}/
 address=/{{ lab_domain }}/{{ caddy_ipv4 }}
+{% for rec in dns_records | default([]) %}
+host-record={{ rec.fqdn }},{{ rec.ip }}
+{% endfor %}

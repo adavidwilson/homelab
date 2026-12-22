@@ -104,7 +104,10 @@ and the `_acme-challenge` TXT records used by Caddy's DNS-01 client. Service
 names are deliberately **not** published in public DNS. Instead the `dns`
 guest (`10.10.0.53`) runs dnsmasq as an authoritative resolver that answers
 `*.lab.<domain>` with the Caddy guest address (`10.10.0.10`) and refuses other
-queries (`local=/<domain>/`, no recursion).
+queries (`local=/<domain>/`, no recursion). Extra private-zone A records for
+non-HTTP endpoints come from `dns_records` in `config/homelab.yaml`:
+`hermes-ssh.lab.<domain>` and `hermes-vnc.lab.<domain>` answer `10.10.0.40`
+(the Hermes VM) so SSH and VNC use the same DNS zone as the web services.
 
 In the Tailscale admin console (DNS page), add a custom nameserver
 `10.10.0.53` with **Restrict to search domain** set to `lab.<domain>` (split
@@ -120,10 +123,27 @@ addresses.
 * Hermes is a `type: virtual-machine` guest with a cloud-init root SSH key
   generated per install by `scripts/bootstrap.sh` and stored on the management
   guest at `/root/.ssh/homelab_hermes_ed25519`.
-* The role installs the Debian packages, creates the `hermes` user, runs the
-  pinned Hermes Agent installer, and enables SSH plus a TigerVNC/openbox user
-  session. VNC and SSH are reachable only from the tailnet through the
-  generated guest firewall rules.
+* The role installs the Debian packages (TigerVNC/openbox desktop plus AT-SPI
+  and Chromium/cua-driver runtime libraries), creates the `hermes` user, runs
+  the pinned Hermes Agent installer with the full feature set — packaged
+  Chromium (Playwright Chrome for Testing) for `browser_exec` / headed browser
+  and `cua-driver` for `computer_use` — and enables SSH plus a
+  TigerVNC/openbox user session on display `:1`/port 5900.
+* The VNC session runs on the user's systemd D-Bus (so desktop apps and the
+  gateway share one AT-SPI accessibility bus); the `hermes-gateway.service`
+  user unit gets a drop-in exporting `DISPLAY=:1` and
+  `XAUTHORITY=/home/hermes/.Xauthority`, and `~/.bashrc` exports `DISPLAY=:1`
+  for interactive SSH sessions. VNC and SSH are reachable only from the
+  tailnet through the generated guest firewall rules.
+* The Hermes webapp is enabled (0.0.0.0:9120, public URL
+  `https://hermes.<lab_domain>`, Caddy's IP in `dashboard.trusted_proxies`,
+  `plugins.load_timeout_seconds 45`); a random basic-auth sign-in password is
+  generated once and stored at `/home/hermes/.hermes/webapp-password.txt`
+  (0600, user `hermes`). Retrieve it over SSH (`root` or `hermes` with the
+  operator key). Tailnet clients reach the webapp at
+  `https://hermes.<lab_domain>`, SSH at `hermes-ssh.<lab_domain>` (root and
+  `hermes` user accept `out/bootstrap/hermes_ed25519`), and VNC at
+  `hermes-vnc.<lab_domain>:5900`.
 * Back up the VM disk with Incus export/snapshots or a guest-level backup tool;
   host A/B rollback does not include guest disks.
 

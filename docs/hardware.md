@@ -114,7 +114,7 @@ things to verify on first boot.
 5. Recovery key retrieval and storage.
 6. LAN management isolation: from a LAN host, `:8443` must be unreachable;
    only via tailnet.
-7. Tailscale join with a single-use auth key; approve subnet route
+7. Tailscale join with the pre-approved auth key; approve subnet route
    `10.10.0.0/24` if guests need tailnet access.
 8. Run the operator bootstrap and verify all guests; check Hermes VM
    SSH/VNC over the tailnet.

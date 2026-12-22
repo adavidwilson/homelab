@@ -70,8 +70,9 @@ needs manual hardware provisioning.
    partition (tar archive) contains `wifi.yaml` PSK and `services.yaml`
    Tailscale auth key in plaintext. Anyone with the USB image or the installed
    disk's seed partition before first boot scrub can read them. Treat the site
-   ISO as a secret; use a single-use Tailscale auth key (revoke/rotate after
-   install) and a Wi-Fi PSK you can rotate if the media is lost. First boot
+   ISO as a secret; use a Tailscale auth key you can rotate/revoke after
+   install (a pre-approved reusable key is fine, revoke it once the appliance
+   has joined) and a Wi-Fi PSK you can rotate if the media is lost. First boot
    scrubs the **installed disk's** seed partition; the original ISO/USB still
    contains them until overwritten/destroyed.
 2. **Two-USB flow** (`scripts/make_site.py --separate-seed`): public base
@@ -97,7 +98,8 @@ needs manual hardware provisioning.
   management guest at `10.10.0.2` on `homelab0` (LAN and all other guest
   bridges dropped). Tailscale's own connection to `localhost:8443` is on
   loopback and still allowed.
-* Tailscale service seeded with a single-use auth key, fixed port 41641,
+* Tailscale service seeded with a Tailscale auth key (revoke/rotate after
+  join), fixed port 41641,
   `advertised_routes: 10.10.0.0/24` (approve routes in tailnet admin),
   `accept_routes: false` / `accept_dns: false`. Tailscale's default
   subnet-router SNAT rewrites tailnet client source addresses to the host's

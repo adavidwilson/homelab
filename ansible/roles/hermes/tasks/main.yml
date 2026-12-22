@@ -1,15 +1,53 @@
 ---
-- name: Install Hermes VM base packages
+- name: Install Hermes VM desktop, Chromium and computer-use packages
   ansible.builtin.apt:
     name:
       - openssh-server
       - git
       - curl
       - ca-certificates
+      - python3
       - tigervnc-standalone-server
       - openbox
       - dbus-user-session
-      - python3
+      - dbus-x11
+      - at-spi2-core
+      - x11-utils
+      - x11-xserver-utils
+      - xauth
+      - xdotool
+      - xclip
+      - fonts-dejavu-core
+      - fonts-liberation
+      # Playwright/Chrome for Testing runtime libraries (Debian 13 names)
+      - libnss3
+      - libnspr4
+      - libatk1.0-0t64
+      - libatk-bridge2.0-0t64
+      - libatspi2.0-0t64
+      - libcups2t64
+      - libdrm2
+      - libgbm1
+      - libxkbcommon0
+      - libxcomposite1
+      - libxdamage1
+      - libxfixes3
+      - libxrandr2
+      - libxi6
+      - libxtst6
+      - libpango-1.0-0
+      - libcairo2
+      - libx11-xcb1
+      - libxcb-dri3-0
+      - libxshmfence1
+      - libxss1
+      - libatomic1
+      - libasound2t64
+      - libdbus-1-3
+      - libgtk-3-0t64
+      - libglib2.0-0t64
+      - libudev1
+      - libexpat1
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -49,6 +87,23 @@
     owner: hermes
     group: hermes
     mode: "0750"
+
+- name: Authorize the operator key for the hermes user
+  ansible.builtin.file:
+    path: /home/hermes/.ssh
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0700"
+
+- name: Install hermes user authorized_keys
+  ansible.builtin.copy:
+    dest: /home/hermes/.ssh/authorized_keys
+    owner: hermes
+    group: hermes
+    mode: "0600"
+    content: "{{ hermes_ssh_public_key }}\n"
+  when: hermes_ssh_public_key | length > 0
 
 - name: Create Hermes VNC configuration directory
   ansible.builtin.file:
@@ -115,7 +170,9 @@
       exit 0
     fi
     for attempt in 1 2 3; do
-      install_args='--non-interactive --skip-browser --skip-computer-use --install-gateway-service'
+      # Full feature set: the installer adds the packaged Chromium
+      # (browser_exec / headed browser) and cua-driver (computer_use).
+      install_args='--non-interactive --install-gateway-service'
       install_cmd="cd /opt/hermes-agent && HERMES_WEB_BUILD_LIGHT=1 ./scripts/install.sh $install_args"
       if su -s /bin/bash hermes -c "$install_cmd"; then
         install -o hermes -g hermes -m 0600 /dev/null /home/hermes/.hermes/.homelab-installed
@@ -135,6 +192,63 @@
     enabled: true
     state: started
 
+- name: Configure Hermes webapp and sign-in gate
+  ansible.builtin.shell: |
+    set -euo pipefail
+    marker=/home/hermes/.hermes/.homelab-webapp-configured
+    pwfile=/home/hermes/.hermes/webapp-password.txt
+    if [ -f "$marker" ] && [ -s "$pwfile" ]; then
+      exit 0
+    fi
+    su -s /bin/bash hermes -c '
+      set -euo pipefail
+      H=/home/hermes/.local/bin/hermes
+      "$H" config set webapp.enabled true
+      "$H" config set webapp.host 0.0.0.0
+      "$H" config set webapp.port 9120
+      "$H" config set webapp.public_url "https://hermes.{{ lab_domain }}"
+      "$H" config set dashboard.trusted_proxies "[\"{{ caddy_ipv4 }}\"]"
+      "$H" config set plugins.load_timeout_seconds 45
+    '
+    if [ ! -s "$pwfile" ]; then
+      ( umask 077; openssl rand -hex 12 > "$pwfile" )
+      chown hermes:hermes "$pwfile"
+    fi
+    printf '%s\n' "$(cat "$pwfile")" | su -s /bin/bash hermes -c \
+      '/home/hermes/.local/bin/hermes webapp password --username hermes --password-stdin' >/dev/null
+    su -s /bin/bash hermes -c \
+      'HERMES_WEB_BUILD_LIGHT=1 /home/hermes/.local/bin/hermes webapp --build-only' >/dev/null
+    install -o hermes -g hermes -m 0600 /dev/null "$marker"
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Install VNC session launcher for hermes
+  ansible.builtin.copy:
+    dest: /usr/local/bin/hermes-vnc-session
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      # Start the Hermes VNC desktop on the user's systemd session bus so the
+      # desktop apps and the gateway share one D-Bus (AT-SPI accessibility bus)
+      # for computer use.
+      set -eu
+      uid="$(id -u)"
+      runtimedir="/run/user/$uid"
+      i=0
+      while [ ! -S "$runtimedir/bus" ] && [ "$i" -lt 30 ]; do
+        sleep 1
+        i=$((i + 1))
+      done
+      export XDG_RUNTIME_DIR="$runtimedir"
+      export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtimedir/bus"
+      export DISPLAY=:1
+      exec /usr/bin/tigervncserver :1 -fg -rfbport 5900 -geometry 1280x800 -depth 24 \
+        -localhost no -SecurityTypes VncAuth \
+        -PasswordFile /home/hermes/.vnc/passwd \
+        -xstartup /usr/bin/openbox-session
+  notify: Reload systemd and restart hermes-vnc
+
 - name: Install VNC session unit for hermes
   ansible.builtin.copy:
     dest: /etc/systemd/system/hermes-vnc.service
@@ -147,13 +261,11 @@
       User=hermes
       Group=hermes
       Environment=HOME=/home/hermes
-      ExecStart=/usr/bin/tigervncserver :1 -fg -rfbport 5900 -geometry 1280x800 -depth 24 \
-        -localhost no -SecurityTypes VncAuth \
-        -PasswordFile /home/hermes/.vnc/passwd \
-        -xstartup /usr/bin/openbox-session
+      ExecStart=/usr/local/bin/hermes-vnc-session
       Restart=on-failure
       [Install]
       WantedBy=multi-user.target
+  notify: Reload systemd and restart hermes-vnc
 
 - name: Enable VNC service
   ansible.builtin.systemd_service:
@@ -161,3 +273,33 @@
     enabled: true
     state: started
     daemon_reload: true
+
+- name: Create Hermes gateway user service drop-in directory
+  ansible.builtin.file:
+    path: /home/hermes/.config/systemd/user/hermes-gateway.service.d
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0755"
+
+- name: Point Hermes gateway at the VNC desktop for computer use
+  ansible.builtin.copy:
+    dest: /home/hermes/.config/systemd/user/hermes-gateway.service.d/10-homelab-desktop.conf
+    owner: hermes
+    group: hermes
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=DISPLAY=:1
+      Environment=XAUTHORITY=/home/hermes/.Xauthority
+  notify: Reload hermes gateway user service
+
+- name: Export DISPLAY for interactive hermes shells
+  ansible.builtin.lineinfile:
+    path: /home/hermes/.bashrc
+    line: "export DISPLAY=:1"
+    regexp: '^export DISPLAY=:1$'
+    create: true
+    owner: hermes
+    group: hermes
+    mode: "0644"

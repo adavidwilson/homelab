@@ -77,3 +77,12 @@ http_services:
     backend_ip: 10.10.0.40
     backend_port: 9120
     deploy_test: false
+# Extra private-zone A records for non-HTTP endpoints. HTTP services get
+# <host>.<lab_domain> -> Caddy automatically from http_services above.
+dns_records:
+  - name: hermes-ssh
+    ip: 10.10.0.40
+    comment: Hermes VM SSH (tailnet only)
+  - name: hermes-vnc
+    ip: 10.10.0.40
+    comment: Hermes VM VNC (tailnet only)

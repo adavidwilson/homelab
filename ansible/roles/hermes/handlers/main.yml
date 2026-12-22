@@ -1,0 +1,18 @@
+---
+- name: Reload systemd and restart hermes-vnc
+  ansible.builtin.systemd_service:
+    name: hermes-vnc
+    state: restarted
+    daemon_reload: true
+
+- name: Reload hermes gateway user service
+  ansible.builtin.shell: |
+    set -euo pipefail
+    su -s /bin/bash hermes -c '
+      export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+      export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+      systemctl --user daemon-reload
+      systemctl --user restart hermes-gateway.service || true
+    '
+  args:
+    executable: /bin/bash

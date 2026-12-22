@@ -163,6 +163,54 @@ gaps were closed:
   (rollback is manual: boot menu or API slot selection; there is no automatic
   boot-count rollback with UKI profiles).
 
+## Full Hermes deployment and tailnet modalities (2026-12-22)
+
+* **Full Hermes feature set** (VM retained; installer runs without
+  `--skip-browser`/`--skip-computer-use`): the Hermes role installs the
+  desktop/X11 and Chromium/cua-driver runtime packages, runs VNC through
+  `/usr/local/bin/hermes-vnc-session` on the user's systemd D-Bus (one AT-SPI
+  bus for desktop apps and the gateway), exports `DISPLAY=:1`/`XAUTHORITY` in
+  `hermes-gateway.service`, exports `DISPLAY=:1` in `~/.bashrc`, enables the
+  webapp (`hermes webapp --build-only`, `public_url`, Caddy trusted proxy,
+  basic-auth password in `/home/hermes/.hermes/webapp-password.txt`) and adds
+  private DNS records `hermes-ssh`/`hermes-vnc.<lab_domain>` → `10.10.0.40`.
+* **Full operator bootstrap + real LE staging ACME**:
+  `scripts/test_bootstrap_e2e.py --full --real-acme` on fresh test image
+  `202612221700-test` → **PASS in 2037.5 s** with **all 39 verification checks
+  green** (six guests Running, real staging wildcard certificate, signed
+  update mirror, private DNS incl. the new `hermes-ssh`/`hermes-vnc` records,
+  management reconciliation healthy, and Hermes full-feature checks:
+  `hermes pm doctor` Chromium 1254 + cua-driver 0.76.3,
+  `hermes computer-use doctor` ok with `DISPLAY=:1`, headless and headed
+  Chromium on the VNC display, webapp `/api/status` `gateway_running=true` /
+  `auth_required=true`, login page 200, SSH from mgmt). Evidence:
+  `out/evidence/bootstrap-e2e-{summary.json,log,serial.log}`.
+* **Real-tailnet modality verification**: `scripts/test_tailnet_live.py` on the
+  fresh target workdir `out/test-e2e/bootstrap-20261222-140919` → **PASS in
+  271.8 s**. IncusOS applies `services.yaml` only once
+  (`ServicesSeedApplied=true` on an already-bootstrapped target), so the test
+  boots an API-mode phase to install a one-shot helper in the `mgmt` guest
+  (which reaches the host IncusOS API on `10.10.0.1:8443`); on the real-tailnet
+  boot the helper PUTs `/os/1.0/services/tailscale` with the reusable operator
+  auth key and self-disables. Probe: **23 RESULT lines, 0 failures** (host
+  `BackendState=Running`, self IP, peers, `tailscale ping` pong via DERP,
+  `10.10.0.0/24` advertised, seed scrubbed). Client: **29 checks, 0 failed** —
+  `hermes-ssh.lab.example.com` resolves to `10.10.0.40`, root and `hermes`
+  SSH login succeed, `hermes-vnc.lab.example.com:5900` returns RFB 3.8
+  + VncAuth, `https://hermes.lab.example.com` serves the sign-in page,
+  basic password login succeeds, `/api/auth/me` reports provider `basic` and
+  `/api/status` reports `gateway_running=true`/`auth_required=true`; Caddy
+  staging cert verified without `-k` (`caddy` 200, `test` 200, wildcard 404).
+  Evidence: `out/evidence/real-tailnet-{live-summary.json,live-results.txt,live-serial.log,client-summary.json,client-output.txt}`.
+* **Test-harness fixes found during the live runs**: ESP results are read with
+  direct I/O for live polling (`mcopy` via host page cache can return stale
+  data); the probe's `tailscale ping` check now accepts a DERP-relayed
+  `pong from ...` reply (exit code was previously non-zero for DERP-only pongs
+  behind QEMU slirp NAT) with `--until-direct=false`; the client SSH uses
+  `-F` an empty config inside the user namespace to avoid a strict-ownership
+  error on `/etc/ssh/ssh_config.d`; test clients now reuse the reusable
+  `secrets/tailscale-authkey` (the separate client key is gone).
+
 ## What remains untested / needs manual work
 
 * **Physical N100 hardware**: actual Wi-Fi chipset/firmware, firmware Secure
@@ -179,11 +227,7 @@ gaps were closed:
   auto_reboot path and a full OS A/B rollback triggered by an unbootable new
   slot (panic) were not exercised. `next_boot_version: oldest` selection
   needs verification on the N100 firmware.
-* **Latest-image full Hermes deployment**: `full-deploy8` exercised the full
-  path on `202612212100-test`; the final 20261222 test images passed validate,
-  core bootstrap, update/rollback and wired/wifi E2E, but the full Hermes
-  deployment was not rerun on them (the changes are build/publisher/
-  gpu-support, test probe/harness and docs, not the service layer).
+* **Manual boot-menu rollback path** on hardware.
 * **Guest backups**: host A/B rollback does not cover guest disks; independent
   backup jobs are future work.
 
@@ -212,7 +256,7 @@ gaps were closed:
    Tailscale route, and run `make bootstrap HOST=<tailnet-ip>` from a tailnet
    operator machine.
 5. Verify the hardware checklist in `docs/hardware.md`; back up `keys/incusos/`
-   offline and rotate the single-use Tailscale key.
+   offline and rotate the reusable Tailscale auth key.
 
 ## Suitability for deployment on the target N100
 

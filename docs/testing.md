@@ -380,14 +380,30 @@ scripts/test_bootstrap_e2e.py --full --real-acme ...'`.
   `--update-mirror DIR`) instead of the placeholder, and checks the served
   `index.json`/`index.sjson` signature envelope;
 * verifies Hermes VM: SSH and VNC services active, listeners on 22/5900,
-  installer marker `/home/hermes/.hermes/.homelab-installed`, and SSH from
-  `mgmt`;
+  installer marker `/home/hermes/.hermes/.homelab-installed`, SSH from
+  `mgmt`, full feature set installed (`hermes pm doctor` shows Chromium and
+  cua-driver, `hermes computer-use status` reports the driver), computer-use
+  health (`hermes computer-use doctor` with `DISPLAY=:1`), a headless
+  Chromium DOM render, and a headed Chromium window on the VNC display
+  (`xwininfo` sees a Chromium window);
 * runs `reconcile.py --once --force-plan` on `mgmt` and requires a `healthy`
   status with all `health_checks.py` results passing (Hermes checks included
   when the VM is present).
 
 The seed provider URL points at the internal update server
 (`http://10.10.0.3:8080/os`) so the host provider matches the deployed guest.
+
+**Reference result** on test image `202612221700-test`:
+`python3 scripts/test_bootstrap_e2e.py --full --real-acme --image
+out/images/incusos-wifi-202612221700-test.img` → **PASS in 2037.5 s** (34 min)
+with **all 39 verification checks green** (bootstrap rc=0, real staging ACME
+certificate, signed update mirror, private DNS queries incl. `hermes-ssh` /
+`hermes-vnc`, all six guests Running, management reconciliation healthy, and
+the full Hermes feature set: `hermes pm doctor` Chromium + cua-driver,
+`hermes computer-use doctor` ok with `DISPLAY=:1`, headless and headed
+Chromium, webapp status `gateway_running=true`/`auth_required=true` and login
+page 200, SSH from mgmt). Evidence:
+`out/evidence/bootstrap-e2e-{summary.json,log,serial.log}`.
 
 ### Real staging ACME test (`--real-acme`)
 
@@ -411,36 +427,83 @@ real deSEC API.
 (`make_seed.py --mode test-tailnet`: test Wi-Fi AP + real `services.yaml`
 Tailscale auth key) and boots the test image. The test-only probe waits for
 `tailscale status --json` to reach `BackendState=Running`, logs self Tailscale
-IPs/peers, verifies an online peer with `tailscale ping`, checks the advertised
-`10.10.0.0/24` route, and confirms the auth key was scrubbed from
+IPs/peers, verifies an online peer with `tailscale ping` (accepting a DERP-relayed
+`pong from ...` reply, which is the norm behind QEMU slirp NAT), checks the
+advertised `10.10.0.0/24` route, and confirms the auth key was scrubbed from
 `services.yaml`. Evidence goes to `out/evidence/real-tailnet-*`. The real
 tailnet interface on IncusOS is named `_tailscale0`, matching the host
 firewall rule. For end-to-end DNS/TLS verification from a second tailnet
 client, see `scripts/test_tailnet_client.py` below.
 
-**This consumes the single-use Tailscale auth key in
-`secrets/tailscale-authkey`**; delete the QEMU tailnet node and generate a new
-key before a real hardware deployment.
+The operator auth key in `secrets/tailscale-authkey` is reusable, so both the
+host and disposable test clients can join with it; delete the QEMU tailnet
+node from the admin console when it is no longer needed.
 
 ### Real tailnet client DNS/TLS test
 
 `scripts/test_tailnet_client.py` runs a disposable Tailscale client in an
 unprivileged user/mount/network namespace with `slirp4netns` for outbound
-connectivity (real TUN, no host root). It joins the tailnet with the second
-auth key (`secrets/tailscale-client-authkey`; pass via file reference), checks
-that Tailscale split DNS for `lab.<domain>` points at `10.10.0.53`, resolves
-`caddy`, `test`, an unknown wildcard host and `hermes` via that resolver, and
-verifies Caddy's Let's Encrypt staging certificate chain using
-`test/certs/letsencrypt-staging-roots.pem` without `-k`. It also checks HTTPS
-responses through Caddy to the static route, test backend and wildcard 404.
-The client is ephemeral when created with an ephemeral auth key; the script
-logs out on exit, removing the node.
+connectivity (real TUN, no host root). It joins the tailnet with the reusable
+operator auth key in `secrets/tailscale-authkey` (pass via file reference),
+checks that Tailscale split DNS for `lab.<domain>` points at
+`10.10.0.53`, resolves `caddy`, `test`, an unknown wildcard host and `hermes`
+via that resolver, and verifies Caddy's Let's Encrypt staging certificate chain
+using `test/certs/letsencrypt-staging-roots.pem` without `-k`. It also checks
+HTTPS responses through Caddy to the static route, test backend and wildcard
+404. The client logs out on exit.
 
-The existing `full-deploy` target can be prepared for this test with
-`scripts/prepare_tailnet_target.py --target <workdir>/target.img` (adds
-`services.yaml` and the real-tailnet probe to the seed; the target must be
-powered off). The host auth key is consumed on first boot; the host's
-`_tailscale0` interface must match the patched host firewall rule.
+With `--modalities` it additionally verifies every Hermes modality through the
+private zone names:
+
+* DNS: `hermes-ssh.<lab_domain>` and `hermes-vnc.<lab_domain>` resolve to the
+  Hermes VM (`10.10.0.40`);
+* webapp: `https://hermes.<lab_domain>/` loads the sign-in page, a
+  `basic`-provider password sign-in via `/auth/password-login` succeeds (the
+  password is read over SSH), `/api/auth/me` reports the `basic` session, and
+  `/api/status` reports `gateway_running=true`, `auth_required=true`;
+* SSH: `root@hermes-ssh.<lab_domain>` reports hostname `hermes` and
+  `hermes@hermes-ssh.<lab_domain>` reports user `hermes` (operator key
+  `out/bootstrap/hermes_ed25519`);
+* VNC: `hermes-vnc.<lab_domain>:5900` returns an RFB 3.8 banner and offers
+  VncAuth.
+
+`scripts/prepare_tailnet_target.py --target <workdir>/target.img` patches a
+powered-off target's seed: `--probe-mode api` enables the simulated
+`_tailscale0` hostfwd veth, `--probe-mode real` enables the `real_tailnet_test`
+probe, and `--drop-services` removes `services.yaml` (needed on an
+already-bootstrapped target because IncusOS applies the services seed only
+once). `scripts/test_tailnet_live.py --workdir <full-E2E workdir>` automates
+the whole live flow with two boots:
+
+1. **API-mode boot** — patches the seed to API mode, boots the installed target
+   with its TPM/Secure Boot state and QEMU hostfwd on 8443, and installs a
+   one-shot helper unit in the `mgmt` guest. The mgmt guest can reach the host
+   IncusOS API directly on `10.10.0.1:8443`, so at the next boot it idempotently
+   PUTs `/os/1.0/services/tailscale` with the reusable auth key, port 41641 and
+   the advertised `10.10.0.0/24` route, then removes the key file and disables
+   itself (`--skip-agent-install` skips this phase when the host Tailscale
+   config is already persisted).
+2. **Real-tailnet boot** — patches the seed to `real_tailnet_test` and boots
+   without the simulated veth, so `tailscaled -tun=_tailscale0` owns the real
+   tunnel. The test starts `test_tailnet_client.py --modalities` immediately so
+   a peer is online when the probe runs `tailscale ping`, then waits for the
+   new boot's probe section (the ESP is read with direct I/O because cached
+   `mcopy` reads can be stale), asserts the probe checks and the client's
+   required results, copies evidence and quits QEMU. Re-running the client
+   script against the same booted target is cheap for iteration.
+
+**Reference result** on the fresh target from the `full-hermes-1700` workdir
+(`out/test-e2e/bootstrap-20261222-140919`): **PASS in 271.8 s**,
+`agent_installed=true`; the real-tailnet probe section had **23 RESULT lines,
+0 failures** (host `BackendState=Running`, self IPs, peers, `tailscale ping`
+pong via DERP, `10.10.0.0/24` advertised, seed auth key scrubbed) and the
+client passed **29 checks, 0 failed** — DNS for `hermes-ssh`/`hermes-vnc` →
+`10.10.0.40`, Caddy staging HTTPS (`caddy` 200, `test` 200, wildcard 404),
+`https://hermes.<domain>` sign-in page, basic password login, `/api/auth/me`
+provider `basic`, `/api/status` `gateway_running=true`/`auth_required=true`,
+SSH as root (hostname `hermes`) and `hermes` (whoami `hermes`), VNC RFB 3.8
+banner + VncAuth. Evidence:
+`out/evidence/real-tailnet-{live-summary.json,live-results.txt,live-serial.log,client-summary.json,client-output.txt}`.
 
 The test requires an `incus` client on the operator `PATH` (and the Ansible
 `community.general` collection) in addition to the normal bootstrap tooling.

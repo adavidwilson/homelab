@@ -23,8 +23,8 @@ On the operator machine:
 - `out/update-mirror/` signed update artifacts;
 - `site.env` rendered for the deployment.
 
-The install seed carries only Wi-Fi credentials, the one-time Tailscale auth
-key, hostname/timezone, provider URL, and the operator **public** certificate.
+The install seed carries only Wi-Fi credentials, the Tailscale auth key,
+hostname/timezone, provider URL, and the operator **public** certificate.
 The deSEC token, repository, and management credentials are not in the image.
 
 ## Cold-start application handling

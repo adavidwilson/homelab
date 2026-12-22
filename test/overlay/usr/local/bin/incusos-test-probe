@@ -158,8 +158,12 @@ if [ "$real_tailnet_test" = "true" ]; then
     fi
     peer=$(printf '%s' "$ts_json" | jq -r '.Peer // {} | to_entries[] | select(.value.Online == true) | .value.TailscaleIPs[0]' 2>/dev/null | head -n1)
     if [ -n "$peer" ]; then
-      if timeout 20 tailscale ping -c 1 --timeout 5s "$peer" >/tmp/tailscale-ping.txt 2>&1; then
-        res real_tailnet_ping PASS "peer=$peer"
+      # Accept any pong ("pong from ..."): `tailscale ping` exits non-zero when
+      # the reply only arrived over DERP (no direct path behind the QEMU slirp
+      # NAT), and --until-direct=false avoids waiting for a direct path.
+      timeout 20 tailscale ping --until-direct=false -c 1 --timeout 5s "$peer" >/tmp/tailscale-ping.txt 2>&1 || true
+      if grep -q 'pong from' /tmp/tailscale-ping.txt; then
+        res real_tailnet_ping PASS "peer=$peer $(tr '\n' ' ' </tmp/tailscale-ping.txt)"
       else
         res real_tailnet_ping FAIL "peer=$peer $(tr '\n' ' ' </tmp/tailscale-ping.txt)"
       fi

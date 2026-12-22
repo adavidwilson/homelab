@@ -27,6 +27,20 @@ def load_lab_domain():
         return "lab.example.com"
 
 
+def load_dns_records():
+    try:
+        import yaml
+
+        cfg = yaml.safe_load(Path("/srv/homelab/config/homelab.yaml").read_text())
+        return [
+            (str(r["name"]), str(r["ip"]))
+            for r in (cfg.get("dns_records") or [])
+            if r.get("name") and r.get("ip")
+        ]
+    except Exception:  # noqa: BLE001 - optional extra records
+        return []
+
+
 def main():
     result = {}
 
@@ -92,6 +106,24 @@ def main():
             )
             result[check_name] = (
                 "pass" if rc == 0 and "10.10.0.10" in out.split() else "fail"
+            )
+        for rec_name, rec_ip in load_dns_records():
+            rc, out, _ = sh(
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "dns",
+                    "--",
+                    "dig",
+                    "+short",
+                    "@127.0.0.1",
+                    f"{rec_name}.{lab_domain}",
+                    "A",
+                ]
+            )
+            result[f"dns_query_{rec_name.replace('-', '_')}"] = (
+                "pass" if rc == 0 and rec_ip in out.split() else "fail"
             )
 
     if "test-app" in states:

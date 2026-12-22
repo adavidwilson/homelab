@@ -34,7 +34,7 @@ the smallest practical patch set (`patches/`):
 * Wi-Fi credentials can be supplied by a `wifi.yaml` install seed and are
   merged into the network configuration on first boot. After a successful
   apply, credentials are **scrubbed from the installed seed partition**
-  (`wifi.yaml` removed and inline passphrases stripped); the one-time Tailscale
+  (`wifi.yaml` removed and inline passphrases stripped); the Tailscale
   `auth_key` is stripped from `services.yaml` only after the services seed has
   been applied and persisted. iwd profiles live in `/var/lib/iwd` on the
   encrypted system partition (mode 0600) and survive upgrades/cleanup.
@@ -169,9 +169,8 @@ using the same OpenTofu root and playbooks used by reconciliation.
 ## Current verification status
 
 Authoritative details and evidence are in [docs/testing.md](docs/testing.md)
-and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest results (rebuild
-2026-12-22: production image `202612221200`, test images `202612221500-test`
-/ `202612221600-test`):
+and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest results (2026-12-22:
+production image `202612221200`; latest test image `202612221700-test`):
 
 * `scripts/validate_project.sh`: **29 passed, 0 failed** — sequential patch
   application, Go build/unit tests, gofmt, patch assertions (incl. baked
@@ -201,13 +200,24 @@ and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest results (rebuild
   the V1 backup slot showed `Booted from backup`, reverted gpu-support and
   skipped re-staging the problematic V2, then returned to V2. No helper HTTP
   server runs on the builder for this test.
-* Operator bootstrap end-to-end QEMU test (`scripts/test_bootstrap_e2e.py
-  --full` on `202612212100-test`): **PASS in 1815.7 s** — six guests running,
-  private DNS, Caddy staging cert, signed mirror, Hermes SSH/VNC, 22 health
-  checks green. (Not rerun on the 20261222 images; service-layer code is
-  unchanged.)
-* Real tailnet join + split DNS + staging HTTPS verified from a second real
-  tailnet client (`out/evidence/real-tailnet-client-live.txt`).
+* Full operator bootstrap on test image `202612221700-test`
+  (`scripts/test_bootstrap_e2e.py --full --real-acme`): **PASS in 2037.5 s** —
+  six guests Running, real Let's Encrypt staging ACME cert, signed update
+  mirror, private DNS incl. `hermes-ssh`/`hermes-vnc`, 39 verification checks
+  green including the full Hermes feature set (Chromium + cua-driver,
+  `hermes computer-use doctor` ok on the VNC display, headless and headed
+  Chromium, webapp sign-in page + `gateway_running=true`/`auth_required=true`,
+  SSH from mgmt).
+* Real-tailnet modalities (`scripts/test_tailnet_live.py` on the fresh
+  full-deploy target): **PASS in 271.8 s** — probe 23 RESULT lines, 0 failures
+  (host joined tailnet, advertised `10.10.0.0/24`, `tailscale ping` pong);
+  tailnet client 29 checks, 0 failed using `lab.example.com` DNS names:
+  `https://hermes.lab.example.com` sign-in page + basic password login +
+  `/api/auth/me`/`/api/status`, SSH root + `hermes` at
+  `hermes-ssh.lab.example.com`, VNC RFB 3.8 + VncAuth at
+  `hermes-vnc.lab.example.com:5900`, staging TLS verified without `-k`
+  (`caddy` 200, `test` 200, wildcard 404). Evidence in
+  `out/evidence/real-tailnet-*`.
 
 Not yet tested on the physical N100 (Wi-Fi chipset/firmware incl. WPA3-SAE,
 firmware Secure Boot key enrollment, physical TPM, Quick Sync/i915, USB boot),

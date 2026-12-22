@@ -160,6 +160,13 @@ firewalls accept only Caddy (`10.10.0.10`) for HTTP ports and management
 (`10.10.0.2`) or the tailnet (`100.64.0.0/10`, `10.10.0.1`) for Hermes
 SSH/VNC. The host API on 8443 is never exposed to the LAN.
 
+Private-zone names map the modalities as follows: `caddy`, `test`, `hermes`
+(and unknown names) resolve to Caddy `10.10.0.10`; `hermes-ssh` and
+`hermes-vnc` (from `dns_records` in `config/homelab.yaml`) resolve to the
+Hermes VM `10.10.0.40`, so `ssh …@hermes-ssh.<lab_domain>` and
+`vncviewer hermes-vnc.<lab_domain>:5900` work over the tailnet alongside
+`https://hermes.<lab_domain>` through Caddy.
+
 ## IPv6
 
 IPv4 is the reliability target. `addresses: [dhcp4]` is what the appliance

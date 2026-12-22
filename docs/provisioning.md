@@ -11,7 +11,7 @@ files in `secrets/` plus `site.env`:
 | `base` | `install.yaml`, `applications.yaml`, `incus.yaml`, `update.yaml` | Public, credential-free seed (base image seed tar area is empty; the baked Incus + gpu-support app header is separate). |
 | `test-wired` | above + `network.yaml` (virtio NIC MAC, DHCP), `kernel.yaml` (serial console), `probe.yaml`, `provider.yaml` | QEMU E2E wired baseline. |
 | `test-wifi` | above + `wifi.yaml` (SSID `incusos-test`/PSK `incusos-test-psk`), Wi-Fi `network.yaml` with `hwaddr: auto` and LAN-drop rules | QEMU E2E Wi-Fi with the in-image mac80211_hwsim/hostapd AP simulator. |
-| `test-tailnet` | `test-wifi` + real `services.yaml` Tailscale auth key + `real_tailnet_test: true` probe | QEMU real tailnet join test (`scripts/test_real_tailnet_e2e.py`); consumes the single-use auth key. |
+| `test-tailnet` | `test-wifi` + real `services.yaml` Tailscale auth key + `real_tailnet_test: true` probe | QEMU real tailnet join test (`scripts/test_real_tailnet_e2e.py`); uses the reusable operator auth key. |
 | `real` | `network.yaml` (Wi-Fi auto + Tailscale UDP 41641 accept + drop), `wifi.yaml` (from secrets), `services.yaml` (Tailscale), `provider.yaml` (custom update URL + update CA), `install.yaml` (strict Secure Boot + NVMe target), `applications.yaml` (incus), `incus.yaml` (admin client cert in preseed + defaults), `update.yaml` (custom channel, 6h checks, maintenance window, auto-reboot) | Deployment site seed. Rendered from `secrets/wifi-ssid`, `secrets/wifi-password`, `secrets/tailscale-authkey`, `keys/admin-client.crt`, `keys/update-ca.crt`, and `site.env`. |
 
 `real` mode refuses to render if Wi-Fi credentials or the Tailscale key look
@@ -42,12 +42,12 @@ python3 scripts/make_site.py --mode real --base-version <VER> --out-prefix out/d
 
 Creates `out/deploy/atlas.iso` and `out/deploy/atlas.img` with the rendered
 seed tar injected into the `seed-data` partition, plus a copy of the seed tar
-and checksums. The image contains the Wi-Fi PSK and one-time Tailscale auth
-key in plaintext in its seed partition. Treat the file as a secret; after
+and checksums. The image contains the Wi-Fi PSK and Tailscale auth key in
+plaintext in its seed partition. Treat the file as a secret; after
 installation the target disk's seed partition is scrubbed on first boot, but
 destroy/overwrite the USB media when done and treat the stored ISO accordingly.
-Use a single-use, pre-approved Tailscale key and rotate the Wi-Fi PSK if media
-is lost.
+Use a pre-approved Tailscale auth key (revoke/rotate it after installation)
+and rotate the Wi-Fi PSK if media is lost.
 
 ### Option B — base image + separate SEED_DATA USB (recommended)
 

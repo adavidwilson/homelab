@@ -64,9 +64,9 @@
   `nft list chain inet incus-osd input`: the management accept rule is
   followed by the 8443 drop; per-wifi rules follow after baseline DHCP/ICMP.
 * **Tailscale not connecting**: ensure `services.yaml` was applied (state
-  file / API `services` state), the auth key is valid/single-use (if already
-  used, generate a new one and update via API/seed? seed only applied first
-  boot; API service config can be updated), outbound UDP 41641 allowed by the
+  file / API `services` state), the auth key is valid (if already revoked or
+  expired, use a fresh key and update via API; seed is only applied first
+  boot), outbound UDP 41641 allowed by the
   AP/router (stateful firewall allows outbound; inbound direct connections
   need the firewall accept rule included by default), NTP/time correct (TLS).
   `tailscale status`/`tailscale netcheck` on the host console/API diagnostics.

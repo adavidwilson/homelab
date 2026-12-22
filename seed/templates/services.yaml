@@ -1,6 +1,6 @@
 ---
-# Tailscale host service seed. The auth key is single-use and is scrubbed from
-# the installed seed partition after first boot.
+# Tailscale host service seed. The auth key (reusable; revoke/rotate when no
+# longer needed) is scrubbed from the installed seed partition after first boot.
 version: "1"
 tailscale:
   enabled: true

@@ -596,6 +596,28 @@ def main() -> int:
                 f"wildcard-probe.{lab_domain}",
                 "A",
             ],
+            "dns_query_hermes_ssh": [
+                "incus",
+                "exec",
+                "dns",
+                "--",
+                "dig",
+                "+short",
+                "@127.0.0.1",
+                f"hermes-ssh.{lab_domain}",
+                "A",
+            ],
+            "dns_query_hermes_vnc": [
+                "incus",
+                "exec",
+                "dns",
+                "--",
+                "dig",
+                "+short",
+                "@127.0.0.1",
+                f"hermes-vnc.{lab_domain}",
+                "A",
+            ],
             "caddy_service": [
                 "incus",
                 "exec",
@@ -784,6 +806,118 @@ def main() -> int:
                         "-f",
                         "/home/hermes/.hermes/.homelab-installed",
                     ],
+                    "hermes_pm_doctor": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "su",
+                        "-s",
+                        "/bin/bash",
+                        "hermes",
+                        "-c",
+                        "/home/hermes/.local/bin/hermes pm doctor",
+                    ],
+                    "hermes_computer_use_status": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "su",
+                        "-s",
+                        "/bin/bash",
+                        "hermes",
+                        "-c",
+                        "/home/hermes/.local/bin/hermes computer-use status",
+                    ],
+                    "hermes_computer_use_doctor": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "su",
+                        "-s",
+                        "/bin/bash",
+                        "hermes",
+                        "-c",
+                        (
+                            'export XDG_RUNTIME_DIR="/run/user/$(id -u)" '
+                            'DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" '
+                            "DISPLAY=:1 XAUTHORITY=/home/hermes/.Xauthority; "
+                            "/home/hermes/.local/bin/hermes computer-use doctor"
+                        ),
+                    ],
+                    "hermes_chromium_headless": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "su",
+                        "-s",
+                        "/bin/bash",
+                        "hermes",
+                        "-c",
+                        (
+                            'CH=$(ls -d /home/hermes/.hermes/tools/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); '
+                            'echo "chrome=$CH"; [ -x "$CH" ] || exit 1; '
+                            '"$CH" --headless=new --no-first-run --disable-gpu --disable-dev-shm-usage '
+                            '--dump-dom "data:text/html,<h1>hermes-chrome-ok</h1>" 2>/tmp/chrome-headless.log '
+                            '| grep -q hermes-chrome-ok'
+                        ),
+                    ],
+                    "hermes_chromium_headed": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "su",
+                        "-s",
+                        "/bin/bash",
+                        "hermes",
+                        "-c",
+                        (
+                            'export XDG_RUNTIME_DIR="/run/user/$(id -u)" '
+                            'DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" '
+                            "DISPLAY=:1 XAUTHORITY=/home/hermes/.Xauthority; "
+                            'CH=$(ls -d /home/hermes/.hermes/tools/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); '
+                            '[ -x "$CH" ] || exit 1; '
+                            '/bin/rm -rf /tmp/chrome-headed-profile; '
+                            '"$CH" --no-first-run --no-default-browser-check '
+                            "--user-data-dir=/tmp/chrome-headed-profile --window-size=900,600 "
+                            '"data:text/html,<h1>hermes-chrome-ok</h1>" >/tmp/chrome-headed.log 2>&1 & '
+                            "pid=$!; ok=0; "
+                            'for i in $(seq 1 20); do sleep 1; '
+                            'if xwininfo -root -tree 2>/dev/null | grep -qi "chrom"; then ok=1; break; fi; done; '
+                            "kill $pid 2>/dev/null; wait $pid 2>/dev/null; "
+                            '[ "$ok" = "1" ] || { tail -20 /tmp/chrome-headed.log; exit 1; }'
+                        ),
+                    ],
+                    "hermes_webapp_status": [
+                        "incus",
+                        "exec",
+                        "caddy",
+                        "--",
+                        "curl",
+                        "-fsS",
+                        "--max-time",
+                        "10",
+                        "http://10.10.0.40:9120/api/status",
+                    ],
+                    "hermes_webapp_login_page": [
+                        "incus",
+                        "exec",
+                        "caddy",
+                        "--",
+                        "curl",
+                        "-fsS",
+                        "--max-time",
+                        "10",
+                        "-o",
+                        "/dev/null",
+                        "-w",
+                        "%{http_code}",
+                        "http://10.10.0.40:9120/login",
+                    ],
                     "hermes_ssh_from_mgmt": [
                         "incus",
                         "exec",
@@ -805,6 +939,9 @@ def main() -> int:
             "mgmt_reconcile": 300,
             "mgmt_health": 180,
             "caddy_https_wait": 330,
+            "hermes_pm_doctor": 360,
+            "hermes_computer_use_doctor": 240,
+            "hermes_chromium_headed": 180,
         }
         for key, c in checks.items():
             r = subprocess.run(
@@ -837,6 +974,9 @@ def main() -> int:
         for key in ("dns_query_caddy", "dns_query_wildcard"):
             if verify[key]["rc"] != 0 or "10.10.0.10" not in verify[key]["out"].split():
                 raise RuntimeError(f"tailnet DNS query check failed: {key}")
+        for key in ("dns_query_hermes_ssh", "dns_query_hermes_vnc"):
+            if verify[key]["rc"] != 0 or "10.10.0.40" not in verify[key]["out"].split():
+                raise RuntimeError(f"tailnet DNS record check failed: {key}")
         if (
             verify["mgmt_marker"]["rc"] != 0
             or '"state": "complete"' not in verify["mgmt_marker"]["out"]
@@ -921,9 +1061,41 @@ def main() -> int:
                 "hermes_ssh_active",
                 "hermes_vnc_active",
                 "hermes_agent_installed",
+                "hermes_pm_doctor",
+                "hermes_computer_use_status",
+                "hermes_computer_use_doctor",
+                "hermes_chromium_headless",
+                "hermes_chromium_headed",
             ):
                 if verify[key]["rc"] != 0:
                     raise RuntimeError(f"Hermes check failed: {key}")
+            if (
+                "✓ chromium" not in verify["hermes_pm_doctor"]["out"]
+                or "✓ cua-driver" not in verify["hermes_pm_doctor"]["out"]
+            ):
+                raise RuntimeError(
+                    "Hermes full feature set missing (chromium/cua-driver): "
+                    f"{verify['hermes_pm_doctor']['out'][-1000:]}"
+                )
+            if "cua-driver: installed" not in verify["hermes_computer_use_status"]["out"]:
+                raise RuntimeError("cua-driver is not installed in the Hermes guest")
+            try:
+                webapp_status = json.loads(verify["hermes_webapp_status"]["out"])
+            except json.JSONDecodeError as exc:
+                raise RuntimeError("Hermes webapp /api/status did not return JSON") from exc
+            if (
+                verify["hermes_webapp_status"]["rc"] != 0
+                or not webapp_status.get("gateway_running")
+                or not webapp_status.get("auth_required")
+            ):
+                raise RuntimeError(
+                    f"Hermes webapp status check failed: {webapp_status}"
+                )
+            if (
+                verify["hermes_webapp_login_page"]["rc"] != 0
+                or verify["hermes_webapp_login_page"]["out"] != "200"
+            ):
+                raise RuntimeError("Hermes webapp login page did not return 200")
             if (
                 ":22 " not in verify["hermes_ports"]["out"]
                 or ":5900 " not in verify["hermes_ports"]["out"]

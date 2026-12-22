@@ -138,16 +138,20 @@ Validated on a real N100 mini-PC from the single-USB site image
   recaps 0 failed, 2133 s); production Let's Encrypt wildcard certificate
   issued by deSEC DNS-01 and accepted by system trust; `mgmt` reconciliation
   `healthy` with 23/23 health checks; tailnet client verified DNS names,
-  webapp sign-in/basic login/status, SSH root + `hermes`, VNC RFB/VncAuth.
+  webapp sign-in/basic login/status, SSH root + `hermes`, VNC RFB/VncAuth;
+  mgmt-triggered OS-only update check upgraded the host `202612221200` →
+  `202612222120` with `auto_reboot` (~4 min reboot, six guests Running,
+  23/23 health, HTTPS redirect/SSH/VNC re-verified).
 * **Still to verify**: WPA3-SAE association on the real AP; exact Wi-Fi
   chipset/firmware load (`lspci -nnk`/`dmesg` not captured during bring-up);
   retrieving and storing the encryption recovery key
   (`encryption_recovery_keys_retrieved` was still `false` after bootstrap) and
   the recovery-key restore path; LAN-side `:8443` isolation from a separate
   LAN host; firmware boot-menu rollback / `next_boot_version: oldest`;
-  maintenance-window auto update/reboot on hardware; GPU/Quick Sync transcode.
-* **TUI note**: the image on the N100 is `202612221200`, where the TUI
-  `Network configuration` footer left out Wi-Fi IPs (logical `wifi` name vs
-  `wlan0`); fixed in `202612222120`, which is staged in the host's signed
-  update mirror for the next update (or re-flash the single-USB image rebuilt
-  from `202612222120`).
+  scheduled maintenance-window update checks (full checks currently fail at
+  the Secure Boot key-update step because the custom publisher does not emit
+  `SecureBootKeys_*.tar`; OS-only API checks work); GPU/Quick Sync transcode.
+* **TUI note**: the original N100 image `202612221200` omitted Wi-Fi IPs from
+  the TUI `Network configuration` footer (logical `wifi` name vs `wlan0`); the
+  host now runs the fixed image `202612222120` after the live upgrade.
+  Visual confirmation on the console is still user-observable.

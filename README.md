@@ -235,14 +235,17 @@ production image `202612222120`; latest test image `202612221700-test`):
   tailnet client verified split DNS, `caddy`/`test`/`hermes`/
   `hermes-ssh`/`hermes-vnc` names, production HTTPS, Hermes webapp sign-in +
   basic login + `/api/status`, SSH root/`hermes`, and VNC RFB 3.8 + VncAuth.
-  N100 still runs `202612221200`; the TUI Wi-Fi footer fix (`202612222120`) is
-  staged in its update mirror. Recovery-key retrieval is still pending
+  N100 was live-upgraded to `202612222120` on 2026-12-22 via a
+  mgmt-triggered OS-only API update check (`auto_reboot`; ~4 min reboot; all six
+  guests Running; 23/23 health; HTTPS redirect/SSH/VNC re-verified). Recovery-key retrieval is still pending
   (`encryption_recovery_keys_retrieved=false`).
 
 Still untested on the physical N100: WPA3-SAE, exact chipset/firmware log
-capture, LAN-side `:8443` isolation check, recovery-key restore, the
-maintenance-window auto-update/reboot policy and `next_boot_version: oldest`
-firmware boot-menu rollback, guest backups, and Quick Sync/i915 transcode.
+capture, LAN-side `:8443` isolation check, recovery-key restore, scheduled
+maintenance-window update checks (full checks currently stop at the missing
+`SecureBootKeys_*.tar` step), `next_boot_version: oldest` firmware boot-menu
+rollback, guest backups, visual TUI footer confirmation, and Quick Sync/i915
+transcode.
 
 ## Known limitations and security notes (summary)
 

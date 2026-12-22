@@ -251,9 +251,17 @@ The appliance was installed and bootstrapped on a physical N100 mini-PC.
   certificate verified successfully with `curl --cacert` system roots.
 * **Hardware-side findings**: the TUI `Network configuration` footer was blank
   for Wi-Fi on `202612221200` (logical `wifi` name vs kernel `wlan0`), fixed
-  in `202612222120`; the N100 is still running `202612221200` with
-  `202612222120` staged in its signed update mirror for the next update check /
-  maintenance window. Encryption recovery keys are present on the host
+  in `202612222120`. On 2026-12-22 the N100 was live-upgraded from
+  `202612221200` to `202612222120` by triggering an OS-only update check from
+  the `mgmt` guest through the host IncusOS API (`POST
+  /os/1.0/system/update/:check` with `{"os_only": true}`); with `auto_reboot:
+  true` the host applied the update and rebooted in ~4 min (API down
+  18:13:56–18:17:11 EST). All six guests came back Running, `mgmt`
+  reconciliation reported healthy 23/23, and production HTTPS redirect / SSH /
+  VNC were re-verified. The startup/full update check still reports
+  `Failed to check for Secure Boot key updates` because the custom publisher
+  does not yet emit `SecureBootKeys_*.tar` (see `docs/build.md`), so the
+  OS-only API check was used. Encryption recovery keys are present on the host
   (`encryption_recovery_keys_retrieved=false`) and must still be retrieved and
   stored offline. Tailscale split DNS for `lab.example.com` → `10.10.0.53`
   was already configured.
@@ -266,13 +274,16 @@ The appliance was installed and bootstrapped on a physical N100 mini-PC.
   key retrieval/storage and the recovery-key restore path
   (`encryption_recovery_keys_retrieved=false`); Quick Sync/i915 transcode;
   long-run stability/power.
-* **Update policy on hardware / full OS A/B with auto_reboot**: the E2E test
-  staged and activated an OS update explicitly; the maintenance-window +
-  auto_reboot path and a full OS A/B rollback triggered by an unbootable new
-  slot (panic) were not exercised on the physical N100. `next_boot_version:
-  oldest` selection needs verification on the N100 firmware. The TUI Wi-Fi
-  footer fix (`202612222120`) is staged in the host's update mirror but not yet
-  applied/observed on the N100 (running `202612221200`).
+* **Update policy on hardware / full OS A/B with auto_reboot**: the manual
+  mgmt-triggered OS-only update check with `auto_reboot: true` (`202612221200`
+  → `202612222120`) was exercised on the physical N100 (all six guests and
+  23/23 health checks verified afterwards). Still untested: the scheduled
+  maintenance-window check path (full checks currently abort at the Secure Boot
+  key-update step because the publisher lacks `SecureBootKeys_*.tar`; publish
+  that artifact or use the `os_only`/`skip_secure_boot` API options), a full OS
+  A/B rollback triggered by an unbootable new slot (panic), and
+  `next_boot_version: oldest` on the N100 firmware. Visual confirmation of the
+  TUI Wi-Fi footer fix on the N100 console remains.
 * **Manual boot-menu rollback path** on hardware.
 * **Guest backups**: host A/B rollback does not cover guest disks; independent
   backup jobs are future work.
@@ -306,10 +317,11 @@ The appliance was installed and bootstrapped on a physical N100 mini-PC.
 4. **Still outstanding on the physical N100**: retrieve and store the
    encryption recovery key (`encryption_recovery_keys_retrieved=false`);
    revoke/rotate the reusable Tailscale auth key used in the seed; destroy the
-   single-USB install media; verify the update to `202612222120` (TUI Wi-Fi
-   footer fix) and then exercise the maintenance-window/auto_reboot and
-   rollback path; complete `docs/hardware.md` hardware checklist items still
-   open; back up `keys/incusos/` offline.
+   single-USB install media; exercise the scheduled maintenance-window update
+   path (or publish `SecureBootKeys_*.tar`) and the rollback path; visually
+   confirm the TUI Wi-Fi footer on the console (OS is now `202612222120`);
+   complete `docs/hardware.md` hardware checklist items still open; back up
+   `keys/incusos/` offline.
 
 ## Suitability for deployment on the target N100
 
@@ -320,6 +332,6 @@ real Wi-Fi association, Tailscale, operator bootstrap, production Let's
 Encrypt ACME, healthy reconciliation and tailnet webapp/SSH/VNC checks). Before
 treating it as a fully production-hardened appliance, finish the remaining
 items above: store the encryption recovery key, revoke the seed's Tailscale
-auth key and destroy the USB, verify the update to `202612222120`, exercise
-update/rollback and the maintenance-window policy, add guest backups, and test
-WPA3 if used.
+auth key and destroy the USB, publish `SecureBootKeys_*.tar` (or otherwise
+enable full scheduled update checks), exercise scheduled update/rollback,
+add guest backups, and test WPA3 if used.

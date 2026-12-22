@@ -4,6 +4,7 @@
     email {{ caddy_acme_email }}
     acme_ca {{ caddy_acme_ca }}
     storage file_system /var/lib/caddy
+    tls_resolvers 1.1.1.1 9.9.9.9
 }
 
 {{ lab_domain }}, *.{{ lab_domain }} {

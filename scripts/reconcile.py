@@ -99,6 +99,25 @@ def git_sync():
     return remote, True
 
 
+def write_health_status(commit, changed=False, changes=None):
+    try:
+        out = run(["python3", "scripts/health_checks.py"], timeout=300)
+        health = json.loads(out)
+        healthy = all(v == "pass" for v in health.values() if isinstance(v, str))
+        write_status(
+            "healthy" if healthy else "degraded",
+            step="health",
+            commit=commit,
+            changed=changed,
+            changes=changes or [],
+            health=health,
+        )
+        return 0 if healthy else 1
+    except Exception as exc:  # noqa: BLE001 - record any failure and keep running
+        write_status("error", step="health", commit=commit, message=str(exc))
+        return 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -125,7 +144,7 @@ def main():
             return 1
 
         if not changed and not args.force_plan:
-            # Still validate configuration cheaply; no deployment needed.
+            # Still validate configuration and run health checks; no apply needed.
             try:
                 run(
                     [
@@ -140,11 +159,10 @@ def main():
                     ],
                     timeout=120,
                 )
-                write_status("healthy", step="git-sync", commit=commit, changed=False)
-                return 0
             except Exception as exc:  # noqa: BLE001 - record any failure and keep running
                 write_status("error", step="validate", commit=commit, message=str(exc))
                 return 1
+            return write_health_status(commit, changed=False, changes=[])
 
         write_status("running", step="validate", commit=commit)
         try:
@@ -213,10 +231,7 @@ def main():
             return 0
 
         if not actions:
-            write_status(
-                "healthy", step="plan", commit=commit, changed=changed, changes=[]
-            )
-            return 0
+            return write_health_status(commit, changed=changed, changes=[])
 
         write_status("running", step="apply", commit=commit, changes=actions)
         try:

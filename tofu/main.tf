@@ -89,6 +89,22 @@ resource "incus_instance" "guest" {
     }
   }
 
+  dynamic "device" {
+    for_each = each.value.type == "virtual-machine" ? {
+      cloudinit = {
+        type = "disk"
+        properties = {
+          source = "cloud-init:config"
+        }
+      }
+    } : {}
+    content {
+      name       = "cloud-init"
+      type       = device.value["type"]
+      properties = device.value["properties"]
+    }
+  }
+
   lifecycle {
     prevent_destroy = true
   }

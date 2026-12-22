@@ -96,7 +96,7 @@ All changes live in `patches/` (applied to the pinned upstream tree by
 | `incus-osd/internal/state/struct.go` | `WifiSeedScrubbed` persisted flag. |
 | `incus-osd/cmd/incus-osd/main.go` | Longer network timeout (90 s) when wireless is configured; apply Wi-Fi seed before applying network config; scrub Wi-Fi/network seed after successful network apply; scrub services seed after the services seed has been applied and saved. |
 | `incus-osd/internal/rest/api_system_network.go` | Return wireless state, apply seed merge on API network updates; preserve wireless validation errors. |
-| `incus-osd/internal/nftables/nft.go` | Skip wireless devices in MAC filters/renames; add global API restriction rule (`tcp dport 8443` allowed only `lo`/`tailscale0`, plus the management guest exception on `homelab0` at `10.10.0.2`); allow DHCPv4/v6 client reply baseline; per-interface wireless input rules; forward filtering for wireless. |
+| `incus-osd/internal/nftables/nft.go` | Skip wireless devices in MAC filters/renames; add global API restriction rule (`tcp dport 8443` allowed only `lo`/`_tailscale0`, plus the management guest exception on `homelab0` at `10.10.0.2`); allow DHCPv4/v6 client reply baseline; per-interface wireless input rules; forward filtering for wireless. |
 | `incus-osd/cmd/initrd-utils/cleanup.go` | Preserve `/var/lib/iwd` across root cleanup (like `/var/lib/tailscale`). |
 | `mkosi.images/base/mkosi.conf.d/03-core-packages.conf` | Install `iwd`, `firmware-iwlwifi`, `wireless-regdb`. |
 | `mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset` | Enable `iwd.service`. |

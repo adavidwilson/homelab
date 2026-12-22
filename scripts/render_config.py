@@ -42,14 +42,20 @@ def firewall_rules_for(name, guest, cfg):
     rules = []
     role = guest.get("role")
     if role == "caddy":
-        rules.append(
+        rules += [
             {
                 "proto": "tcp",
                 "port": 443,
                 "source": "100.64.0.0/10",
                 "comment": "tailnet ingress only",
-            }
-        )
+            },
+            {
+                "proto": "tcp",
+                "port": 443,
+                "source": "10.10.0.1/32",
+                "comment": "tailnet via host SNAT",
+            },
+        ]
     elif role == "update_server":
         rules += [
             {
@@ -63,6 +69,45 @@ def firewall_rules_for(name, guest, cfg):
                 "port": 8080,
                 "source": "10.10.0.2/32",
                 "comment": "management guest",
+            },
+        ]
+    elif role == "dns":
+        rules += [
+            {
+                "proto": "udp",
+                "port": 53,
+                "source": "100.64.0.0/10",
+                "comment": "tailnet split DNS",
+            },
+            {
+                "proto": "tcp",
+                "port": 53,
+                "source": "100.64.0.0/10",
+                "comment": "tailnet split DNS",
+            },
+            {
+                "proto": "udp",
+                "port": 53,
+                "source": "10.10.0.2/32",
+                "comment": "management guest",
+            },
+            {
+                "proto": "tcp",
+                "port": 53,
+                "source": "10.10.0.2/32",
+                "comment": "management guest",
+            },
+            {
+                "proto": "udp",
+                "port": 53,
+                "source": "10.10.0.1/32",
+                "comment": "tailnet split DNS via host SNAT",
+            },
+            {
+                "proto": "tcp",
+                "port": 53,
+                "source": "10.10.0.1/32",
+                "comment": "tailnet split DNS via host SNAT",
             },
         ]
     elif role == "example":
@@ -100,6 +145,18 @@ def firewall_rules_for(name, guest, cfg):
                 "source": "100.64.0.0/10",
                 "comment": "tailnet VNC",
             },
+            {
+                "proto": "tcp",
+                "port": 22,
+                "source": "10.10.0.1/32",
+                "comment": "tailnet SSH via host SNAT",
+            },
+            {
+                "proto": "tcp",
+                "port": 5900,
+                "source": "10.10.0.1/32",
+                "comment": "tailnet VNC via host SNAT",
+            },
         ]
     return rules
 
@@ -127,6 +184,7 @@ def main():
         "no",
         "off",
     )
+    hermes_connection = site.get("HERMES_ANSIBLE_CONNECTION", "ssh").strip() or "ssh"
     acme_mode = site.get("CADDY_ACME_MODE", "staging")
     if acme_mode not in ACME_URLS:
         raise SystemExit(f"unsupported CADDY_ACME_MODE: {acme_mode}")
@@ -173,8 +231,10 @@ def main():
             "guest_ipv4": g["ipv4"],
             "guest_role": role,
         }
-        # Hermes is a VM provisioned over SSH using its cloud-init key.
-        if g.get("type") == "virtual-machine":
+        # Hermes is a VM provisioned over SSH using its cloud-init key. The
+        # QEMU bootstrap simulation can override this to the Incus agent
+        # connection when the operator has no simulated tailnet route to the VM.
+        if g.get("type") == "virtual-machine" and hermes_connection != "incus":
             hosts[name]["ansible_connection"] = "ssh"
             hosts[name]["ansible_host"] = g["ipv4"]
             hosts[name]["ansible_user"] = "root"
@@ -262,6 +322,7 @@ def main():
         "update_server_ipv4": site.get("UPDATE_SERVER_IPV4", "10.10.0.3"),
         "example_name": site.get("EXAMPLE_NAME", "test-app"),
         "example_ipv4": site.get("EXAMPLE_IPV4", "10.10.0.60"),
+        "dns_ipv4": site.get("DNS_IPV4", "10.10.0.53"),
     }
     (out / "inventory" / "group_vars" / "all.yml").write_text(
         yaml.safe_dump(group_vars, sort_keys=False)

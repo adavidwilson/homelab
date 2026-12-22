@@ -1,0 +1,70 @@
+---
+- name: Install DNS packages
+  ansible.builtin.apt:
+    name:
+      - dnsmasq-base
+      - dnsutils
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create tailnet DNS configuration directory
+  ansible.builtin.file:
+    path: /etc/homelab-dns
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure authoritative tailnet lab DNS
+  ansible.builtin.template:
+    src: dnsmasq.conf.j2
+    dest: /etc/homelab-dns/dnsmasq.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: dns_conf
+
+- name: Install tailnet DNS systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/homelab-dns.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Homelab tailnet split DNS for {{ lab_domain }}
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/homelab-dns/dnsmasq.conf
+      Restart=always
+      RestartSec=2
+      NoNewPrivileges=yes
+
+      [Install]
+      WantedBy=multi-user.target
+  register: dns_unit
+
+- name: Enable and start tailnet DNS
+  ansible.builtin.systemd_service:
+    name: homelab-dns
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if (dns_conf.changed or dns_unit.changed) else 'started' }}"
+
+- name: Verify tailnet DNS answers for the lab zone
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for _ in $(seq 1 30); do
+      out=$(dig +short @127.0.0.1 "caddy.{{ lab_domain }}" A 2>/dev/null || true)
+      if [ "$out" = "{{ caddy_ipv4 }}" ]; then
+        exit 0
+      fi
+      sleep 1
+    done
+    exit 1
+  args:
+    executable: /bin/bash
+  changed_when: false

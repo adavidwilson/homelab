@@ -220,24 +220,114 @@ strings out/test-e2e/<mode>-<stamp>/serial.log | less
 bash scripts/validate_project.sh
 ```
 
-## Operator bootstrap end-to-end QEMU test
+## Operator bootstrap and full simulated deployment QEMU tests
 
 `scripts/test_bootstrap_e2e.py` exercises the real `scripts/bootstrap.sh`
-against a test image without touching a real tailnet or real secret files:
+against a test image. Default (core) mode:
 
 * builds a `test-wifi` seed with `tailnet_test: true` so the test-only AP
-  simulator creates a veth named `tailscale0` and DNATs QEMU hostfwd traffic
+  simulator creates a veth named `_tailscale0` and DNATs QEMU hostfwd traffic
   from `127.0.0.1:8443` into the guest API path;
 * boots the image, waits for the baked Incus app and host API, and runs the
   operator bootstrap with a temporary `site.env` (`ENABLE_HERMES=false`), a
-  placeholder deSEC token, the built Caddy image tar, and a tiny test update
+  placeholder deSEC token, the built Caddy native binary and a tiny test update
   mirror directory;
-* verifies all expected guests are running, the management guest can reach the
+* verifies the expected guests are running, the management guest can reach the
   host Incus API directly through `homelab0` with its own certificate, the
-  bootstrap completion marker exists, the reconciliation timer is active, and
-  the update-server guest serves HTTP;
+  bootstrap completion marker exists, the reconciliation timer is active, the
+  update-server serves HTTP, Caddy is active/listening with the deSEC module
+  and can reach the test-app backend while the management guest is blocked,
+  reconciliation outputs a healthy status, and `health_checks.py` passes;
 * copies `out/evidence/bootstrap-e2e-{summary.json,log,serial.log}` and powers
   off QEMU.
+
+### Full simulated deployment (`--full`)
+
+`--full` enables Hermes and uses the real signed update mirror plus deep
+checks (defaults: 12 GiB RAM — deliberately below the 16 GiB S12 Pro target
+to bound builder memory, 6 vCPU, 110 GiB sparse target; guest limits total
+8.25 GiB, so the target has ~7.75 GiB left for IncusOS/ZFS/cache versus
+~3.75 GiB in this stricter test). QEMU drives use `cache=none` and the harness
+drops copied-image page cache so the builder's 24 GiB RAM is not consumed by
+page cache during the run; the Hermes role adds a 2 GiB swapfile inside the VM
+and runs the installer with `HERMES_WEB_BUILD_LIGHT=1` (1 thread / 1 GiB V8
+heap) so installer/build memory spikes stay bounded. **Do not run the full
+QEMU test inside a 4 GiB-capped background worker scope** — QEMU's RSS grows
+past 4 GiB once the full guest set is active and the scope OOM-kills it; start
+it in an adequately sized transient user service instead, e.g.
+`systemd-run --user --unit=atlas-full-deploy --property=MemoryMax=16G --wait
+--collect --working-directory=$PWD -- bash -lc 'python3
+scripts/test_bootstrap_e2e.py --full --real-acme ...'`.
+
+* sets `ENABLE_HERMES=true` and, for the QEMU simulation only, uses the Incus
+  VM agent connection for Ansible (`HERMES_ANSIBLE_CONNECTION=incus`) because
+  the QEMU operator has no simulated-tailnet route to `10.10.0.40`; the test
+  still verifies root SSH from `mgmt` to Hermes over `homelab0`;
+* stages the signed mirror from `out/update-mirror` (override with
+  `--update-mirror DIR`) instead of the placeholder, and checks the served
+  `index.json`/`index.sjson` signature envelope;
+* verifies Hermes VM: SSH and VNC services active, listeners on 22/5900,
+  installer marker `/home/hermes/.hermes/.homelab-installed`, and SSH from
+  `mgmt`;
+* runs `reconcile.py --once --force-plan` on `mgmt` and requires a `healthy`
+  status with all `health_checks.py` results passing (Hermes checks included
+  when the VM is present).
+
+The seed provider URL points at the internal update server
+(`http://10.10.0.3:8080/os`) so the host provider matches the deployed guest.
+
+### Real staging ACME test (`--real-acme`)
+
+`--real-acme` uses `secrets/desec-token` instead of a placeholder and keeps
+`CADDY_ACME_MODE=staging`; after bootstrap it waits for Caddy to obtain a
+Let's Encrypt staging certificate via deSEC DNS-01 (90 s propagation delay),
+verifies `caddy.<lab_domain>` and `test.<lab_domain>` HTTPS responses through
+Caddy, and checks the presented wildcard certificate issuer contains `STAGING`.
+Caddy's propagation check uses `tls_resolvers 1.1.1.1 9.9.9.9` so it does not
+depend on the guest's systemd-resolved stub, which timed out on
+`_acme-challenge` CNAME/TXT queries through the Incus bridge resolver in the
+QEMU test.
+Evidence is written to `out/evidence/bootstrap-e2e-*` (and the earlier
+standalone staging check transcript is in `out/evidence/real-staging-acme.txt`).
+This creates and removes `_acme-challenge.lab.<domain>` TXT records through the
+real deSEC API.
+
+### Real tailnet connection test
+
+`scripts/test_real_tailnet_e2e.py` builds a `test-tailnet` seed
+(`make_seed.py --mode test-tailnet`: test Wi-Fi AP + real `services.yaml`
+Tailscale auth key) and boots the test image. The test-only probe waits for
+`tailscale status --json` to reach `BackendState=Running`, logs self Tailscale
+IPs/peers, verifies an online peer with `tailscale ping`, checks the advertised
+`10.10.0.0/24` route, and confirms the auth key was scrubbed from
+`services.yaml`. Evidence goes to `out/evidence/real-tailnet-*`. The real
+tailnet interface on IncusOS is named `_tailscale0`, matching the host
+firewall rule. For end-to-end DNS/TLS verification from a second tailnet
+client, see `scripts/test_tailnet_client.py` below.
+
+**This consumes the single-use Tailscale auth key in
+`secrets/tailscale-authkey`**; delete the QEMU tailnet node and generate a new
+key before a real hardware deployment.
+
+### Real tailnet client DNS/TLS test
+
+`scripts/test_tailnet_client.py` runs a disposable Tailscale client in an
+unprivileged user/mount/network namespace with `slirp4netns` for outbound
+connectivity (real TUN, no host root). It joins the tailnet with the second
+auth key (`secrets/tailscale-client-authkey`; pass via file reference), checks
+that Tailscale split DNS for `lab.<domain>` points at `10.10.0.53`, resolves
+`caddy`, `test`, an unknown wildcard host and `hermes` via that resolver, and
+verifies Caddy's Let's Encrypt staging certificate chain using
+`test/certs/letsencrypt-staging-roots.pem` without `-k`. It also checks HTTPS
+responses through Caddy to the static route, test backend and wildcard 404.
+The client is ephemeral when created with an ephemeral auth key; the script
+logs out on exit, removing the node.
+
+The existing `full-deploy` target can be prepared for this test with
+`scripts/prepare_tailnet_target.py --target <workdir>/target.img` (adds
+`services.yaml` and the real-tailnet probe to the seed; the target must be
+powered off). The host auth key is consumed on first boot; the host's
+`_tailscale0` interface must match the patched host firewall rule.
 
 The test requires an `incus` client on the operator `PATH` (and the Ansible
 `community.general` collection) in addition to the normal bootstrap tooling.

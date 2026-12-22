@@ -2,7 +2,7 @@
 """End-to-end test of the operator bootstrap against the QEMU Wi-Fi appliance.
 
 Boots a test image with a special seed that keeps the VM running after install,
-simulates tailnet ingress with a test-only veth named tailscale0, exposes the
+simulates tailnet ingress with a test-only veth named _tailscale0, exposes the
 host Incus API through a QEMU hostfwd on 127.0.0.1:8443, and runs the real
 scripts/bootstrap.sh from the operator side. After bootstrap completes, it
 verifies the management guest, service guests, management-certificate direct
@@ -45,6 +45,8 @@ def operator_path() -> str:
 
 def make_bootstrap_seed(out_path: Path) -> None:
     base = out_path.with_suffix(".base.tar")
+    seed_env = os.environ.copy()
+    seed_env["TEST_UPDATE_SERVER_URL"] = "http://10.10.0.3:8080/os"
     subprocess.run(
         [
             sys.executable,
@@ -54,6 +56,7 @@ def make_bootstrap_seed(out_path: Path) -> None:
             "--out",
             str(base),
         ],
+        env=seed_env,
         check=True,
         capture_output=True,
     )
@@ -142,11 +145,30 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
     ap.add_argument("--workdir", default=None)
-    ap.add_argument("--timeout", type=int, default=3600)
-    ap.add_argument("--mem", default="8192")
-    ap.add_argument("--smp", default="4")
-    ap.add_argument("--target-size", default="70G")
+    ap.add_argument(
+        "--full",
+        action="store_true",
+        help="Full simulated deployment: Hermes VM, signed mirror, deep checks",
+    )
+    ap.add_argument(
+        "--real-acme",
+        action="store_true",
+        help="Use the real deSEC token and verify a Let's Encrypt staging certificate",
+    )
+    ap.add_argument("--timeout", type=int, default=None)
+    ap.add_argument("--mem", default=None)
+    ap.add_argument("--smp", default=None)
+    ap.add_argument("--target-size", default=None)
+    ap.add_argument("--update-mirror", default=None)
     args = ap.parse_args()
+    if args.timeout is None:
+        args.timeout = 7200 if args.full else 3600
+    if args.mem is None:
+        args.mem = "12288" if args.full else "8192"
+    if args.smp is None:
+        args.smp = "6" if args.full else "4"
+    if args.target_size is None:
+        args.target_size = "110G" if args.full else "70G"
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     workdir = Path(
@@ -163,6 +185,13 @@ def main() -> int:
     install_media = workdir / "install-media.img"
     shutil.copy2(src, install_media)
     inject_seed.inject(install_media, seed, 512)
+    os.sync()
+    for cached_file in (src, install_media):
+        try:
+            with open(cached_file, "rb") as fh:
+                os.posix_fadvise(fh.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        except OSError:
+            pass
     log("prepared install media")
 
     target = workdir / "target.img"
@@ -211,11 +240,11 @@ def main() -> int:
         "-device",
         "tpm-crb,tpmdev=tpm0",
         "-drive",
-        f"if=none,id=targetdrv,format=raw,file={target},cache=writeback,discard=unmap",
+        f"if=none,id=targetdrv,format=raw,file={target},cache=none,aio=io_uring,discard=unmap",
         "-device",
         "nvme,drive=targetdrv,serial=ATLAS-NVME-1,id=nvme0,bootindex=2",
         "-drive",
-        f"if=none,id=usbdrv,format=raw,file={install_media},cache=writeback",
+        f"if=none,id=usbdrv,format=raw,file={install_media},cache=none",
         "-device",
         "qemu-xhci,id=xhci",
         "-device",
@@ -271,16 +300,53 @@ def main() -> int:
 
         test_site_env = workdir / "site.env"
         text = (ROOT / "site.env").read_text()
-        if "ENABLE_HERMES" not in text:
-            text += "\nENABLE_HERMES=false\n"
-        test_site_env.write_text(text)
-        test_desec = workdir / "desec-token"
-        test_desec.write_text("test-only-placeholder-token\n")
-        os.chmod(test_desec, 0o600)
-        test_mirror = workdir / "update-mirror"
-        test_mirror.mkdir(exist_ok=True)
-        (test_mirror / "index.html").write_text("bootstrap test update mirror\n")
-        (test_mirror / "index.json").write_text("{}\n")
+        lines = [
+            line
+            for line in text.splitlines()
+            if not line.startswith(("ENABLE_HERMES=", "HERMES_ANSIBLE_CONNECTION="))
+        ]
+        if args.full:
+            lines.append("ENABLE_HERMES=true")
+            # QEMU operator has no simulated tailnet route to 10.10.0.40; use
+            # the Incus VM agent for Ansible and verify SSH separately from mgmt.
+            lines.append("HERMES_ANSIBLE_CONNECTION=incus")
+        else:
+            lines.append("ENABLE_HERMES=false")
+        test_site_env.write_text("\n".join(lines) + "\n")
+        site_values = dict(
+            line.split("=", 1)
+            for line in lines
+            if "=" in line and not line.startswith("#")
+        )
+        lab_domain = site_values.get("LAB_DOMAIN", "lab.example.com")
+        if args.real_acme:
+            test_desec = ROOT / "secrets" / "desec-token"
+            if not test_desec.is_file() or test_desec.stat().st_size < 10:
+                raise RuntimeError(f"real ACME test requires {test_desec}")
+            summary["real_acme"] = True
+            log("using real deSEC token for Let's Encrypt staging test")
+        else:
+            test_desec = workdir / "desec-token"
+            test_desec.write_text("test-only-placeholder-token\n")
+            os.chmod(test_desec, 0o600)
+        if args.full:
+            test_mirror = Path(
+                args.update_mirror or (ROOT / "out/update-mirror")
+            ).resolve()
+            if (
+                not (test_mirror / "index.json").is_file()
+                or not (test_mirror / "index.sjson").is_file()
+            ):
+                raise RuntimeError(
+                    f"full deployment requires a signed update mirror at {test_mirror}"
+                )
+            summary["update_mirror"] = str(test_mirror)
+            log(f"using real signed update mirror {test_mirror}")
+        else:
+            test_mirror = workdir / "update-mirror"
+            test_mirror.mkdir(exist_ok=True)
+            (test_mirror / "index.html").write_text("bootstrap test update mirror\n")
+            (test_mirror / "index.json").write_text("{}\n")
 
         env = os.environ.copy()
         env["PATH"] = f"{ROOT}/scripts:{operator_path()}"
@@ -335,12 +401,14 @@ def main() -> int:
         states = {i["name"]: i.get("status") for i in instances}
         verify["instances"] = names
         verify["states"] = states
-        expected = {"mgmt", "update-server", "caddy", "test-app"}
+        expected = {"mgmt", "update-server", "caddy", "dns", "test-app"}
+        if args.full:
+            expected.add("hermes")
         if not expected.issubset(set(names)):
             raise RuntimeError(f"missing guests: expected {expected}, got {names}")
         if any(states.get(n) != "Running" for n in expected):
             raise RuntimeError(f"not all guests running: {states}")
-        if "hermes" in names:
+        if not args.full and "hermes" in names:
             raise RuntimeError(
                 "hermes unexpectedly deployed in ENABLE_HERMES=false test"
             )
@@ -384,15 +452,260 @@ def main() -> int:
                 "5",
                 "http://10.10.0.3:8080/os/",
             ],
+            "dns_service": [
+                "incus",
+                "exec",
+                "dns",
+                "--",
+                "systemctl",
+                "is-active",
+                "homelab-dns",
+            ],
+            "dns_query_caddy": [
+                "incus",
+                "exec",
+                "dns",
+                "--",
+                "dig",
+                "+short",
+                "@127.0.0.1",
+                f"caddy.{lab_domain}",
+                "A",
+            ],
+            "dns_query_wildcard": [
+                "incus",
+                "exec",
+                "dns",
+                "--",
+                "dig",
+                "+short",
+                "@127.0.0.1",
+                f"wildcard-probe.{lab_domain}",
+                "A",
+            ],
+            "caddy_service": [
+                "incus",
+                "exec",
+                "caddy",
+                "--",
+                "systemctl",
+                "is-active",
+                "caddy",
+            ],
+            "caddy_listener": ["incus", "exec", "caddy", "--", "ss", "-ltn"],
+            "caddy_desec_module": [
+                "incus",
+                "exec",
+                "caddy",
+                "--",
+                "bash",
+                "-c",
+                "/usr/local/bin/caddy list-modules | grep -qx dns.providers.desec",
+            ],
+            "caddy_to_test_app": [
+                "incus",
+                "exec",
+                "caddy",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "http://10.10.0.60:8080/",
+            ],
+            "mgmt_test_app_blocked": [
+                "incus",
+                "exec",
+                "mgmt",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "3",
+                "http://10.10.0.60:8080/",
+            ],
+            "mgmt_health": [
+                "incus",
+                "exec",
+                "mgmt",
+                "--",
+                "python3",
+                "/srv/homelab/scripts/health_checks.py",
+            ],
+            "mgmt_reconcile": [
+                "incus",
+                "exec",
+                "mgmt",
+                "--",
+                "python3",
+                "/srv/homelab/scripts/reconcile.py",
+                "--once",
+                "--force-plan",
+            ],
+            "mgmt_reconcile_status": [
+                "incus",
+                "exec",
+                "mgmt",
+                "--",
+                "cat",
+                "/var/lib/homelab/reconcile-status.json",
+            ],
+        }
+        if args.real_acme:
+            checks.update(
+                {
+                    "caddy_https_wait": [
+                        "incus",
+                        "exec",
+                        "caddy",
+                        "--",
+                        "bash",
+                        "-c",
+                        (
+                            "for i in $(seq 1 150); do "
+                            f"if curl -k -fsS --max-time 5 --resolve caddy.{lab_domain}:443:127.0.0.1 "
+                            f"https://caddy.{lab_domain}/ >/dev/null 2>&1; then exit 0; fi; "
+                            "sleep 2; done; exit 1"
+                        ),
+                    ],
+                    "caddy_https_static": [
+                        "incus",
+                        "exec",
+                        "caddy",
+                        "--",
+                        "curl",
+                        "-k",
+                        "-fsS",
+                        "--max-time",
+                        "15",
+                        "--resolve",
+                        f"caddy.{lab_domain}:443:127.0.0.1",
+                        f"https://caddy.{lab_domain}/",
+                    ],
+                    "caddy_https_backend": [
+                        "incus",
+                        "exec",
+                        "caddy",
+                        "--",
+                        "curl",
+                        "-k",
+                        "-fsS",
+                        "--max-time",
+                        "15",
+                        "--resolve",
+                        f"test.{lab_domain}:443:127.0.0.1",
+                        f"https://test.{lab_domain}/",
+                    ],
+                    "caddy_staging_cert": [
+                        "incus",
+                        "exec",
+                        "caddy",
+                        "--",
+                        "bash",
+                        "-c",
+                        (
+                            "echo | openssl s_client -connect 127.0.0.1:443 "
+                            f"-servername caddy.{lab_domain} 2>/dev/null "
+                            "| openssl x509 -noout -subject -issuer"
+                        ),
+                    ],
+                }
+            )
+        if args.full:
+            checks.update(
+                {
+                    "update_server_signed_index": [
+                        "incus",
+                        "exec",
+                        "mgmt",
+                        "--",
+                        "curl",
+                        "-fsS",
+                        "--max-time",
+                        "5",
+                        "http://10.10.0.3:8080/os/index.json",
+                    ],
+                    "update_server_signed_smime": [
+                        "incus",
+                        "exec",
+                        "mgmt",
+                        "--",
+                        "curl",
+                        "-fsS",
+                        "--max-time",
+                        "5",
+                        "http://10.10.0.3:8080/os/index.sjson",
+                    ],
+                    "hermes_ssh_active": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "systemctl",
+                        "is-active",
+                        "ssh",
+                    ],
+                    "hermes_vnc_active": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "systemctl",
+                        "is-active",
+                        "hermes-vnc",
+                    ],
+                    "hermes_ports": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "ss",
+                        "-ltn",
+                    ],
+                    "hermes_agent_installed": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "test",
+                        "-f",
+                        "/home/hermes/.hermes/.homelab-installed",
+                    ],
+                    "hermes_ssh_from_mgmt": [
+                        "incus",
+                        "exec",
+                        "mgmt",
+                        "--",
+                        "ssh",
+                        "-i",
+                        "/root/.ssh/homelab_hermes_ed25519",
+                        "-o",
+                        "StrictHostKeyChecking=no",
+                        "-o",
+                        "ConnectTimeout=5",
+                        "root@10.10.0.40",
+                        "hostname",
+                    ],
+                }
+            )
+        timeouts = {
+            "mgmt_reconcile": 300,
+            "mgmt_health": 180,
+            "caddy_https_wait": 330,
         }
         for key, c in checks.items():
             r = subprocess.run(
-                c, env=env, capture_output=True, text=True, timeout=90, check=False
+                c,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeouts.get(key, 90),
+                check=False,
             )
             verify[key] = {
                 "rc": r.returncode,
-                "out": r.stdout.strip()[-500:],
-                "err": r.stderr.strip()[-500:],
+                "out": r.stdout.strip()[-20000:],
+                "err": r.stderr.strip()[-1000:],
             }
             log(
                 f"check {key}: rc={r.returncode} out={r.stdout.strip()[:160]!r} err={r.stderr.strip()[:160]!r}"
@@ -406,11 +719,108 @@ def main() -> int:
             raise RuntimeError("reconciliation timer not active")
         if verify["update_server_http"]["rc"] != 0:
             raise RuntimeError("update-server HTTP check failed")
+        if verify["dns_service"]["rc"] != 0 or verify["dns_service"]["out"] != "active":
+            raise RuntimeError("tailnet DNS service is not active")
+        for key in ("dns_query_caddy", "dns_query_wildcard"):
+            if verify[key]["rc"] != 0 or "10.10.0.10" not in verify[key]["out"].split():
+                raise RuntimeError(f"tailnet DNS query check failed: {key}")
         if (
             verify["mgmt_marker"]["rc"] != 0
             or '"state": "complete"' not in verify["mgmt_marker"]["out"]
         ):
             raise RuntimeError("bootstrap completion marker missing")
+        if (
+            verify["caddy_service"]["rc"] != 0
+            or verify["caddy_service"]["out"] != "active"
+        ):
+            raise RuntimeError("Caddy service is not active")
+        if (
+            verify["caddy_listener"]["rc"] != 0
+            or ":443 " not in verify["caddy_listener"]["out"]
+            or ":80 " in verify["caddy_listener"]["out"]
+        ):
+            raise RuntimeError("Caddy listener check failed")
+        if verify["caddy_desec_module"]["rc"] != 0:
+            raise RuntimeError("Caddy deSEC DNS module check failed")
+        if (
+            verify["caddy_to_test_app"]["rc"] != 0
+            or "Homelab HTTPS ingress test: OK"
+            not in verify["caddy_to_test_app"]["out"]
+        ):
+            raise RuntimeError("Caddy to test-app backend check failed")
+        if verify["mgmt_test_app_blocked"]["rc"] == 0:
+            raise RuntimeError("management guest unexpectedly reached test-app backend")
+        if verify["mgmt_reconcile"]["rc"] != 0:
+            raise RuntimeError("reconciliation run on management guest failed")
+        if verify["mgmt_reconcile_status"]["rc"] != 0:
+            raise RuntimeError("reconciliation status missing")
+        reconcile_status = json.loads(verify["mgmt_reconcile_status"]["out"])
+        verify["reconcile_status_state"] = reconcile_status.get("state")
+        if reconcile_status.get("state") != "healthy":
+            raise RuntimeError(f"reconciliation status not healthy: {reconcile_status}")
+        try:
+            health = json.loads(verify["mgmt_health"]["out"])
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("health checks did not return JSON") from exc
+        verify["health_all_pass"] = all(
+            v == "pass" for v in health.values() if isinstance(v, str)
+        )
+        if verify["mgmt_health"]["rc"] != 0 or not verify["health_all_pass"]:
+            raise RuntimeError(f"health checks failed: {health}")
+        if args.real_acme:
+            if verify["caddy_https_wait"]["rc"] != 0:
+                raise RuntimeError(
+                    "Caddy did not obtain a Let's Encrypt staging certificate"
+                )
+            if (
+                verify["caddy_https_static"]["rc"] != 0
+                or "Homelab Caddy HTTPS ingress: OK"
+                not in verify["caddy_https_static"]["out"]
+            ):
+                raise RuntimeError("Caddy HTTPS static route check failed")
+            if (
+                verify["caddy_https_backend"]["rc"] != 0
+                or "Homelab HTTPS ingress test: OK"
+                not in verify["caddy_https_backend"]["out"]
+            ):
+                raise RuntimeError("Caddy HTTPS backend route check failed")
+            if (
+                verify["caddy_staging_cert"]["rc"] != 0
+                or "STAGING" not in verify["caddy_staging_cert"]["out"]
+                or f"*.{lab_domain}" not in verify["caddy_staging_cert"]["out"]
+            ):
+                raise RuntimeError(
+                    "Caddy staging certificate issuer/subject check failed"
+                )
+        if args.full:
+            if (
+                verify["update_server_signed_index"]["rc"] != 0
+                or '"custom"' not in verify["update_server_signed_index"]["out"]
+                or '"updates"' not in verify["update_server_signed_index"]["out"]
+            ):
+                raise RuntimeError("signed update index check failed")
+            if (
+                verify["update_server_signed_smime"]["rc"] != 0
+                or "multipart/signed" not in verify["update_server_signed_smime"]["out"]
+            ):
+                raise RuntimeError("signed update index S/MIME envelope missing")
+            for key in (
+                "hermes_ssh_active",
+                "hermes_vnc_active",
+                "hermes_agent_installed",
+            ):
+                if verify[key]["rc"] != 0:
+                    raise RuntimeError(f"Hermes check failed: {key}")
+            if (
+                ":22 " not in verify["hermes_ports"]["out"]
+                or ":5900 " not in verify["hermes_ports"]["out"]
+            ):
+                raise RuntimeError("Hermes SSH/VNC listeners missing")
+            if (
+                verify["hermes_ssh_from_mgmt"]["rc"] != 0
+                or verify["hermes_ssh_from_mgmt"]["out"] != "hermes"
+            ):
+                raise RuntimeError("SSH from mgmt to Hermes VM failed")
 
         summary["verify"] = verify
         rc = 0

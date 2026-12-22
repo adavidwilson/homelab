@@ -7,6 +7,7 @@ Prints a JSON object mapping check name to pass/fail. No secrets are read.
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 
 def sh(cmd, timeout=60):
@@ -14,6 +15,16 @@ def sh(cmd, timeout=60):
         cmd, check=False, text=True, capture_output=True, timeout=timeout
     )
     return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+
+
+def load_lab_domain():
+    try:
+        import yaml
+
+        cfg = yaml.safe_load(Path("/srv/homelab/config/homelab.yaml").read_text())
+        return str(cfg.get("lab_domain", "lab.example.com"))
+    except Exception:  # noqa: BLE001 - health check falls back to the site domain
+        return "lab.example.com"
 
 
 def main():
@@ -24,7 +35,7 @@ def main():
     lines = [l.split(",") for l in out.splitlines() if l]
     states = {row[0]: row[1] for row in lines if len(row) >= 2}
 
-    for name in ("mgmt", "update-server", "caddy", "test-app"):
+    for name in ("mgmt", "update-server", "caddy", "dns", "test-app"):
         if name in states:
             result[f"guest_{name}"] = "pass" if states[name] == "RUNNING" else "fail"
 
@@ -44,6 +55,44 @@ def main():
             ]
         )
         result["update_server_http"] = "pass" if rc == 0 else "fail"
+
+    if "dns" in states:
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "dns",
+                "--",
+                "systemctl",
+                "is-active",
+                "homelab-dns",
+            ]
+        )
+        result["dns_service"] = "pass" if rc == 0 and out == "active" else "fail"
+        lab_domain = load_lab_domain()
+        for check_name, label in (
+            ("dns_query_caddy", "caddy"),
+            ("dns_query_test", "test"),
+            ("dns_query_wildcard", "wildcard-probe"),
+        ):
+            rc, out, _ = sh(
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "dns",
+                    "--",
+                    "dig",
+                    "+short",
+                    "@127.0.0.1",
+                    f"{label}.{lab_domain}",
+                    "A",
+                ]
+            )
+            result[check_name] = (
+                "pass" if rc == 0 and "10.10.0.10" in out.split() else "fail"
+            )
 
     if "test-app" in states:
         rc, out, _ = sh(
@@ -72,6 +121,61 @@ def main():
         result["caddy_plain_http_absent"] = (
             "pass" if rc == 0 and ":80 " not in out else "fail"
         )
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "caddy",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "http://10.10.0.60:8080/",
+            ]
+        )
+        result["test_app_via_caddy"] = (
+            "pass" if rc == 0 and "Homelab HTTPS ingress test: OK" in out else "fail"
+        )
+
+    if "hermes" in states:
+        result["guest_hermes"] = "pass" if states["hermes"] == "RUNNING" else "fail"
+        rc, out, _ = sh(
+            ["incus", "exec", "-T", "hermes", "--", "systemctl", "is-active", "ssh"]
+        )
+        result["hermes_ssh_service"] = "pass" if rc == 0 and out == "active" else "fail"
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "hermes",
+                "--",
+                "systemctl",
+                "is-active",
+                "hermes-vnc",
+            ]
+        )
+        result["hermes_vnc_service"] = "pass" if rc == 0 and out == "active" else "fail"
+        rc, out, _ = sh(["incus", "exec", "-T", "hermes", "--", "ss", "-ltn"])
+        result["hermes_ssh_listener"] = "pass" if rc == 0 and ":22 " in out else "fail"
+        result["hermes_vnc_listener"] = (
+            "pass" if rc == 0 and ":5900 " in out else "fail"
+        )
+        rc, _, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "hermes",
+                "--",
+                "test",
+                "-f",
+                "/home/hermes/.hermes/.homelab-installed",
+            ]
+        )
+        result["hermes_agent_installed"] = "pass" if rc == 0 else "fail"
 
     print(json.dumps(result, indent=2))
     return 0 if all(v == "pass" for v in result.values()) else 1

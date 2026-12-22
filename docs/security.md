@@ -24,7 +24,7 @@ needs manual hardware provisioning.
   root cleanup and updates. Wi-Fi credentials also exist in the encrypted state
   file because IncusOS config is the source of truth.
 * **Firewall hardening**: the management port 8443 (Incus API + IncusOS API +
-  UI) is dropped on every interface except `lo`, `tailscale0`, and the single
+  UI) is dropped on every interface except `lo`, `_tailscale0`, and the single
   operator-bootstrapped management guest (`iifname homelab0 ip saddr
   10.10.0.2 tcp dport 8443 accept`). The LAN and all other guest bridges stay
   dropped. DHCPv4/v6 client replies are explicitly accepted in the input
@@ -93,13 +93,16 @@ needs manual hardware provisioning.
 ## Management access
 
 * No host SSH; IncusOS remains API/console only.
-* API 8443 restricted by nftables to `lo`, `tailscale0`, and the operator
+* API 8443 restricted by nftables to `lo`, `_tailscale0`, and the operator
   management guest at `10.10.0.2` on `homelab0` (LAN and all other guest
   bridges dropped). Tailscale's own connection to `localhost:8443` is on
   loopback and still allowed.
 * Tailscale service seeded with a single-use auth key, fixed port 41641,
   `advertised_routes: 10.10.0.0/24` (approve routes in tailnet admin),
-  `accept_routes: false` / `accept_dns: false`.
+  `accept_routes: false` / `accept_dns: false`. Tailscale's default
+  subnet-router SNAT rewrites tailnet client source addresses to the host's
+  `homelab0` address `10.10.0.1`; guest firewalls allow that address (and the
+  original `100.64.0.0/10` range) for Caddy, DNS and Hermes ports.
 * Admin client certificate (`keys/admin-client.crt` public part embedded in
   `incus.yaml` seed preseed; private key stays in `keys/`) is the
   least-privilege management credential; rotate by removing the certificate in
@@ -138,4 +141,4 @@ needs manual hardware provisioning.
 * Guests are on the private `homelab0` bridge with per-guest nftables default-
   deny input rules generated from the service catalog. The management guest is
   the only guest allowed to reach the host Incus API (TCP 8443) directly; the
-  host firewall drops 8443 everywhere else except loopback and `tailscale0`.
+  host firewall drops 8443 everywhere else except loopback and `_tailscale0`.

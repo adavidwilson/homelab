@@ -43,7 +43,7 @@ the smallest practical patch set (`patches/`):
   local console/API still come up. When online, normal upstream
   `RequiredForOnline` semantics apply.
 * Firewall hardening in nftables: the IncusOS API on TCP 8443 is reachable
-  only through `lo`, `tailscale0`, and the operator-bootstrapped management
+  only through `lo`, `_tailscale0`, and the operator-bootstrapped management
   guest on `homelab0` (`10.10.0.2`); DHCP client replies are allowed on the
   baseline input chain, and optional per-interface input rules support
   "accept Tailscale WireGuard / drop everything else from the LAN".
@@ -65,9 +65,10 @@ Wi-Fi AP  ⇄  wlan0 (IncusOS host, iwd L2 + networkd L3)
               ├── mgmt 10.10.0.2         (LXC: OpenTofu/Ansible/Git)
               ├── update-server 10.10.0.3 (LXC: signed update mirror)
               ├── caddy 10.10.0.10       (LXC: HTTPS ingress + deSEC DNS-01)
+              ├── dns 10.10.0.53         (LXC: private tailnet split DNS)
               ├── test-app 10.10.0.60    (LXC: example backend)
               └── hermes 10.10.0.40      (VM: Hermes Agent + SSH/VNC)
-Management:  Tailscale host VPN; API :8443 restricted to tailscale0/lo/homelab0 mgmt
+Management:  Tailscale host VPN; API :8443 restricted to _tailscale0/lo/homelab0 mgmt
 ```
 
 See [docs/guests.md](docs/guests.md) and [docs/network.md](docs/network.md)
@@ -94,7 +95,7 @@ native binary as a systemd service inside its container (no nested runtime).
 | `scripts/render_config.py` | Renders Tofu vars, Ansible inventory, firewall rules and Caddy routes |
 | `scripts/reconcile.py` | Management-guest Git reconciliation timer logic |
 | `scripts/health_checks.py` | Management-guest deployment health checks |
-| `scripts/test_e2e.py`, `scripts/test_bootstrap_e2e.py` | QEMU install/Wi-Fi and operator-bootstrap E2E harnesses |
+| `scripts/test_e2e.py`, `scripts/test_bootstrap_e2e.py`, `scripts/test_real_tailnet_e2e.py`, `scripts/test_tailnet_client.py`, `scripts/prepare_tailnet_target.py` | QEMU install/Wi-Fi, operator-bootstrap/full-deploy, real-tailnet join and tailnet-client DNS/TLS E2E harnesses |
 | `scripts/validate_project.sh` | Hardware-free validation entry point |
 | `config/homelab.yaml` | Authoritative service catalog |
 | `tofu/`, `ansible/`, `applications/` | Service provisioning layer (OpenTofu root, Ansible roles/playbooks, Caddy Containerfile) |

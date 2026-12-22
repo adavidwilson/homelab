@@ -26,6 +26,13 @@
     - base
     - caddy
 
+- name: Provision tailnet DNS guest
+  hosts: role_dns
+  become: false
+  roles:
+    - base
+    - dns
+
 - name: Provision example backend guest
   hosts: role_example
   become: false

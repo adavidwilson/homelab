@@ -28,6 +28,15 @@ guests:
     disk: 4GiB
     role: caddy
     deploy_test: true
+  dns:
+    ipv4: 10.10.0.53
+    image: images:debian/13
+    type: container
+    cpu: '1'
+    memory: 256MiB
+    disk: 2GiB
+    role: dns
+    deploy_test: true
   hermes:
     ipv4: 10.10.0.40
     image: images:debian/13

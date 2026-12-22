@@ -1,0 +1,12 @@
+# Managed by Ansible: private tailnet split-DNS zone for {{ lab_domain }}.
+port=53
+listen-address=127.0.0.1,{{ dns_ipv4 }}
+bind-interfaces
+user=root
+no-resolv
+no-hosts
+domain-needed
+bogus-priv
+cache-size=0
+local=/{{ lab_domain }}/
+address=/{{ lab_domain }}/{{ caddy_ipv4 }}

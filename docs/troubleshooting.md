@@ -58,7 +58,7 @@
 ## Networking / firewall
 
 * **Management UI/API unreachable from LAN**: expected. Port 8443 is dropped
-  on every interface except `lo`, `tailscale0`, and the management guest
+  on every interface except `lo`, `_tailscale0`, and the management guest
   exception on `homelab0` (`10.10.0.2`). Use the Tailscale address (and approve
   the route `10.10.0.0/24` for guests). Verify with
   `nft list chain inet incus-osd input`: the management accept rule is

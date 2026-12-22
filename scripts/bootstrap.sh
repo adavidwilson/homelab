@@ -194,6 +194,20 @@ echo "== deploying service guests with OpenTofu"
 tofu -chdir="$ROOT/tofu" apply -input=false -auto-approve -no-color \
   -var-file="$TFVARS" -var "incus_config_dir=$CONF"
 
+echo "== waiting for guest agents"
+for name in $(INCUS_CONF="$CONF" incus list --format csv -c n); do
+  for i in $(seq 1 90); do
+    if INCUS_CONF="$CONF" incus exec -T "$name" -- true >/dev/null 2>&1; then
+      break
+    fi
+    if [ "$i" = 90 ]; then
+      echo "ERROR: guest $name did not become reachable via Incus agent" >&2
+      exit 1
+    fi
+    sleep 2
+  done
+done
+
 echo "== configuring service guests via Ansible"
 (
   cd "$ROOT/ansible"

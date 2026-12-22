@@ -130,7 +130,7 @@ Table `inet incus-osd`, chain `input` (rebuilt on every apply):
 
 1. **Management access and restriction:**
    `iifname homelab0 ip saddr 10.10.0.2 tcp dport 8443 accept` followed by
-   `iifname != lo iifname != tailscale0 tcp dport 8443 drop` — Incus API,
+   `iifname != lo iifname != _tailscale0 tcp dport 8443 drop` — Incus API,
    IncusOS API (`/os` proxy) and UI port 8443 are reachable from loopback, the
    Tailscale interface and the management guest only; the LAN and all other
    guests stay dropped.
@@ -151,11 +151,14 @@ network; outbound guest traffic is masqueraded out `wlan0`.
 ## Service ingress and tailnet access
 
 The host is the only Tailscale node and advertises `10.10.0.0/24` (approve the
-subnet route in the tailnet admin console). Tailnet clients reach Caddy at
+subnet route in the tailnet admin console). Tailscale's subnet-router SNAT is
+enabled by default, so tailnet clients appear to guests with the host's
+`homelab0` address (`10.10.0.1`); guest firewalls allow both `10.10.0.1` and
+the original tailnet range (`100.64.0.0/10`). Tailnet clients reach Caddy at
 `10.10.0.10:443`; Caddy proxies to backend guests on `homelab0`. Backend guest
 firewalls accept only Caddy (`10.10.0.10`) for HTTP ports and management
-(`10.10.0.2`) or the tailnet (`100.64.0.0/10`) for Hermes SSH/VNC. The host
-API on 8443 is never exposed to the LAN.
+(`10.10.0.2`) or the tailnet (`100.64.0.0/10`, `10.10.0.1`) for Hermes
+SSH/VNC. The host API on 8443 is never exposed to the LAN.
 
 ## IPv6
 

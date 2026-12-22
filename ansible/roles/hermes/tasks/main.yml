@@ -50,6 +50,36 @@
     group: hermes
     mode: "0750"
 
+- name: Create Hermes VNC configuration directory
+  ansible.builtin.file:
+    path: /home/hermes/.config/tigervnc
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0700"
+
+- name: Create Hermes swapfile
+  ansible.builtin.command:
+    cmd: fallocate -l 2G /swapfile
+    creates: /swapfile
+
+- name: Enable Hermes swapfile for heavy installs
+  ansible.builtin.shell: |
+    set -euo pipefail
+    chmod 600 /swapfile
+    if ! blkid /swapfile >/dev/null 2>&1; then
+      mkswap /swapfile >/dev/null
+    fi
+    if ! swapon --show=NAME --noheadings | grep -qx /swapfile; then
+      swapon /swapfile
+    fi
+    if ! grep -q '^/swapfile ' /etc/fstab; then
+      echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false
+
 - name: Generate VNC password once
   ansible.builtin.shell: |
     set -euo pipefail
@@ -67,16 +97,34 @@
   changed_when: false
   no_log: true
 
-- name: Install Hermes Agent (pinned checkout)
+- name: Install Hermes Agent checkout
   ansible.builtin.shell: |
-    set -e
+    set -euo pipefail
     if [ ! -d /opt/hermes-agent/.git ]; then
       git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /opt/hermes-agent
     fi
-    cd /opt/hermes-agent
-    if [ -x install.sh ]; then
-      su -s /bin/bash hermes -c 'cd /opt/hermes-agent && ./install.sh --non-interactive --install-gateway-service'
+    chown -R hermes:hermes /opt/hermes-agent
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Run Hermes Agent installer as hermes user
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if [ -f /home/hermes/.hermes/.homelab-installed ]; then
+      exit 0
     fi
+    for attempt in 1 2 3; do
+      install_args='--non-interactive --skip-browser --skip-computer-use --install-gateway-service'
+      install_cmd="cd /opt/hermes-agent && HERMES_WEB_BUILD_LIGHT=1 ./scripts/install.sh $install_args"
+      if su -s /bin/bash hermes -c "$install_cmd"; then
+        install -o hermes -g hermes -m 0600 /dev/null /home/hermes/.hermes/.homelab-installed
+        exit 0
+      fi
+      echo "Hermes installer attempt ${attempt} failed" >&2
+      sleep 10
+    done
+    exit 1
   args:
     executable: /bin/bash
   changed_when: false
@@ -99,7 +147,7 @@
       User=hermes
       Group=hermes
       Environment=HOME=/home/hermes
-      ExecStart=/usr/bin/tigervncserver :1 -geometry 1280x800 -depth 24 \
+      ExecStart=/usr/bin/tigervncserver :1 -fg -rfbport 5900 -geometry 1280x800 -depth 24 \
         -localhost no -SecurityTypes VncAuth \
         -PasswordFile /home/hermes/.vnc/passwd \
         -xstartup /usr/bin/openbox-session

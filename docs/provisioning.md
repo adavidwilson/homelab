@@ -11,6 +11,7 @@ files in `secrets/` plus `site.env`:
 | `base` | `install.yaml`, `applications.yaml`, `incus.yaml`, `update.yaml` | Public, credential-free seed (base image seed tar area is empty; the baked Incus app header is separate). |
 | `test-wired` | above + `network.yaml` (virtio NIC MAC, DHCP), `kernel.yaml` (serial console), `probe.yaml`, `provider.yaml` | QEMU E2E wired baseline. |
 | `test-wifi` | above + `wifi.yaml` (SSID `incusos-test`/PSK `incusos-test-psk`), Wi-Fi `network.yaml` with `hwaddr: auto` and LAN-drop rules | QEMU E2E Wi-Fi with the in-image mac80211_hwsim/hostapd AP simulator. |
+| `test-tailnet` | `test-wifi` + real `services.yaml` Tailscale auth key + `real_tailnet_test: true` probe | QEMU real tailnet join test (`scripts/test_real_tailnet_e2e.py`); consumes the single-use auth key. |
 | `real` | `network.yaml` (Wi-Fi auto + Tailscale UDP 41641 accept + drop), `wifi.yaml` (from secrets), `services.yaml` (Tailscale), `provider.yaml` (custom update URL + update CA), `install.yaml` (strict Secure Boot + NVMe target), `applications.yaml` (incus), `incus.yaml` (admin client cert in preseed + defaults), `update.yaml` (custom channel, 6h checks, maintenance window, auto-reboot) | Deployment site seed. Rendered from `secrets/wifi-ssid`, `secrets/wifi-password`, `secrets/tailscale-authkey`, `keys/admin-client.crt`, `keys/update-ca.crt`, and `site.env`. |
 
 `real` mode refuses to render if Wi-Fi credentials or the Tailscale key look

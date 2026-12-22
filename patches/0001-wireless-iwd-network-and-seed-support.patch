@@ -1375,7 +1375,7 @@ index 66d4e745..d1d400fc 100644
 +	// Restrict management API access (Incus and the IncusOS API proxied through it) to the
 +	// private tailnet and loopback. This applies even when no per-interface firewall rules
 +	// are configured and covers Incus-managed bridges such as incusbr0.
-+	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "!=", "lo", "iifname", "!=", "tailscale0", "tcp", "dport", "8443", "drop")
++	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "!=", "lo", "iifname", "!=", "_tailscale0", "tcp", "dport", "8443", "drop")
 +	if err != nil {
 +		return err
 +	}

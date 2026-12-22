@@ -71,7 +71,7 @@ The operator wrapper also removes its temporary Incus configuration on exit.
 ## Management guest access to the host
 
 The existing Wi-Fi host firewall still drops TCP 8443 on all interfaces except
-loopback and `tailscale0`. One minimal rule allows source `10.10.0.2` on
+loopback and `_tailscale0`. One minimal rule allows source `10.10.0.2` on
 `homelab0` to TCP 8443, so the management guest talks to the host Incus API
 directly without a Tailscale identity. All other guest bridges remain dropped.
 

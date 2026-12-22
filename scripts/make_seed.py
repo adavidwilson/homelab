@@ -6,6 +6,7 @@ Modes:
               distributable image; pair with a separate SEED_DATA provisioning USB)
   test-wired  QEMU dry-run seed (virtio NIC, no Tailscale, no secrets)
   test-wifi   QEMU Wi-Fi dry-run seed (fixed test SSID/PSK, no Tailscale)
+  test-tailnet  QEMU Wi-Fi dry-run seed that joins the real tailnet (consumes key)
   real        full site seed rendered from secrets/ and site.env
 
 Secrets are only read for real mode and never printed.
@@ -110,7 +111,7 @@ def network_yaml(mode: str, env: dict) -> str:
 
 
 def wifi_yaml(mode: str) -> str | None:
-    if mode == "test-wifi":
+    if mode in ("test-wifi", "test-tailnet"):
         ssid, psk = TEST_WIFI_SSID, TEST_WIFI_PSK
     elif mode == "real":
         ssid = read_secret("wifi-ssid")
@@ -160,7 +161,7 @@ def incus_yaml(include_cert: bool) -> str:
 
 
 def services_yaml(mode: str) -> str | None:
-    if mode != "real":
+    if mode not in ("real", "test-tailnet"):
         return None
     key = read_secret("tailscale-authkey")
     lines = [
@@ -201,7 +202,7 @@ def update_yaml(mode: str, env: dict) -> str:
 def provider_yaml(mode: str, env: dict) -> str | None:
     if mode == "real":
         server_url = env["UPDATE_SERVER_URL"]
-    elif mode in ("test-wired", "test-wifi"):
+    elif mode in ("test-wired", "test-wifi", "test-tailnet"):
         server_url = os.environ.get("TEST_UPDATE_SERVER_URL", "http://10.0.2.2:8123/os")
     else:
         return None
@@ -227,7 +228,7 @@ def build_files(mode: str) -> dict[str, str]:
         wifi = wifi_yaml(mode)
         if wifi:
             files["wifi.yaml"] = wifi
-    if mode in ("test-wired", "test-wifi"):
+    if mode in ("test-wired", "test-wifi", "test-tailnet"):
         files["kernel.yaml"] = (
             'version: "1"\nconsole:\n  - device: /dev/ttyS0\n    baud_rate: 115200\n'
         )
@@ -238,6 +239,15 @@ def build_files(mode: str) -> dict[str, str]:
         ]
         if mode == "test-wifi":
             probe += ["wifi_test: true", "ap_outage: true", "guest_test: true"]
+        if mode == "test-tailnet":
+            probe = [
+                "poweroff: true",
+                "reboot_once: false",
+                "guest_test: false",
+                "wifi_test: true",
+                "ap_outage: false",
+                "real_tailnet_test: true",
+            ]
         if os.environ.get("TEST_AP_SAE") == "1":
             probe += ["ap_sae: true"]
         files["probe.yaml"] = "\n".join(probe) + "\n"
@@ -253,7 +263,9 @@ def build_files(mode: str) -> dict[str, str]:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--mode", choices=["base", "test-wired", "test-wifi", "real"], required=True
+        "--mode",
+        choices=["base", "test-wired", "test-wifi", "test-tailnet", "real"],
+        required=True,
     )
     parser.add_argument("--out", required=True)
     parser.add_argument(

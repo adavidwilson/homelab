@@ -15,6 +15,7 @@ Caddy route definitions from it.
 | `mgmt` | `10.10.0.2` | LXC container | 2 CPU / 2 GiB / 12 GiB | Operator-bootstrapped management guest: OpenTofu, Ansible, Git and reconciliation timer. |
 | `update-server` | `10.10.0.3` | LXC container | 1 CPU / 512 MiB / 4 GiB | Serves the signed IncusOS update mirror over HTTP on port 8080. |
 | `caddy` | `10.10.0.10` | LXC container | 1 CPU / 512 MiB / 4 GiB | HTTPS ingress for `*.lab.<domain>` using the deSEC DNS-01 module. |
+| `dns` | `10.10.0.53` | LXC container | 1 CPU / 256 MiB / 2 GiB | Private tailnet split-DNS resolver for `*.lab.<domain>` (no public A records). |
 | `hermes` | `10.10.0.40` | VM | 4 CPU / 5 GiB / 60 GiB | Hermes Agent with SSH and a graphical VNC session; the only VM. |
 | `test-app` | `10.10.0.60` | LXC container | 1 CPU / 256 MiB / 3 GiB | Example backend used to verify Caddy proxying and firewall isolation. |
 
@@ -49,9 +50,14 @@ wlan0 -> Wi-Fi AP
   `10.10.0.3`, `10.10.0.10`, etc.).
 * Tailnet access to guests arrives through the host's advertised
   `10.10.0.0/24` Tailscale route (approve it in the tailnet admin console).
-  The host is the only Tailscale node; guests do not need Tailscale.
+  The host is the only Tailscale node; guests do not need Tailscale. Tailscale
+  subnet-router SNAT is on by default, so guests see source `10.10.0.1`; the
+  guest firewalls allow both `10.10.0.1` and `100.64.0.0/10`.
 * Each guest gets an `nftables` input firewall generated from the catalog:
-  * Caddy accepts TCP 443 from the tailnet (`100.64.0.0/10`).
+  * Caddy accepts TCP 443 from the tailnet (`100.64.0.0/10`) and host SNAT
+    (`10.10.0.1/32`).
+  * The DNS guest accepts UDP/TCP 53 from the tailnet, host SNAT, and the
+    management guest; it answers only the private `lab.<domain>` zone.
   * The update server accepts TCP 8080 from the host (`10.10.0.1`) and the
     management guest (`10.10.0.2`).
   * The test backend accepts TCP 8080 from Caddy only (`10.10.0.10`).
@@ -61,7 +67,7 @@ wlan0 -> Wi-Fi AP
     it through the host Incus API, and it reaches the host API directly over
     `homelab0` at `https://10.10.0.1:8443`.
 * Host firewall: TCP 8443 is dropped on every interface except loopback,
-  `tailscale0`, and the management guest exception on `homelab0`
+  `_tailscale0`, and the management guest exception on `homelab0`
   (`10.10.0.2`). Guest-to-guest traffic is not routed by the guest firewall;
   Caddy is the only intended ingress path to backend services.
 
@@ -85,6 +91,29 @@ testing, but service guests are intentionally placed on `homelab0`.
   into images. The systemd unit loads the environment file (`EnvironmentFile=`).
 * ACME defaults to Let's Encrypt staging (`CADDY_ACME_MODE=staging` in
   `site.env`); switch to `production` deliberately after DNS and ingress work.
+* Caddy's DNS-01 propagation checks use `tls_resolvers 1.1.1.1 9.9.9.9` in the
+  global options rather than the guest's systemd-resolved stub. In the QEMU
+  test the stub's upstream Incus bridge resolver timed out on
+  `_acme-challenge` CNAME/TXT lookups; public resolvers see only the public
+  `_acme-challenge` records (the lab service names are not published in DNS).
+
+## Private tailnet DNS
+
+The public deSEC zone for `lab.<domain>` contains only delegation NS records
+and the `_acme-challenge` TXT records used by Caddy's DNS-01 client. Service
+names are deliberately **not** published in public DNS. Instead the `dns`
+guest (`10.10.0.53`) runs dnsmasq as an authoritative resolver that answers
+`*.lab.<domain>` with the Caddy guest address (`10.10.0.10`) and refuses other
+queries (`local=/<domain>/`, no recursion).
+
+In the Tailscale admin console (DNS page), add a custom nameserver
+`10.10.0.53` with **Restrict to search domain** set to `lab.<domain>` (split
+DNS). Tailnet clients that accept the advertised `10.10.0.0/24` subnet route
+then resolve `caddy.lab.<domain>`, `test.lab.<domain>`, etc. over the tailnet,
+reach Caddy on `10.10.0.10:443`, and validate its wildcard Let's Encrypt
+certificate. The resolver is not reachable from the LAN (Wi-Fi rules drop all
+but WireGuard) and Caddy's guest firewall only accepts tailnet source
+addresses.
 
 ## Hermes
 

@@ -19,7 +19,7 @@
   `network.*`; the Tailscale `auth_key` is stripped from `services.*` only
   after the services seed is applied and persisted.
 * **Firewall**: nftables input chain drops TCP 8443 on every interface except
-  `lo`, `tailscale0`, and the management guest exception on `homelab0`
+  `lo`, `_tailscale0`, and the management guest exception on `homelab0`
   (`10.10.0.2`); DHCP replies are accepted; wireless per-interface rules accept
   UDP 41641 and drop LAN traffic.
 * **Baked primary application**: the signed `incus.raw` sysext is baked into
@@ -36,8 +36,11 @@
   `scripts/render_config.py` derives OpenTofu variables, Ansible inventory,
   firewall rules and Caddy routes. `tofu/` manages the `homelab0` network and
   service guests (all unprivileged LXC containers except the Hermes VM).
-  `ansible/` has roles for management, update-server, Caddy, example backend
-  and Hermes, plus bootstrap and finalize playbooks.
+  `ansible/` has roles for management, update-server, Caddy, private tailnet
+  DNS (`dns`), example backend and Hermes, plus bootstrap and finalize
+  playbooks. The `dns` guest (`10.10.0.53`) is an authoritative dnsmasq for
+  `lab.<domain>`; no service A/CNAME records are published in deSEC. Caddy uses
+  `tls_resolvers 1.1.1.1 9.9.9.9` for DNS-01 propagation checks.
 * **Operator bootstrap**: `scripts/bootstrap.sh` prepares an isolated Incus
   client config and repository snapshot, then drives the shared OpenTofu root
   and Ansible playbooks: creates `homelab0` and `mgmt`, initializes the
@@ -62,12 +65,34 @@
 * **QEMU E2E Wi-Fi**: test image `202612212000-test`, seed `test-wifi`:
   **PASS — 43/43 checks, 2 boots, 0 failures without an update server**.
 * **QEMU E2E wired**: test image `202612211739-test`: PASS — 19/19 checks.
-* **Operator bootstrap E2E** (`scripts/test_bootstrap_e2e.py`): PASS — fresh
-  test image, simulated tailnet ingress, real `scripts/bootstrap.sh`: `mgmt`,
-  `update-server`, `caddy`, `test-app` all Running; management guest reached
-  host Incus API directly through `homelab0` with its own certificate;
-  reconciliation timer active; update-server HTTP reachable; evidence in
-  `out/evidence/bootstrap-e2e-*`.
+* **Full operator bootstrap with Hermes VM, signed mirror and real LE staging
+  ACME** (`full-deploy8`, test image `202612212100-test`): PASS in 1815.7 s —
+  six guests Running (`mgmt`, `update-server`, `caddy`, `dns`, `test-app`,
+  `hermes`), private DNS queries, Caddy staging cert, Caddy→test-app proxy,
+  mgmt→test-app blocked, reconciliation `healthy` with all 22 health checks,
+  signed update index/S-MIME, Hermes SSH + VNC active, Hermes installer marker
+  present, mgmt→Hermes SSH working.
+* **Rebuilt-image bootstrap E2E** (`atlas-core9`, test image
+  `202612220030-test`): PASS (RC=0) after the `_tailscale0` host-firewall and
+  tailnet-SNAT guest-firewall changes; five service guests Running, host API
+  reached through the simulated `_tailscale0` veth, DNS/Caddy/health/reconcile
+  checks green. The rebuilt image was not re-run through the full Hermes path.
+* **Real tailnet join + split DNS + HTTPS** (real Tailscale auth key,
+  `full-deploy8` target): host `atlas` joined the tailnet, advertised
+  `10.10.0.0/24`, and a second real tailnet client (in an unprivileged
+  namespace) confirmed `SplitDNSRoutes.lab.example.com → 10.10.0.53`,
+  resolved `caddy`/`test`/`wildcard-probe`/`hermes` to `10.10.0.10`, and
+  verified Caddy's Let's Encrypt staging cert without `-k` (`caddy` 200,
+  `test` 200, wildcard 404, `hermes` 502; `CN=*.lab.example.com`,
+  issuer `(STAGING) Baloney Bulgur YE2`, `openssl_verify_rc=0`). Live
+  firewall hotfixes for Tailscale SNAT `10.10.0.1` were required; those rules
+  are now in `render_config.py`. Evidence in
+  `out/evidence/real-tailnet-client-live.txt`.
+  The real host firewall bug found by this test was the IncusOS tun name
+  `_tailscale0`; fixed in patch 0001 and verified in `atlas-core9`. A second
+  boot of the target rejoined `atlas` from persisted Tailscale state without
+  consuming an auth key; the ephemeral second-client node was later removed
+  when its namespace processes were cleaned up by a session reset.
 
 ## What remains untested / needs manual work
 
@@ -76,12 +101,14 @@
   USB boot, performance/power. QEMU with mac80211_hwsim is a simulation.
 * **WPA3-SAE E2E**: supported in code and test AP (`TEST_AP_SAE=1`), not
   executed in this iteration; verify on the N100.
-* **Real tailnet and deSEC**: the QEMU bootstrap test uses a placeholder deSEC
-  token and simulated tailnet; real Tailscale join/route approval and ACME
-  staging issue still need a real host run.
-* **Hermes VM deployment**: disabled in the bootstrap QEMU test
-  (`ENABLE_HERMES=false` due to RAM limits); role exists but full VM
-  provisioning needs a real host run.
+* **Production/Site image rebuild**: the production image
+  `incusos-wifi-202612211800.{img,iso}` predates the DNS guest, Caddy
+  `tls_resolvers`, Hermes VNC, `_tailscale0` and SNAT firewall changes; rebuild
+  production/site artifacts before real hardware deployment. Latest test image
+  is `incusos-wifi-202612220030-test`.
+* **Latest image full Hermes deployment**: `full-deploy8` exercised the full
+  path on `202612212100-test`; `202612220030-test` passed the fast bootstrap
+  E2E only (the changes are firewall-name/firewall-rule changes).
 * **Full OS A/B update/rollback**: publisher supports full OS artifacts, but
   only app installation and manifest verification were exercised.
 * **Real site image**: depends on real Wi-Fi/Tailscale/deSEC credentials and

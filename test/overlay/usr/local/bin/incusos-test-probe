@@ -122,12 +122,70 @@ case "$http_code" in
   *) res host_outbound_http FAIL "code=${http_code:-none}" ;;
 esac
 
+# --- Optional real Tailscale join test (test-tailnet seed; consumes the key).
+real_tailnet_test=$(probe_get real_tailnet_test)
+if [ "$real_tailnet_test" = "true" ]; then
+  ts_state=""
+  ts_json=""
+  for _ in $(seq 1 150); do
+    if command -v tailscale >/dev/null 2>&1; then
+      ts_json=$(tailscale status --json 2>/dev/null || true)
+      ts_state=$(printf '%s' "$ts_json" | jq -r '.BackendState // empty' 2>/dev/null || true)
+      if [ "$ts_state" = "Running" ]; then break; fi
+    else
+      ts_state="no-tailscale-cli"
+    fi
+    sleep 2
+  done
+  if [ "$ts_state" = "Running" ]; then
+    res real_tailnet_backend PASS "state=$ts_state"
+  else
+    res real_tailnet_backend FAIL "state=${ts_state:-none}"
+  fi
+  if [ -n "$ts_json" ] && [ "$ts_state" = "Running" ]; then
+    ts_ips=$(printf '%s' "$ts_json" | jq -r '.Self.TailscaleIPs[]? // empty' 2>/dev/null | paste -sd, -)
+    ts_peers=$(printf '%s' "$ts_json" | jq -r '.Peer // {} | length' 2>/dev/null || echo 0)
+    mark "TAILSCALE self_ips=${ts_ips:-none} peers=${ts_peers:-0}"
+    if [ -n "$ts_ips" ]; then
+      res real_tailnet_self_ip PASS "ips=$ts_ips"
+    else
+      res real_tailnet_self_ip FAIL "no self IP"
+    fi
+    if [ "${ts_peers:-0}" -gt 0 ]; then
+      res real_tailnet_peers PASS "count=$ts_peers"
+    else
+      res real_tailnet_peers FAIL "no peers"
+    fi
+    peer=$(printf '%s' "$ts_json" | jq -r '.Peer // {} | to_entries[] | select(.value.Online == true) | .value.TailscaleIPs[0]' 2>/dev/null | head -n1)
+    if [ -n "$peer" ]; then
+      if timeout 20 tailscale ping -c 1 --timeout 5s "$peer" >/tmp/tailscale-ping.txt 2>&1; then
+        res real_tailnet_ping PASS "peer=$peer"
+      else
+        res real_tailnet_ping FAIL "peer=$peer $(tr '\n' ' ' </tmp/tailscale-ping.txt)"
+      fi
+    else
+      res real_tailnet_ping FAIL "no online peer"
+    fi
+    prefs=$(tailscale debug prefs 2>/dev/null || true)
+    if printf '%s' "$prefs" | grep -q '10.10.0.0/24'; then
+      res real_tailnet_route_advertised PASS
+    else
+      res real_tailnet_route_advertised FAIL "10.10.0.0/24 not advertised"
+    fi
+  fi
+  if tar -xf "$SEED_DEV" -O services.yaml 2>/dev/null | grep -q 'tskey-auth-'; then
+    res seed_services_authkey_scrubbed FAIL "auth key still present"
+  else
+    res seed_services_authkey_scrubbed PASS
+  fi
+fi
+
 # --- Firewall checks.
 rules=$(nft list chain inet incus-osd input 2>/dev/null || true)
-if echo "$rules" | grep -q 'tcp dport 8443 drop'; then
+if echo "$rules" | grep -q 'tcp dport 8443 drop' && echo "$rules" | grep -q '_tailscale0'; then
   res fw_mgmt_tailnet_only PASS
 else
-  res fw_mgmt_tailnet_only FAIL "no 8443 drop rule"
+  res fw_mgmt_tailnet_only FAIL "no expected 8443/_tailscale0 rule"
 fi
 
 # --- Wi-Fi checks.

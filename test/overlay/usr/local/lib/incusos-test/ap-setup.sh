@@ -136,19 +136,19 @@ ip netns exec aptest dnsmasq --conf-file="$RUN/dnsmasq.conf" --pid-file="$RUN/dn
 echo "test AP started on $APIF (ssid=$SSID, sae=$AP_SAE, uplink=${UPLINK:-none})"
 
 # TEST-ONLY: when the bootstrap test seed requests it, simulate tailnet ingress
-# with a veth named tailscale0 so QEMU hostfwd traffic arrives on the same
-# interface name the real Tailscale tunnel uses. This exists only in test images.
+# with a veth named _tailscale0 (the real IncusOS tailscaled tun name) so QEMU
+# hostfwd traffic arrives on the same interface name the real Tailscale tunnel uses.
 if tar -xOf "$SEED_DEV" probe.yaml 2>/dev/null | grep -q '^tailnet_test: *true'; then
-  ip link add tailscale0 type veth peer name tlpeer
+  ip link add _tailscale0 type veth peer name tlpeer
   ip link set tlpeer netns aptest
-  ip link set dev tailscale0 up
-  ip addr add 100.64.0.1/30 dev tailscale0
-  ip route add 10.0.2.0/24 via 100.64.0.2 dev tailscale0
+  ip link set dev _tailscale0 up
+  ip addr add 100.64.0.1/30 dev _tailscale0
+  ip route add 10.0.2.0/24 via 100.64.0.2 dev _tailscale0
   ip netns exec aptest ip link set tlpeer name tltest0
   ip netns exec aptest ip link set dev tltest0 up
   ip netns exec aptest ip addr add 100.64.0.2/30 dev tltest0
   ip netns exec aptest nft add table ip tlnat
   ip netns exec aptest nft 'add chain ip tlnat prerouting { type nat hook prerouting priority -100 ; }'
   ip netns exec aptest nft add rule ip tlnat prerouting iifname uplink tcp dport 8443 dnat to 100.64.0.1:8443
-  echo "test-only simulated tailnet ready (tailscale0 -> 100.64.0.1)"
+  echo "test-only simulated tailnet ready (_tailscale0 -> 100.64.0.1)"
 fi

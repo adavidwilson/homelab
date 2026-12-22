@@ -63,7 +63,7 @@ index d1bab932..785a1116 100644
  
  // SystemNetworkInterfaceStats holds RX/TX stats for an interface.
 diff --git a/incus-osd/cmd/incus-osd/main.go b/incus-osd/cmd/incus-osd/main.go
-index 36456022..e8f15871 100644
+index 36456022..17beba57 100644
 --- a/incus-osd/cmd/incus-osd/main.go
 +++ b/incus-osd/cmd/incus-osd/main.go
 @@ -691,6 +691,12 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
@@ -109,7 +109,22 @@ index 36456022..e8f15871 100644
  	// Configure logging.
  	err = systemd.SetSyslog(ctx, s.System.Logging.Config.Syslog)
  	if err != nil {
-@@ -758,6 +781,23 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
+@@ -733,6 +756,14 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
+ 		return err
+ 	}
+ 
++	// Install any application sysext images baked into the installation image before
++	// consulting the update provider. This removes the first-boot dependency on an
++	// external update server for the Incus application.
++	err = applications.EnsureBakedApplications(ctx, s)
++	if err != nil {
++		return err
++	}
++
+ 	// Ensure all systemd extensions are applied.
+ 	err = applications.RefreshExtensions(ctx, s)
+ 	if err != nil {
+@@ -758,6 +789,23 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
  		}
  	}
  
@@ -676,10 +691,10 @@ index 382e08d2..b71d82ae 100644
  Name={{.Name}}
 diff --git a/incus-osd/internal/network/wireless.go b/incus-osd/internal/network/wireless.go
 new file mode 100644
-index 00000000..41762b83
+index 00000000..876f3cd8
 --- /dev/null
 +++ b/incus-osd/internal/network/wireless.go
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,422 @@
 +package network
 +
 +import (
@@ -816,6 +831,11 @@ index 00000000..41762b83
 +	}
 +
 +	return resolveBridge(name)
++}
++
++// InterfaceDeviceName resolves an IncusOS interface name to the kernel device backing it.
++func InterfaceDeviceName(cfg *api.SystemNetworkConfig, name string) string {
++	return interfaceDeviceName(cfg, name)
 +}
 +
 +// iwdProfileFileName returns the iwd state file name for a PSK network, following iwd's
@@ -1294,7 +1314,7 @@ index 00000000..71d055cb
 +	}
 +}
 diff --git a/incus-osd/internal/nftables/nft.go b/incus-osd/internal/nftables/nft.go
-index 66d4e745..d1d400fc 100644
+index 66d4e745..4d1988ec 100644
 --- a/incus-osd/internal/nftables/nft.go
 +++ b/incus-osd/internal/nftables/nft.go
 @@ -3,7 +3,10 @@ package nftables
@@ -1368,10 +1388,17 @@ index 66d4e745..d1d400fc 100644
  		ifaces = append(ifaces, "_v"+iface.Name)
  	}
  
-@@ -206,6 +246,14 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+@@ -206,6 +246,21 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
  		return err
  	}
  
++	// Allow the operator-bootstrapped management guest to reach the Incus/IncusOS API
++	// directly over the private homelab bridge. All other non-tailnet access stays dropped.
++	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "homelab0", "ip", "saddr", "10.10.0.2", "tcp", "dport", "8443", "accept")
++	if err != nil {
++		return err
++	}
++
 +	// Restrict management API access (Incus and the IncusOS API proxied through it) to the
 +	// private tailnet and loopback. This applies even when no per-interface firewall rules
 +	// are configured and covers Incus-managed bridges such as incusbr0.
@@ -1383,7 +1410,7 @@ index 66d4e745..d1d400fc 100644
  	// Apply the filters.
  	applyFirewall := func(iface string, firewallRules []api.SystemNetworkFirewallRule) error {
  		// Baseline rules.
-@@ -215,6 +263,8 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+@@ -215,6 +270,8 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
  			{"ip", "protocol", "icmp", "accept"},
  			{"icmp", "type", "{echo-request,destination-unreachable,time-exceeded,parameter-problem}", "accept"},
  			{"icmpv6", "type", "{echo-request,nd-neighbor-solicit,nd-neighbor-advert,nd-router-solicit,nd-router-advert,mld-listener-query}", "accept"},
@@ -1392,7 +1419,7 @@ index 66d4e745..d1d400fc 100644
  		}
  
  		// Add the user rules.
-@@ -271,6 +321,22 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+@@ -271,6 +328,22 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
  			continue
  		}
  
@@ -2122,6 +2149,71 @@ index ee467e87..2b7eb765 100644
  
  	Applications struct {
  		Debug            api.Application        `json:"debug"`
+diff --git a/incus-osd/internal/tui/tui.go b/incus-osd/internal/tui/tui.go
+index 25f69c0a..9fbda049 100644
+--- a/incus-osd/internal/tui/tui.go
++++ b/incus-osd/internal/tui/tui.go
+@@ -371,14 +371,14 @@ func (t *TUI) getIPAddresses() []string {
+ 
+ 	ret := []string{}
+ 
+-	appendIPs := func(name string) {
++	appendIPs := func(name string, device string) {
+ 		// Handle missing interfaces.
+-		_, err := os.Stat(filepath.Join("/sys/class/net/", name))
++		_, err := os.Stat(filepath.Join("/sys/class/net/", device))
+ 		if err != nil && errors.Is(err, os.ErrNotExist) {
+ 			return
+ 		}
+ 
+-		addrs, err := network.GetIPAddresses(context.Background(), name)
++		addrs, err := network.GetIPAddresses(context.Background(), device)
+ 		if err == nil {
+ 			ret = append(ret, name+"("+strings.Join(addrs, ", ")+")")
+ 		}
+@@ -386,30 +386,37 @@ func (t *TUI) getIPAddresses() []string {
+ 
+ 	for _, i := range t.state.System.Network.Config.Interfaces {
+ 		if len(i.Addresses) > 0 {
+-			appendIPs(i.Name)
++			device := i.Name
++			if i.Wireless != nil {
++				// Wireless interfaces are configured under a logical name (e.g. "wifi")
++				// that is backed by a kernel device resolved from the configured MAC.
++				device = network.InterfaceDeviceName(t.state.System.Network.Config, i.Name)
++			}
++
++			appendIPs(i.Name, device)
+ 		}
+ 	}
+ 
+ 	for _, b := range t.state.System.Network.Config.Bonds {
+ 		if len(b.Addresses) > 0 {
+-			appendIPs(b.Name)
++			appendIPs(b.Name, b.Name)
+ 		}
+ 	}
+ 
+ 	for _, v := range t.state.System.Network.Config.VLANs {
+ 		if len(v.Addresses) > 0 {
+-			appendIPs(v.Name)
++			appendIPs(v.Name, v.Name)
+ 		}
+ 	}
+ 
+ 	for _, w := range t.state.System.Network.Config.Wireguard {
+ 		if len(w.Addresses) > 0 {
+-			appendIPs(w.Name)
++			appendIPs(w.Name, w.Name)
+ 		}
+ 	}
+ 
+ 	for _, l := range t.state.System.Network.Config.Loopbacks {
+-		appendIPs(l.Name)
++		appendIPs(l.Name, l.Name)
+ 	}
+ 
+ 	return ret
 diff --git a/mkosi.images/base/mkosi.conf.d/03-core-packages.conf b/mkosi.images/base/mkosi.conf.d/03-core-packages.conf
 index bb918d1d..ccf76fa5 100644
 --- a/mkosi.images/base/mkosi.conf.d/03-core-packages.conf

@@ -170,18 +170,20 @@ using the same OpenTofu root and playbooks used by reconciliation.
 
 Authoritative details and evidence are in [docs/testing.md](docs/testing.md)
 and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest results (2026-12-22:
-production image `202612221200`; latest test image `202612221700-test`):
+production image `202612222120`; latest test image `202612221700-test`):
 
 * `scripts/validate_project.sh`: **29 passed, 0 failed** — sequential patch
   application, Go build/unit tests, gofmt, patch assertions (incl. baked
   gpu-support app list and `INCUSOS_SKIP_APPS`), seed hygiene, image
   GPT/raw→ISO parity, baked `incus.raw` + `gpu-support.raw` header checks,
   package manifest checks and UKI signature verification.
-* Production image `202612221200` built (base, incus, debug, gpu-support;
-  both sysexts baked; NVIDIA userland/kernel modules skipped). Signed update
-  mirror published in `out/update-mirror` (2.2 GiB). Site image switched to
+* Production image `202612222120` built (base, incus, debug, gpu-support;
+  both sysexts baked; NVIDIA userland/kernel modules skipped; includes the
+  TUI Wi-Fi IP footer fix — wireless interfaces resolve `wifi` → `wlan0`). Signed
+  update mirror published in `out/update-mirror` (2.2 GiB per release; now
+  carries `202612221200` and `202612222120`). Site image switched to
   Let's Encrypt **production** ACME (`site.env` `CADDY_ACME_MODE=production`)
-  and rebuilt for the **single-USB flow**: `out/deploy/atlas.{iso,img}` now
+  and rebuilt for the **single-USB flow** from `202612222120`: `out/deploy/atlas.{iso,img}` now
   contain the embedded rendered seed (real Wi-Fi/Tailscale credentials; 0600,
   treat as a secret), with `atlas.seed.tar` and `atlas.sha256` (checksums
   verified). The earlier separate `atlas-seed.img` was removed; `--separate-seed`

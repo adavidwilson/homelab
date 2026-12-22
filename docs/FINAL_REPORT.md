@@ -219,12 +219,13 @@ gaps were closed:
   with mac80211_hwsim is a simulation.
 * **WPA3-SAE E2E**: supported in code and test AP (`TEST_AP_SAE=1`), not
   executed; verify on the N100.
-* **Real site image on hardware**: single-USB image built
+* **Real site image on hardware**: single-USB image built from `202612222120`
   (`out/deploy/atlas.{iso,img}` with embedded real Wi-Fi/Tailscale seed;
-  `site.env` now `CADDY_ACME_MODE=production`, rebuilt 2026-12-22 15:10);
-  not booted on the N100 and the first **production** Let's Encrypt issuance
-  during bootstrap is not yet exercised (staging flow verified end-to-end).
-  Treat the single-USB image/USB as secret-bearing.
+  `site.env` now `CADDY_ACME_MODE=production`; includes the TUI Wi-Fi IP footer
+  fix); not booted on the N100 and the first **production** Let's Encrypt
+  issuance during bootstrap is not yet exercised (staging flow verified
+  end-to-end). The TUI fix itself is Go-build/test verified only, not yet
+  observed on the N100. Treat the single-USB image/USB as secret-bearing.
 * **Update policy on hardware / full OS A/B with auto_reboot**: the E2E test
   staged and activated an OS update explicitly; the maintenance-window +
   auto_reboot path and a full OS A/B rollback triggered by an unbootable new
@@ -250,8 +251,9 @@ gaps were closed:
    `secrets/tailscale-authkey`; `secrets/desec-token`). `site.env` is set to
    `CADDY_ACME_MODE=production` (it is gitignored — keep it with the repo on
    the tailnet operator machine used for `make bootstrap`).
-2. Artifacts are built for image `202612221200`: production image, signed
-   update mirror (`out/update-mirror`) and the single-USB site image
+2. Artifacts are built for image `202612222120`: production image, signed
+   update mirror (`out/update-mirror`, carrying `202612221200` and
+   `202612222120`) and the single-USB site image
    (`out/deploy/atlas.{iso,img}` with embedded seed + `atlas.seed.tar` +
    `atlas.sha256`; overwrite/destroy the USB and treat the image as secret
    after install).

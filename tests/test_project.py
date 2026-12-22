@@ -251,6 +251,7 @@ class SeedTests(unittest.TestCase):
             kernel = yaml.safe_load(files["kernel.yaml"])
             self.assertEqual(kernel["console"][0]["device"], "/dev/ttyS0")
 
+
     def test_real_seed(self):
         out = self.td / "real.tar"
         self.assertEqual(

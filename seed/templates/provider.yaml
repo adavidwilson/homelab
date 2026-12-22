@@ -3,7 +3,7 @@
 version: "1"
 name: images
 config:
-  server_url: "http://127.0.0.1:8123/os"
+  server_url: "http://10.10.0.3:8080/os"
   update_ca: |
     -----BEGIN CERTIFICATE-----
     REPLACE_WITH_UPDATE_E1_CA_CERT

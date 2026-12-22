@@ -33,8 +33,43 @@ from test_e2e import (
     has_install_complete_var,
     log,
     qmp_cmd,
+    read_esp_file,
     start_swtpm,
 )
+
+# Checks the in-guest probe must report PASS for the combined
+# bootstrap + A/B OS update + gpu-support + rollback run.
+REQUIRED_UPDATE_CHECKS = [
+    "update_boot1_version",
+    "update_boot1_needs_reboot",
+    "update_boot1_os_staged",
+    "update_boot1_alternate",
+    "update_boot1_update_downloaded",
+    "update_boot1_uki_present",
+    "update_boot1_gpusupport_v1",
+    "update_boot1_gpusupport_v2_staged",
+    "update_boot1_gpusupport_downloaded",
+    "update_boot1_mirror_reachable",
+    "update_boot2_version",
+    "update_boot2_alternate",
+    "update_boot2_up_to_date",
+    "update_boot2_gpusupport_v2",
+    "update_boot2_gpusupport_sysext",
+    "update_boot2_gpu_modules",
+    "update_boot2_uki_hidden",
+    "update_boot3_version",
+    "update_boot3_next",
+    "update_boot3_backup_mode",
+    "update_boot3_gpusupport_v1",
+    "update_boot3_status",
+    "update_boot3_no_reupgrade",
+    "update_boot3_problematic_skipped",
+    "update_boot3_uki_restored",
+    "update_boot4_version",
+    "update_boot4_alternate",
+    "update_boot4_up_to_date",
+    "update_boot4_gpusupport_v2",
+]
 
 
 def operator_path() -> str:
@@ -43,7 +78,9 @@ def operator_path() -> str:
     return f"{extra}:{base}" if extra else base
 
 
-def make_bootstrap_seed(out_path: Path) -> None:
+def make_bootstrap_seed(
+    out_path: Path, update_v1: str | None = None, update_v2: str | None = None
+) -> None:
     base = out_path.with_suffix(".base.tar")
     seed_env = os.environ.copy()
     seed_env["TEST_UPDATE_SERVER_URL"] = "http://10.10.0.3:8080/os"
@@ -60,22 +97,71 @@ def make_bootstrap_seed(out_path: Path) -> None:
         check=True,
         capture_output=True,
     )
-    probe = (
-        "poweroff: false\n"
-        "reboot_once: false\n"
-        "guest_test: false\n"
-        "wifi_test: true\n"
-        "ap_outage: false\n"
-        "tailnet_test: true\n"
-    )
+    probe_lines = [
+        "poweroff: false",
+        "reboot_once: false",
+        "guest_test: false",
+        "wifi_test: true",
+        "ap_outage: false",
+        "tailnet_test: true",
+    ]
+    update_yaml = None
+    if update_v2:
+        probe_lines += [
+            "update_test: true",
+            f"update_v1: {update_v1}",
+            f"update_v2: {update_v2}",
+            "update_wait_url: http://10.10.0.3:8080/os/index.sjson",
+        ]
+        # Trigger the update check from the probe once the signed mirror has
+        # been staged into the update-server guest; do not check at startup.
+        update_yaml = (
+            'version: "1"\n'
+            "auto_reboot: false\n"
+            "channel: custom\n"
+            "check_frequency: 6h\n"
+            "skip_startup_check: true\n"
+        )
+    probe = "\n".join(probe_lines) + "\n"
     with tarfile.open(base, "r") as src, tarfile.open(out_path, "w") as dst:
         for member in src.getmembers():
             data = src.extractfile(member).read() if member.isfile() else b""
             if member.name == "probe.yaml":
                 data = probe.encode()
                 member.size = len(data)
+            elif member.name == "update.yaml" and update_yaml is not None:
+                data = update_yaml.encode()
+                member.size = len(data)
             dst.addfile(member, io.BytesIO(data))
     base.unlink()
+
+
+def stage_update_mirror(env: dict, mirror: Path, timeout: int = 1200) -> None:
+    """Copy the signed mirror into the update-server guest over the Incus API."""
+    files = sorted(p for p in mirror.rglob("*") if p.is_file())
+    total = 0
+    start = time.time()
+    for path in files:
+        rel = path.relative_to(mirror)
+        dest = f"update-server/srv/update-mirror/os/{rel.as_posix()}"
+        r = subprocess.run(
+            ["incus", "file", "push", "-p", str(path), dest],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if r.returncode != 0:
+            raise RuntimeError(
+                f"staging {rel} into update-server failed rc={r.returncode}: "
+                f"{r.stderr.strip()[-500:]}"
+            )
+        total += path.stat().st_size
+    log(
+        f"staged signed update mirror ({mirror}, {len(files)} files, "
+        f"{total / 1e9:.2f} GB) into update-server in {time.time() - start:.1f}s"
+    )
 
 
 def write_operator_incus_conf(conf: Path, host: str, port: int) -> None:
@@ -160,9 +246,24 @@ def main() -> int:
     ap.add_argument("--smp", default=None)
     ap.add_argument("--target-size", default=None)
     ap.add_argument("--update-mirror", default=None)
+    ap.add_argument(
+        "--update-v1",
+        default=None,
+        help="Running OS version for the combined A/B update + rollback test",
+    )
+    ap.add_argument(
+        "--update-v2",
+        default=None,
+        help="Published OS version in --update-mirror to update to",
+    )
     args = ap.parse_args()
+    if bool(args.update_v1) != bool(args.update_v2):
+        ap.error("--update-v1 and --update-v2 must be given together")
+    update_test = args.update_v2 is not None
+    if update_test and args.full:
+        ap.error("--update-v1/--update-v2 cannot be combined with --full")
     if args.timeout is None:
-        args.timeout = 7200 if args.full else 3600
+        args.timeout = 7200 if args.full else (5400 if update_test else 3600)
     if args.mem is None:
         args.mem = "12288" if args.full else "8192"
     if args.smp is None:
@@ -178,7 +279,11 @@ def main() -> int:
     log(f"workdir: {workdir}")
 
     seed = workdir / "bootstrap-test-seed.tar"
-    make_bootstrap_seed(seed)
+    make_bootstrap_seed(
+        seed,
+        update_v1=args.update_v1 if update_test else None,
+        update_v2=args.update_v2 if update_test else None,
+    )
     log(f"prepared bootstrap test seed {seed.name}")
 
     src = Path(args.image).resolve()
@@ -329,17 +434,25 @@ def main() -> int:
             test_desec = workdir / "desec-token"
             test_desec.write_text("test-only-placeholder-token\n")
             os.chmod(test_desec, 0o600)
-        if args.full:
-            test_mirror = Path(
+        update_mirror = None
+        if args.full or update_test:
+            update_mirror = Path(
                 args.update_mirror or (ROOT / "out/update-mirror")
             ).resolve()
             if (
-                not (test_mirror / "index.json").is_file()
-                or not (test_mirror / "index.sjson").is_file()
+                not (update_mirror / "index.json").is_file()
+                or not (update_mirror / "index.sjson").is_file()
             ):
                 raise RuntimeError(
-                    f"full deployment requires a signed update mirror at {test_mirror}"
+                    f"a signed update mirror is required at {update_mirror}"
                 )
+            if update_test and not (update_mirror / args.update_v2).is_dir():
+                raise RuntimeError(
+                    f"update mirror {update_mirror} does not contain version "
+                    f"{args.update_v2}"
+                )
+        if args.full:
+            test_mirror = update_mirror
             summary["update_mirror"] = str(test_mirror)
             log(f"using real signed update mirror {test_mirror}")
         else:
@@ -823,18 +936,81 @@ def main() -> int:
                 raise RuntimeError("SSH from mgmt to Hermes VM failed")
 
         summary["verify"] = verify
-        rc = 0
         log("operator bootstrap end-to-end verification PASSED")
-
-        # Flush guests before stopping QEMU.
-        for name in sorted(expected):
-            subprocess.run(
-                ["incus", "exec", "-T", name, "--", "sync"],
-                env=env,
-                capture_output=True,
-                timeout=60,
-                check=False,
+        if update_test:
+            assert update_mirror is not None
+            # Stage the signed mirror into the update-server guest now that
+            # bootstrap is verified. The in-guest probe waits for
+            # /os/index.sjson from the host, then drives the A/B update,
+            # gpu-support update and rollback sequence through three reboots
+            # and finally powers off.
+            stage_update_mirror(env, update_mirror)
+            log("waiting for host update/rollback sequence to finish and power off")
+            wait_start = time.time()
+            while proc.poll() is None:
+                if time.time() - wait_start > 1800:
+                    raise RuntimeError(
+                        "timeout waiting for update/rollback sequence to power off"
+                    )
+                time.sleep(2)
+            log(
+                f"QEMU exited rc={proc.returncode} "
+                f"{time.time() - wait_start:.1f}s after mirror staging"
             )
+            results_text = read_esp_file(target, "incusos-test-results.txt") or ""
+            (workdir / "update-results.txt").write_text(results_text)
+            results = []
+            boots = 0
+            done = False
+            for line in results_text.splitlines():
+                parts = line.split()
+                if not parts:
+                    continue
+                if parts[0] == "BOOT":
+                    boots += 1
+                elif parts[0] == "DONE":
+                    done = True
+                elif parts[0] == "RESULT" and len(parts) >= 3:
+                    results.append(parts)
+            failed = [r for r in results if r[2] == "FAIL"]
+            seen = {r[1] for r in results}
+            missing = [c for c in REQUIRED_UPDATE_CHECKS if c not in seen]
+            update_ok = (
+                bool(results_text)
+                and done
+                and boots >= 4
+                and not failed
+                and not missing
+            )
+            summary["update"] = {
+                "v1": args.update_v1,
+                "v2": args.update_v2,
+                "mirror": str(update_mirror),
+                "boots": boots,
+                "results": len(results),
+                "failed": [" ".join(r) for r in failed],
+                "missing": missing,
+                "done": done,
+                "ok": update_ok,
+            }
+            if not update_ok:
+                raise RuntimeError(
+                    f"update/rollback checks failed: failed={failed[:5]} "
+                    f"missing={missing[:5]} boots={boots} done={done}"
+                )
+            log(f"update/rollback E2E PASSED: boots={boots} results={len(results)}")
+            rc = 0
+        else:
+            rc = 0
+            # Flush guests before stopping QEMU.
+            for name in sorted(expected):
+                subprocess.run(
+                    ["incus", "exec", "-T", name, "--", "sync"],
+                    env=env,
+                    capture_output=True,
+                    timeout=60,
+                    check=False,
+                )
         summary["serial_log"] = str(serial_log)
     except Exception as exc:  # noqa: BLE001 - record any test failure
         summary["error"] = str(exc)
@@ -861,6 +1037,10 @@ def main() -> int:
         outdir = ROOT / "out/evidence"
         outdir.mkdir(exist_ok=True)
         shutil.copyfile(workdir / "summary.json", outdir / "bootstrap-e2e-summary.json")
+        if (workdir / "update-results.txt").exists():
+            shutil.copyfile(
+                workdir / "update-results.txt", outdir / "bootstrap-update-results.txt"
+            )
         if bootstrap_log.exists():
             shutil.copyfile(bootstrap_log, outdir / "bootstrap-e2e.log")
         if serial_log.exists():

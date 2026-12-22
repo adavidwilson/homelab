@@ -68,26 +68,30 @@ things to verify on first boot.
   `ForceInstall` not set by default; if a GPT already exists install refuses
   unless `force_install` is configured).
 * Install creates the upstream partition layout (ESP 2 GiB, seed-data 2 GiB
-  with the baked Incus application behind the seed tar, verity/usr slots,
+  with the baked Incus/gpu-support applications behind the seed tar, verity/usr slots,
   encrypted root, `_empty` scratch partitions for A/B re-partitioning).
   `incus` `apply_defaults` creates storage pool `local` (ZFS on the encrypted
   partition); the service layer uses the OpenTofu-managed `homelab0` bridge.
 
 ## Graphics / Quick Sync
 
-* i915 driver/firmware: base image has the kernel i915 module and core
-  firmware, but the upstream `linux-firmware-gpu` app sysext (which carries
-  full Intel GuC/HuC firmware) is **not built** by default in this project
-  (we skipped the GPU/NVIDIA images to keep the build tractable and because
-  there is no NVIDIA hardware). Quick Sync hardware video encode/decode in
-  guests may require adding the `gpu-support` image later (or copying needed
-  i915 firmware into the base image). Hermes VM only needs basic console/VNC
-  (`-vga std`/virtio-gpu works without GuC).
-* If Jellyfin/Quick Sync is planned later: rebuild with `--images "base incus
-  debug gpu-support"` (requires NVIDIA driver build? gpu-support config also
-  builds NVIDIA userland — consider customising) or add i915 firmware files to
-  `mkosi.images/base/mkosi.extra/usr/lib/firmware/` and keep GPU passthrough
-  via Incus VFIO (`/dev/dri`) for a Jellyfin container/VMs.
+* The base image has the kernel i915 module and core firmware. The upstream
+  **gpu-support application** is built and baked into the image by default:
+  its sysext ships the `linux-firmware-gpu` files (i915, xe, amdgpu, nvidia
+  and intel/vpu firmware) plus the base image's GPU kernel modules (i915,
+  xe, amdgpu, nouveau, ivpu), which the base finalize step splits out into
+  `base-gpu-modules`. The proprietary NVIDIA userland (`nvidia-driver`) and
+  `nvidia-open-gpu-kernel-modules` are deliberately skipped
+  (`INCUSOS_SKIP_APPS`), as is the NVIDIA kernel-module build in the base
+  image; the target is Intel-only.
+* On first boot `incus-osd` installs the baked gpu-support sysext alongside
+  `incus.raw`; the application starts, loads i915/xe as appropriate, and its
+  version is tied to the IncusOS release (updated together with OS updates
+  and reverted when booting the backup slot).
+* For a Jellyfin/Quick Sync container, pass `/dev/dri` into the guest (Incus
+  VFIO/GPU device) and install the guest's own i915 userland (e.g.
+  `intel-media-va-driver`); hardware transcoding then uses the GuC/HuC
+  firmware now present via gpu-support.
 
 ## USB installation media
 

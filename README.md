@@ -95,7 +95,7 @@ native binary as a systemd service inside its container (no nested runtime).
 | `scripts/render_config.py` | Renders Tofu vars, Ansible inventory, firewall rules and Caddy routes |
 | `scripts/reconcile.py` | Management-guest Git reconciliation timer logic |
 | `scripts/health_checks.py` | Management-guest deployment health checks |
-| `scripts/test_e2e.py`, `scripts/test_bootstrap_e2e.py`, `scripts/test_real_tailnet_e2e.py`, `scripts/test_tailnet_client.py`, `scripts/prepare_tailnet_target.py` | QEMU install/Wi-Fi, operator-bootstrap/full-deploy, real-tailnet join and tailnet-client DNS/TLS E2E harnesses |
+| `scripts/test_e2e.py`, `scripts/test_bootstrap_e2e.py`, `scripts/test_real_tailnet_e2e.py`, `scripts/test_tailnet_client.py`, `scripts/prepare_tailnet_target.py` | QEMU install/Wi-Fi, operator-bootstrap/full-deploy plus A/B OS update + rollback via the appliance's own update-server guest, real-tailnet join and tailnet-client DNS/TLS E2E harnesses |
 | `scripts/validate_project.sh` | Hardware-free validation entry point |
 | `config/homelab.yaml` | Authoritative service catalog |
 | `tofu/`, `ansible/`, `applications/` | Service provisioning layer (OpenTofu root, Ansible roles/playbooks, Caddy Containerfile) |
@@ -125,7 +125,7 @@ builder setup.
 # 1. Validate patches, Go tests, seed hygiene and image structure
 bash scripts/validate_project.sh
 
-# 2. Build production image (base, incus, debug subimages; rootless)
+# 2. Build production image (base, incus, debug, gpu-support subimages; rootless)
 bash scripts/build.sh --version 202612211800
 
 # 3. Build test image (adds in-guest probe, hostapd/dnsmasq/iw, hwsim)
@@ -160,7 +160,8 @@ using the same OpenTofu root and playbooks used by reconciliation.
    single-USB flow).
 4. Write the image to a USB stick, enable UEFI boot (and Secure Boot setup
    mode/key enrollment where supported), boot the N100 and wait for install.
-   First boot brings up Wi-Fi, Tailscale, and the baked Incus app.
+   First boot brings up Wi-Fi, Tailscale, and the baked Incus and gpu-support
+   apps.
 5. From a tailnet machine run the operator bootstrap, then retrieve the LUKS
    recovery key from the console and verify the N100 checklist in
    `docs/hardware.md`.
@@ -168,27 +169,52 @@ using the same OpenTofu root and playbooks used by reconciliation.
 ## Current verification status
 
 Authoritative details and evidence are in [docs/testing.md](docs/testing.md)
-and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest results:
+and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest results (rebuild
+2026-12-22: production image `202612221200`, test images `202612221500-test`
+/ `202612221600-test`):
 
-* `scripts/validate_project.sh`: **27 passed, 0 failed** — sequential patch
-  application, Go build/unit tests, gofmt, patch assertions, seed hygiene,
-  image GPT/raw→ISO parity, baked Incus app header, package manifest checks
-  and UKI signature verification.
-* Production image `202612211800` built successfully (3 patches, baked Incus
-  app, 5.1 GiB raw/ISO).
-* QEMU E2E wired: PASS 19/19 checks (earlier test image); QEMU E2E Wi-Fi on
-  `202612212000-test`: **PASS — 43/43 checks, 2 boots, 0 failures without an
-  update server** (baked Incus app install, association/DHCP/DNS/HTTP,
-  firewall isolation, AP outage recovery, seed scrub, reboot persistence).
-* Operator bootstrap end-to-end QEMU test (`scripts/test_bootstrap_e2e.py`):
-  **PASS** — management, update-server, Caddy and test-app running; management
-  guest direct Incus API through `homelab0`; reconciliation timer active;
-  update-server HTTP reachable.
+* `scripts/validate_project.sh`: **29 passed, 0 failed** — sequential patch
+  application, Go build/unit tests, gofmt, patch assertions (incl. baked
+  gpu-support app list and `INCUSOS_SKIP_APPS`), seed hygiene, image
+  GPT/raw→ISO parity, baked `incus.raw` + `gpu-support.raw` header checks,
+  package manifest checks and UKI signature verification.
+* Production image `202612221200` built (base, incus, debug, gpu-support;
+  both sysexts baked; NVIDIA userland/kernel modules skipped). Signed update
+  mirror published in `out/update-mirror` (2.2 GiB). Real site image built
+  with the two-USB flow: `out/deploy/atlas.{iso,img}` (public base, empty seed
+  area) and `out/deploy/atlas-seed.img` (SEED_DATA with the real Wi-Fi/
+  Tailscale credentials; ACME still staging per `site.env`).
+* QEMU E2E on `202612221600-test`: wired **PASS 19/19** (2 boots, 173.6 s);
+  Wi-Fi **PASS 43/43** (2 boots, 284.6 s; baked app install, association/
+  DHCP/DNS/HTTP, firewall isolation, AP outage recovery, seed scrub, reboot
+  persistence).
+* Bootstrap + A/B OS update + gpu-support + rollback E2E
+  (`scripts/test_bootstrap_e2e.py --update-v1 202612221500 --update-v2
+  202612221600 --update-mirror out/test-update-mirror`, test images
+  `202612221500-test` → `202612221600-test`): **PASS** — core operator
+  bootstrap verified, the signed test mirror staged into the appliance's own
+  `update-server` guest (18 files, 2.26 GB), the host fetched
+  `http://10.10.0.3:8080/os/index.sjson`, then 4 boots ran **97 RESULT lines,
+  0 failures** (652.6 s total; update/rollback sequence 250.0 s after staging).
+  V1 staged V2 from the guest mirror (`needs_reboot`, alternate UKI, incus +
+  gpu-support V2 downloaded), V2 ran with gpu-support V2 active, rollback to
+  the V1 backup slot showed `Booted from backup`, reverted gpu-support and
+  skipped re-staging the problematic V2, then returned to V2. No helper HTTP
+  server runs on the builder for this test.
+* Operator bootstrap end-to-end QEMU test (`scripts/test_bootstrap_e2e.py
+  --full` on `202612212100-test`): **PASS in 1815.7 s** — six guests running,
+  private DNS, Caddy staging cert, signed mirror, Hermes SSH/VNC, 22 health
+  checks green. (Not rerun on the 20261222 images; service-layer code is
+  unchanged.)
+* Real tailnet join + split DNS + staging HTTPS verified from a second real
+  tailnet client (`out/evidence/real-tailnet-client-live.txt`).
 
-Not yet tested on the physical N100 (Wi-Fi chipset/firmware, firmware Secure
-Boot key enrollment, physical TPM, Quick Sync, USB boot), real Tailscale join,
-real deSEC ACME issuance, Hermes VM deployment, full OS A/B update/rollback, or
-production bootstrap with real secrets.
+Not yet tested on the physical N100 (Wi-Fi chipset/firmware incl. WPA3-SAE,
+firmware Secure Boot key enrollment, physical TPM, Quick Sync/i915, USB boot),
+the startup auto-update/maintenance-window reboot policy on hardware,
+`next_boot_version: oldest` slot selection (LoaderEntryOneShot was written but
+OVMF/systemd-boot 263 still booted the newest UKI), or booting the built site
+image.
 
 ## Known limitations and security notes (summary)
 
@@ -202,7 +228,12 @@ production bootstrap with real secrets.
   requires the upstream `security.missing_secure_boot: true` degraded mode
   (Secure Boot disabled, physical TPM still required); the template is in
   `seed/templates/install-degraded.yaml`.
-* Rollback of the host A/B system does not roll back guest filesystems or
+* OS rollback is manual (boot menu, or `next_boot_version: oldest` if the
+  firmware honours it); there is no automatic boot-count rollback with UKI
+  profiles. Host A/B rollback does not roll back guest filesystems or
   application data; plan independent guest backups (`docs/updates.md`).
+* `gpu-support` ships the open GPU stack and firmware (`linux-firmware-gpu` +
+  i915/xe/amdgpu/nouveau/ivpu kernel modules); proprietary NVIDIA userland and
+  NVIDIA kernel modules are not built.
 * Custom updates require the custom signed update channel (`docs/updates.md`);
   upstream update servers will not verify against a custom-signed image.

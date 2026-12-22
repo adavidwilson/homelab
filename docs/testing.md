@@ -57,9 +57,10 @@ The harness builds a real disk-level simulation:
 * Installed system boots with Secure Boot on + TPM -> LUKS unlock; network
   config comes from the seed; the baked signed `incus.raw` sysext in the
   seed-data partition is installed by `incus-osd` before the startup update
-  check, so the E2E run does not require an update server. A local signed
-  update mirror (`out/update-mirror`, served on host `:8123`, guest reaches host
-  at `10.0.2.2:8123`) can still be used to exercise the signed-index path.
+  check, so the E2E run does not require an update server. The signed update
+  channel path is exercised separately against the appliance's own
+  `update-server` guest in the combined bootstrap + update/rollback test
+  (section 4).
 * The in-guest probe waits for `/run/incus-os/unix.socket` and
   `system_is_ready=true`, runs checks, appends TAP-style `RESULT <name>
   PASS|FAIL` lines (plus diagnostics) to `/boot/incusos-test-results.txt` on
@@ -72,9 +73,10 @@ The harness builds a real disk-level simulation:
 Virtio NIC MAC `52:54:00:12:34:56` directly on the host (QEMU user-network
 10.0.2.0/24); seed interface `mgmt`, DHCPv4.
 
-Reference result on the final test image `202612211739-test`: **PASS — 19/19
-checks, 2 boots, 0 failures, ~154 s** (an earlier run on `202612211631-test`
-also passed 19/19):
+Reference result on the final test image `202612221600-test` (with baked
+`incus.raw` + `gpu-support.raw`): **PASS — 19/19 checks, 2 boots, 0 failures,
+173.6 s** (earlier runs on `202612221400-test` and `202612211739-test` also
+passed 19/19):
 
 * `api_network_state`, `default_route` (`_vmgmt via 10.0.2.2`),
   `gateway_reachable`, `host_dns`, `host_outbound_http` (code 200),
@@ -108,8 +110,10 @@ setup **inside the VM** before `incus-osd` starts:
   and waits for reconnect + DHCP + gateway), then guest container NAT/DNS/HTTP
   through the Wi-Fi path, reboot persistence, and second-boot connectivity.
 
-Reference result on test image `202612211700-test`:
-**PASS — 43/43 checks, 2 boots, 0 failures, ~382 s**:
+Reference result on the final test image `202612221600-test` (with baked
+`incus.raw` + `gpu-support.raw`; earlier `202612221400-test` and
+`202612212000-test` also passed): **PASS — 43/43 checks, 2 boots, 0 failures,
+284.6 s**:
 
 * boot 1: API/network state, route/DNS/HTTP via `wlan0` → `192.168.50.1`,
   `wifi_associated` (ssid `incusos-test`, API state `connected`),
@@ -195,15 +199,116 @@ upstream's `generate-manifests` + `image-publisher sync`, signed with
 
 * index S/MIME verifies against the embedded root CA with the expected
   `update-E1` intermediate;
-* a guest booted with `provider.yaml` pointing at the mirror verifies
-  `index.sjson`, installs the `incus` application (7.8 [202612211631]) from
-  `incus.raw.gz` + manifest, and starts Incus (wired E2E).
+* the host downloads and verifies the signed index from its own
+  `update-server` guest (`http://10.10.0.3:8080/os`), stages the OS update,
+  downloads the `incus` and `gpu-support` applications from it, and boots the
+  new slot (combined bootstrap + update/rollback E2E, section 4); the index
+  body checks (custom channel, `updates`) and S/MIME envelope are also checked
+  in the full-deployment E2E.
 
-Not yet exercised in QEMU: a full OS A/B update from version N to N+1 with
-staging/reboot/rollback (the publisher script supports full OS artifacts; it
-was only run with `--no-os` during the first E2E). The update policy,
-maintenance window and rollback design are documented in `docs/updates.md`;
-verify on a test VM before relying on it for real updates.
+The A/B OS update path — staging, reboot, gpu-support activation, rollback to
+the backup slot and return to the new slot — is covered by section 4. The
+update policy, maintenance window and rollback design are documented in
+`docs/updates.md`.
+
+## 4. Combined bootstrap + update/rollback E2E (`scripts/test_bootstrap_e2e.py`)
+
+`scripts/test_bootstrap_e2e.py` can run the A/B OS update, gpu-support update
+and rollback sequence on top of a verified core operator bootstrap, with the
+signed test mirror served by the appliance's own `update-server` guest (no
+helper HTTP server on the builder). The harness needs the Incus client binary
+on `PATH` or in `INCUS_BIN_DIR` (e.g. `INCUS_BIN_DIR=$PWD/out/tools` with an
+extracted client at `out/tools/incus`):
+
+```bash
+python3 scripts/test_bootstrap_e2e.py \
+  --image out/images/incusos-wifi-202612221500-test.img \
+  --update-v1 202612221500 --update-v2 202612221600 \
+  --update-mirror out/test-update-mirror
+```
+
+Two test images are built from the same tree: V1 (the installed base image,
+e.g. `202612221500-test`) and V2 (e.g. `202612221600-test`, built with
+`--skip-apps` and published with `python3 scripts/publish_update.py --version
+<V2> --mirror out/test-update-mirror`).
+
+The harness renders the `test-wifi` bootstrap seed with `update_test: true`,
+`skip_startup_check: true`, `auto_reboot: false`, `check_frequency: 6h` and
+`update_wait_url: http://10.10.0.3:8080/os/index.sjson`; the provider points at
+`http://10.10.0.3:8080/os`, the address served by the `update-server` guest.
+It installs V1, runs and verifies the core operator bootstrap (with a
+placeholder mirror), then streams the signed test mirror into the
+`update-server` guest (`/srv/update-mirror/os`, same directory the bootstrap
+populates). The in-guest probe polls `index.sjson` on the update server,
+triggers `POST /1.0/system/update/:check` on itself, and drives four boots:
+
+1. **V1 — update staged from the update-server guest:** `os_version=V1`;
+   `update_boot1_mirror_reachable` confirms the host fetched `index.sjson`
+   from `10.10.0.3:8080`; the triggered check sets `os_status=needs_reboot`,
+   `needs_reboot=true`, `os_version_next=V2` and `os_version_alternate=V2`
+   (new UKI in `/boot/EFI/Linux`); the version-matched `gpu-support` extension
+   for V2 is downloaded to `/var/lib/incus-os-extensions/V2/gpu-support.raw`
+   while the running app stays at V1 (available versions include V2). Reboots
+   with `next_boot_version: newest`.
+2. **V2 — new slot:** `os_version=V2`, `os_version_alternate=V1`,
+   `os_status=up_to_date`; `gpu-support` version is V2 and its sysext is
+   merged (`/usr/lib/firmware/linux-firmware-gpu-version`, `/usr/lib/firmware/i915`,
+   i915 kernel modules present). Then the probe simulates an unbootable new
+   image by moving `/boot/EFI/Linux/IncusOS_<V2>.efi` to
+   `/boot/IncusOS_<V2>.efi.rollback-test` and reboots newest (only V1 remains).
+3. **V1 — backup slot (rollback):** `os_version=V1`, `os_version_next=V2`
+   (no alternate UKI while V2's file is hidden); journal contains
+   `Booted from backup`; `gpu-support` reverted to V1; the triggered check
+   reports `os_status=update_pending` and logs `identified as problematic,
+   skipping update` without re-staging V2 (still V1/V2 after 15 s); the V2 UKI
+   is restored and the probe reboots newest.
+4. **V2 again:** running V2, `os_version_alternate=V1`, updater reports
+   `up_to_date`, `gpu-support` V2 active, then powers off.
+
+Because IncusOS always auto-reboots when it applies an OS update during the
+blocking startup check, the seed sets `skip_startup_check: true` with
+`auto_reboot: false`, and the probe triggers each check explicitly with
+`POST /1.0/system/update/:check` once the system is ready. With
+`auto_reboot: false` the update is then staged without rebooting, which makes
+the staged state observable.
+
+Note on the API rollback path: `POST /1.0/system/:reboot` with
+`{"next_boot_version":"oldest"}` was tried first. `bootctl set-oneshot`
+wrote `LoaderEntryOneShot=IncusOS_<V1>.efi@main`, but systemd-boot 263 under
+OVMF still selected the newest UKI on the next boot. The probe therefore
+exercises the backup slot by removing the newer UKI from the ESP (the
+equivalent of a failed new image / manual boot-menu selection); verify the
+`next_boot_version: oldest` selection on the physical N100.
+
+Evidence: `out/evidence/bootstrap-e2e-{summary.json,log,serial.log}` and
+`out/evidence/bootstrap-update-results.txt` (all RESULT lines from the four
+update boots) plus the harness workdir under `out/test-e2e/bootstrap-*/`
+(serial log, ESP results, target disk).
+
+**Reference result** on test images `202612221500-test` (V1) and
+`202612221600-test` (V2): **PASS** — core bootstrap verified (all guests
+running, management direct Incus API, reconciliation healthy, health checks
+pass), signed mirror staged into the `update-server` guest (18 files,
+2.26 GB, 15.1 s), then 4 update boots with **97 RESULT lines, 0 failures**
+(`update_boot1_mirror_reachable` confirms the host fetched `index.sjson` from
+`http://10.10.0.3:8080/os`), update/rollback sequence 250.0 s after staging,
+total run 652.6 s.
+
+Run (core bootstrap + update/rollback):
+
+```bash
+INCUS_BIN_DIR=$PWD/out/tools python3 scripts/test_bootstrap_e2e.py \
+  --image out/images/incusos-wifi-202612221500-test.img \
+  --update-v1 202612221500 --update-v2 202612221600 \
+  --update-mirror out/test-update-mirror
+```
+
+* **Manual reboot/rollback paths**: the E2E test drives the update check via
+  the API with `skip_startup_check: true`; the default startup auto-update +
+  auto-reboot path and the maintenance window were not timed in this harness,
+  and a new slot that fails to boot (kernel panic) relies on manual boot-menu
+  selection — automatic boot-count rollback is not performed with UKI
+  profiles.
 
 ## Follow long-running jobs yourself
 
@@ -240,6 +345,14 @@ against a test image. Default (core) mode:
   reconciliation outputs a healthy status, and `health_checks.py` passes;
 * copies `out/evidence/bootstrap-e2e-{summary.json,log,serial.log}` and powers
   off QEMU.
+
+With `--update-v1 <V1> --update-v2 <V2> --update-mirror <dir>` (core mode
+only) the same run then pushes the signed test mirror into the `update-server`
+guest, waits for the in-guest probe to drive the A/B update + gpu-support +
+rollback sequence through four boots and power off, and asserts the update
+check set (see section 4); evidence adds
+`out/evidence/bootstrap-update-results.txt` and the summary gets an `update`
+object. Default timeout in this mode is 5400 s.
 
 ### Full simulated deployment (`--full`)
 

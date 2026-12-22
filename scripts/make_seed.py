@@ -41,7 +41,7 @@ def load_site_env() -> dict:
         "SITE_HOSTNAME": "atlas",
         "SITE_TIMEZONE": "America/New_York",
         "LAB_DOMAIN": "lab.example.com",
-        "UPDATE_SERVER_URL": "http://127.0.0.1:8123/os",
+        "UPDATE_SERVER_URL": "http://10.10.0.3:8080/os",
         "UPDATE_CHANNEL": "custom",
     }
     if SITE_ENV.exists():
@@ -203,7 +203,7 @@ def provider_yaml(mode: str, env: dict) -> str | None:
     if mode == "real":
         server_url = env["UPDATE_SERVER_URL"]
     elif mode in ("test-wired", "test-wifi", "test-tailnet"):
-        server_url = os.environ.get("TEST_UPDATE_SERVER_URL", "http://10.0.2.2:8123/os")
+        server_url = os.environ.get("TEST_UPDATE_SERVER_URL", "http://10.10.0.3:8080/os")
     else:
         return None
     return (

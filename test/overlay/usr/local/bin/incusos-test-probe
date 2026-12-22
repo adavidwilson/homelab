@@ -40,7 +40,7 @@ res() {
 # Wait for the installed system's API to be ready. During the install boot the
 # daemon never opens the socket, and the machine reboots into the installed OS.
 READY=0
-for _ in $(seq 1 240); do
+for _ in $(seq 1 900); do
   if [ -S "$API_SOCK" ]; then
     body=$(api GET /1.0)
     case "$body" in
@@ -411,6 +411,265 @@ if [ -f "$RUN/ap.log" ]; then
 fi
 mark "APSTATE $(systemctl is-active incusos-test-ap 2>/dev/null || true)"
 mark "IWCTL_DEVICES $(iwctl device list 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
+
+# --- A/B OS update + version-matched gpu-support + rollback test (test-update seed).
+update_test=$(probe_get update_test)
+if [ "$update_test" = "true" ]; then
+  U_V1=$(probe_get update_v1)
+  U_V2=$(probe_get update_v2)
+  U_WAIT_URL=$(probe_get update_wait_url)
+  wait_update_server() {
+    [ -n "$U_WAIT_URL" ] || return 0
+    local i
+    for i in $(seq 1 400); do
+      if curl -fsS --max-time 4 "$U_WAIT_URL" >/dev/null 2>&1; then
+        return 0
+      fi
+      sleep 4
+    done
+    mark "UPDDIAG update server never became reachable at $U_WAIT_URL"
+    return 1
+  }
+  gpu_version() { api GET /1.0/applications/gpu-support | jq -r '.metadata.state.version // empty'; }
+  gpu_available() { api GET /1.0/applications/gpu-support | jq -r '.metadata.state.available_versions[]? // empty' | tr '\n' ' '; }
+  trigger_update_check() {
+    api POST /1.0/system/update/:check '{}' >/dev/null
+  }
+  reboot_to() {
+    api POST /1.0/system/:reboot "{\"next_boot_version\":\"$1\"}" >/dev/null
+    sleep 300
+    exit 0
+  }
+  wait_update_idle() {
+    local i upd inprog st
+    LAST_UPD=""
+    for i in $(seq 1 200); do
+      upd=$(api GET /1.0/system/update)
+      LAST_UPD="$upd"
+      st=$(echo "$upd" | jq -r '.metadata.state.os_status // empty')
+      inprog=$(echo "$upd" | jq -r '.metadata.state.in_progress')
+      if [ "$inprog" != "true" ] && [ -n "$st" ]; then
+        echo "$st"
+        return 0
+      fi
+      sleep 2
+    done
+    mark "UPDDIAG $(echo "$LAST_UPD" | tr -d '\n' | cut -c1-400)"
+    echo ""
+    return 1
+  }
+  case "$BOOT" in
+    1)
+      if [ "$OS_VERSION" = "$U_V1" ]; then
+        res update_boot1_version PASS "os=$OS_VERSION"
+      else
+        res update_boot1_version FAIL "os=${OS_VERSION:-none} expected=$U_V1"
+      fi
+      if wait_update_server; then
+        res update_boot1_mirror_reachable PASS "url=$U_WAIT_URL"
+      else
+        res update_boot1_mirror_reachable FAIL "url=${U_WAIT_URL:-none}"
+      fi
+      trigger_update_check
+      os_status=$(wait_update_idle)
+      upd=$(api GET /1.0/system/update)
+      needs=$(echo "$upd" | jq -r '.metadata.state.needs_reboot')
+      if [ "$needs" = "true" ]; then
+        res update_boot1_needs_reboot PASS
+      else
+        res update_boot1_needs_reboot FAIL "needs_reboot=$needs"
+      fi
+      rootj=$(api GET /1.0)
+      os_next=$(echo "$rootj" | jq -r '.metadata.environment.os_version_next // empty')
+      os_alt=$(echo "$rootj" | jq -r '.metadata.environment.os_version_alternate // empty')
+      if [ "$os_status" = "needs_reboot" ] && [ "$os_next" = "$U_V2" ]; then
+        res update_boot1_os_staged PASS "status=$os_status next=$os_next alt=$os_alt"
+      else
+        res update_boot1_os_staged FAIL "status=${os_status:-none} next=${os_next:-none} alt=${os_alt:-none}"
+      fi
+      if [ "$os_alt" = "$U_V2" ]; then
+        res update_boot1_alternate PASS "alt=$os_alt"
+      else
+        res update_boot1_alternate FAIL "alt=${os_alt:-none}"
+      fi
+      if ls /var/lib/updates 2>/dev/null | grep -q "_${U_V2}\.efi$"; then
+        res update_boot1_update_downloaded PASS
+      else
+        res update_boot1_update_downloaded FAIL "$(ls /var/lib/updates 2>/dev/null | tr '\n' ' ')"
+      fi
+      if ls /boot/EFI/Linux/ 2>/dev/null | grep -q "IncusOS_${U_V2}"; then
+        res update_boot1_uki_present PASS
+      else
+        res update_boot1_uki_present FAIL "$(ls /boot/EFI/Linux 2>/dev/null | tr '\n' ' ')"
+      fi
+      gv=$(gpu_version)
+      ga=$(gpu_available)
+      if [ "$gv" = "$U_V1" ]; then
+        res update_boot1_gpusupport_v1 PASS "version=$gv"
+      else
+        res update_boot1_gpusupport_v1 FAIL "version=${gv:-none}"
+      fi
+      case "$ga" in
+        *"$U_V2"*) res update_boot1_gpusupport_v2_staged PASS "available=$ga" ;;
+        *) res update_boot1_gpusupport_v2_staged FAIL "available=$ga" ;;
+      esac
+      if [ -f "/var/lib/incus-os-extensions/${U_V2}/gpu-support.raw" ]; then
+        res update_boot1_gpusupport_downloaded PASS
+      else
+        res update_boot1_gpusupport_downloaded FAIL
+      fi
+      mark "UPDATE_BOOT1 status=$os_status next=$os_next alt=$os_alt gpu=$gv avail=$ga"
+      reboot_to newest
+      ;;
+    2)
+      rootj=$(api GET /1.0)
+      os_next=$(echo "$rootj" | jq -r '.metadata.environment.os_version_next // empty')
+      os_alt=$(echo "$rootj" | jq -r '.metadata.environment.os_version_alternate // empty')
+      if [ "$OS_VERSION" = "$U_V2" ]; then
+        res update_boot2_version PASS "os=$OS_VERSION"
+      else
+        res update_boot2_version FAIL "os=${OS_VERSION:-none} expected=$U_V2"
+      fi
+      if [ "$os_alt" = "$U_V1" ] && [ "$os_next" = "$U_V2" ]; then
+        res update_boot2_alternate PASS "alt=$os_alt next=$os_next"
+      else
+        res update_boot2_alternate FAIL "alt=${os_alt:-none} next=${os_next:-none}"
+      fi
+      wait_update_server || true
+      trigger_update_check
+      os_status=$(wait_update_idle)
+      if [ "$os_status" = "up_to_date" ]; then
+        res update_boot2_up_to_date PASS "status=$os_status"
+      else
+        res update_boot2_up_to_date FAIL "status=${os_status:-none}"
+      fi
+      gv=$(gpu_version)
+      if [ "$gv" = "$U_V2" ]; then
+        res update_boot2_gpusupport_v2 PASS "version=$gv"
+      else
+        res update_boot2_gpusupport_v2 FAIL "version=${gv:-none}"
+      fi
+      if [ -f /usr/lib/firmware/linux-firmware-gpu-version ] && [ -d /usr/lib/firmware/i915 ]; then
+        res update_boot2_gpusupport_sysext PASS
+      else
+        res update_boot2_gpusupport_sysext FAIL
+      fi
+      if ls "/usr/lib/modules/$(uname -r)/kernel/drivers/gpu/drm/i915" >/dev/null 2>&1; then
+        res update_boot2_gpu_modules PASS
+      else
+        res update_boot2_gpu_modules FAIL
+      fi
+      # Simulate a failed/unbootable new image: move the V2 UKI out of
+      # /boot/EFI/Linux so the next boot falls back to the V1 backup slot.
+      if [ -f "/boot/EFI/Linux/IncusOS_${U_V2}.efi" ]; then
+        mv "/boot/EFI/Linux/IncusOS_${U_V2}.efi" "/boot/IncusOS_${U_V2}.efi.rollback-test" && sync
+      fi
+      if [ -f "/boot/IncusOS_${U_V2}.efi.rollback-test" ] && [ ! -f "/boot/EFI/Linux/IncusOS_${U_V2}.efi" ]; then
+        res update_boot2_uki_hidden PASS
+      else
+        res update_boot2_uki_hidden FAIL
+      fi
+      mark "UPDATE_BOOT2 next=$os_next alt=$os_alt gpu=$gv status=$os_status"
+      reboot_to newest
+      ;;
+    3)
+      rootj=$(api GET /1.0)
+      os_next=$(echo "$rootj" | jq -r '.metadata.environment.os_version_next // empty')
+      os_alt=$(echo "$rootj" | jq -r '.metadata.environment.os_version_alternate // empty')
+      if [ "$OS_VERSION" = "$U_V1" ]; then
+        res update_boot3_version PASS "os=$OS_VERSION"
+      else
+        res update_boot3_version FAIL "os=${OS_VERSION:-none} expected=$U_V1"
+      fi
+      if [ "$os_next" = "$U_V2" ] && [ -z "$os_alt" ]; then
+        res update_boot3_next PASS "next=$os_next alt=${os_alt:-none}"
+      else
+        res update_boot3_next FAIL "next=${os_next:-none} alt=${os_alt:-none}"
+      fi
+      if journalctl -b -u incus-osd --no-pager 2>/dev/null | grep -q "Booted from backup"; then
+        res update_boot3_backup_mode PASS
+      else
+        res update_boot3_backup_mode FAIL
+      fi
+      gv=$(gpu_version)
+      if [ "$gv" = "$U_V1" ]; then
+        res update_boot3_gpusupport_v1 PASS "version=$gv"
+      else
+        res update_boot3_gpusupport_v1 FAIL "version=${gv:-none}"
+      fi
+      wait_update_server || true
+      trigger_update_check
+      os_status=$(wait_update_idle)
+      if [ "$os_status" = "update_pending" ]; then
+        res update_boot3_status PASS "status=$os_status"
+      else
+        res update_boot3_status FAIL "status=${os_status:-none}"
+      fi
+      sleep 15
+      rootj=$(api GET /1.0)
+      now_ver=$(echo "$rootj" | jq -r '.metadata.environment.os_version // empty')
+      now_next=$(echo "$rootj" | jq -r '.metadata.environment.os_version_next // empty')
+      if [ "$now_ver" = "$U_V1" ] && [ "$now_next" = "$U_V2" ]; then
+        res update_boot3_no_reupgrade PASS "os=$now_ver status=$os_status next=$now_next"
+      else
+        res update_boot3_no_reupgrade FAIL "os=${now_ver:-none} status=${os_status:-none} next=${now_next:-none}"
+      fi
+      if journalctl -b -u incus-osd --no-pager 2>/dev/null | grep -q "identified as problematic, skipping update"; then
+        res update_boot3_problematic_skipped PASS
+      else
+        res update_boot3_problematic_skipped FAIL
+      fi
+      if [ -f "/boot/IncusOS_${U_V2}.efi.rollback-test" ]; then
+        mv "/boot/IncusOS_${U_V2}.efi.rollback-test" "/boot/EFI/Linux/IncusOS_${U_V2}.efi" && sync
+      fi
+      if [ -f "/boot/EFI/Linux/IncusOS_${U_V2}.efi" ]; then
+        res update_boot3_uki_restored PASS
+      else
+        res update_boot3_uki_restored FAIL
+      fi
+      mark "UPDATE_BOOT3 next=$os_next alt=${os_alt:-none} gpu=$gv status=$os_status"
+      reboot_to newest
+      ;;
+    4)
+      rootj=$(api GET /1.0)
+      os_alt=$(echo "$rootj" | jq -r '.metadata.environment.os_version_alternate // empty')
+      if [ "$OS_VERSION" = "$U_V2" ]; then
+        res update_boot4_version PASS "os=$OS_VERSION"
+      else
+        res update_boot4_version FAIL "os=${OS_VERSION:-none} expected=$U_V2"
+      fi
+      if [ "$os_alt" = "$U_V1" ]; then
+        res update_boot4_alternate PASS "alt=$os_alt"
+      else
+        res update_boot4_alternate FAIL "alt=${os_alt:-none}"
+      fi
+      wait_update_server || true
+      trigger_update_check
+      os_status=$(wait_update_idle)
+      if [ "$os_status" = "up_to_date" ]; then
+        res update_boot4_up_to_date PASS "status=$os_status"
+      else
+        res update_boot4_up_to_date FAIL "status=${os_status:-none}"
+      fi
+      gv=$(gpu_version)
+      if [ "$gv" = "$U_V2" ]; then
+        res update_boot4_gpusupport_v2 PASS "version=$gv"
+      else
+        res update_boot4_gpusupport_v2 FAIL "version=${gv:-none}"
+      fi
+      mark "UPDATE_BOOT4 next=$(echo "$rootj" | jq -r '.metadata.environment.os_version_next // empty') alt=$os_alt gpu=$gv status=$os_status"
+      mark "DONE $BOOT"
+      api POST /1.0/system/:poweroff '{}' >/dev/null
+      sleep 60
+      exit 0
+      ;;
+  esac
+  res update_test_unexpected_boot FAIL "boot=$BOOT"
+  mark "DONE $BOOT"
+  api POST /1.0/system/:poweroff '{}' >/dev/null
+  sleep 60
+  exit 0
+fi
 
 if [ "$BOOT" = "1" ] && [ "$reboot_once" = "true" ]; then
   api POST /1.0/system/:reboot '{"next_boot_version":"current"}' >/dev/null

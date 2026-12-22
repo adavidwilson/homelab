@@ -13,7 +13,7 @@ Caddy route definitions from it.
 | Guest | Address | Type | Resources | Role |
 |---|---|---|---|---|
 | `mgmt` | `10.10.0.2` | LXC container | 2 CPU / 2 GiB / 12 GiB | Operator-bootstrapped management guest: OpenTofu, Ansible, Git and reconciliation timer. |
-| `update-server` | `10.10.0.3` | LXC container | 1 CPU / 512 MiB / 4 GiB | Serves the signed IncusOS update mirror over HTTP on port 8080. |
+| `update-server` | `10.10.0.3` | LXC container | 1 CPU / 512 MiB / 8 GiB | Serves the signed IncusOS update mirror over HTTP on port 8080 (full mirror ~2.2 GiB). |
 | `caddy` | `10.10.0.10` | LXC container | 1 CPU / 512 MiB / 4 GiB | HTTPS ingress for `*.lab.<domain>` using the deSEC DNS-01 module. |
 | `dns` | `10.10.0.53` | LXC container | 1 CPU / 256 MiB / 2 GiB | Private tailnet split-DNS resolver for `*.lab.<domain>` (no public A records). |
 | `hermes` | `10.10.0.40` | VM | 4 CPU / 5 GiB / 60 GiB | Hermes Agent with SSH and a graphical VNC session; the only VM. |

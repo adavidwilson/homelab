@@ -100,11 +100,12 @@ def main():
                 f"IncusOS_{args.version}.manifest.json",
                 "incus.manifest.json",
                 "debug.manifest.json",
+                "gpu-support.manifest.json",
             ]:
                 p = out / name
                 if p.exists():
                     add_to_zip(zf, name + ".gz", gz_bytes(p))
-            for name in ["incus.raw", "debug.raw"]:
+            for name in ["incus.raw", "debug.raw", "gpu-support.raw"]:
                 p = out / name
                 if p.exists():
                     add_to_zip(zf, name + ".gz", gz_bytes(p))

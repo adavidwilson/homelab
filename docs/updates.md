@@ -49,10 +49,12 @@ unless one has upstream's production keys. Therefore:
    `*.manifest.json` with package lists, git commit, go modules, initrd modules).
 2. Creates `image-<version>-amd64.zip` containing gzipped:
    `IncusOS_<ver>.manifest.json`, `incus.manifest.json`, `debug.manifest.json`,
-   `incus.raw`, `debug.raw`, and (unless `--no-os`) `IncusOS_<ver>.efi`,
-   `IncusOS_<ver>.img` (the raw image), and all `IncusOS_<ver>.usr-*.raw`
-   files (`usr`, `usr-verity`, `usr-verity-sig`). Gzip is deterministic
-   (mtime 0).
+   `gpu-support.manifest.json`, `incus.raw`, `debug.raw`, `gpu-support.raw`,
+   and (unless `--no-os`) `IncusOS_<ver>.efi`, `IncusOS_<ver>.img` (the raw
+   image) and all `IncusOS_<ver>.usr-*.raw` files (`usr`, `usr-verity`,
+   `usr-verity-sig`). Gzip is deterministic (mtime 0). The `gpu-support`
+   component is version-locked to the OS release and is only downloaded when
+   the application is installed.
 3. Runs upstream `image-publisher sync <mirror> <zip>` with:
    * `SIG_KEY=out/src/incus-os/certs/cas/update-E1.key`
    * `SIG_CERTIFICATE=out/src/incus-os/incus-osd/certs/files/update-E1.crt`
@@ -65,8 +67,8 @@ unless one has upstream's production keys. Therefore:
    and chaining to root-E1 (as this script does) is what the guest accepts.
    `index.sjson` verification with `openssl smime -verify -CAfile
    incus-osd/certs/files/root-E1.crt` succeeds.
-4. Mirror layout (serve at provider `server_url`, e.g. `http://host:8123/os`
-   if the mirror dir is `<root>/os`):
+4. Mirror layout (serve at provider `server_url`, e.g.
+   `http://10.10.0.3:8080/os` if the mirror dir is `<root>/os`):
 
    ```text
    index.json / index.sjson / index.html
@@ -87,14 +89,37 @@ unless one has upstream's production keys. Therefore:
 * Automatic: with `update.yaml` `check_frequency: 6h`, `auto_reboot: true`,
   maintenance window 03:30–05:00, IncusOS checks within the window, stages the
   update, and reboots when allowed; boot confirmation marks success after
-  IncusOS starts (and `SuccessfulBoot` state); failure to boot/confirm rolls
-  back to the previous slot via boot counting/`NextRelease` logic.
+  IncusOS starts (and `SuccessfulBoot` state). Application updates tied to the
+  OS version (`gpu-support`) are downloaded with the OS update and become
+  active after the reboot into the new slot.
+* **Rollback is manual, not automatic.** IncusOS keeps the previous slot's UKI
+  and usr image next to the new one, but the update path strips systemd-boot's
+  boot-counting suffixes and relies on UKI profiles, so a failed boot into a new
+  slot does not automatically revert. Recover by selecting the previous image
+  at the boot menu, or over the API when the system still boots:
+  `POST /1.0/system/:reboot` with `{"next_boot_version":"oldest"}` (boot the
+  older UKI) / `"current"` / `"newest"`. While running from the backup image
+  `os_version_next` still names the newer release: startup logs
+  `Booted from backup IncusOS image version <ver>`, requests the fallback
+  listener, re-syncs version-tied applications (gpu-support) to the backup OS
+  version, and update checks skip re-staging the "problematic" newer version.
+  Reboot with `{"next_boot_version":"newest"}` to return to the new slot.
+  `scripts/test_bootstrap_e2e.py --update-v1 <V1> --update-v2 <V2> --update-mirror
+  <dir>` exercises update V1→V2 from the appliance's own `update-server` guest,
+  rollback to V1, refusal to re-stage V2 while on the backup slot, and return
+  to V2. In that test the `next_boot_version: oldest` API request wrote
+  `LoaderEntryOneShot` for the older UKI, but systemd-boot 263 under OVMF still
+  booted the newest UKI; the probe therefore triggers the backup slot by
+  removing the newer UKI from the ESP. Verify the API/boot-menu selection on
+  the physical N100. A completely unbootable new slot (panic before incus-osd)
+  does not auto-revert either; it needs boot-menu selection or UKI removal.
 * Manual from the tailnet via IncusOS API through Incus (`incus admin os
   system update ...` command surface in upstream docs; raw REST: `POST
   /os/1.0/system/update/:check` over `https://<host>:8443` with the admin
   client cert). Tested API surface in E2E: `/1.0/system/network`, `:reboot`,
-  `:poweroff` over the local unix socket; the update check itself was
-  triggered naturally at first boot.
+  `:poweroff` over the local unix socket and `POST /1.0/system/update/:check`
+  with the probe; the update-server guest path is exercised end-to-end in
+  `test_bootstrap_e2e.py --update-v1/--update-v2`.
 * `auto_reboot`: if false, updates stage and wait for a maintenance window/
   manual reboot. Our real seed enables auto_reboot within the window.
 

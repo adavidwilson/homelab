@@ -130,9 +130,19 @@ if git -C "$MIRROR" worktree add --detach "$SRC" "$UPSTREAM_COMMIT" >/dev/null 2
       fail "management guest firewall exception missing"
     fi
     if grep -q 'EnsureBakedApplications' "$SRC/incus-osd/cmd/incus-osd/main.go"; then
-      pass "baked Incus application hook present"
+      pass "baked application hook present"
     else
-      fail "baked Incus application hook missing"
+      fail "baked application hook missing"
+    fi
+    if grep -q 'gpu-support' "$SRC/incus-osd/internal/applications/baked.go" && grep -q 'bakedApplications = \[\]string{"incus", "gpu-support"}' "$SRC/incus-osd/internal/applications/baked.go"; then
+      pass "baked application list includes gpu-support"
+    else
+      fail "baked gpu-support application missing"
+    fi
+    if grep -q 'INCUSOS_SKIP_APPS' "$SRC/app-build/build-applications.py"; then
+      pass "app-build supports INCUSOS_SKIP_APPS (NVIDIA userland skipped)"
+    else
+      fail "INCUSOS_SKIP_APPS filter missing"
     fi
     if python3 - "$SRC/incus-osd/cmd/incus-osd/main.go" "$SRC/incus-osd/internal/seed/wifi.go" <<'PYCHECK'; then
 import sys
@@ -188,8 +198,8 @@ for mode in ("base", "test-wired", "test-wifi"):
                 problems.append("base seed contains site-specific files")
             if any(b"wifi_test" in t.extractfile(m).read() for m in t.getmembers() if m.isfile()):
                 problems.append("base seed contains test probe data")
-        if mode.startswith("test") and "wifi.yaml" in names and mode == "test-wired":
-            problems.append("test-wired seed has wifi.yaml")
+        if mode == "test-wired" and "wifi.yaml" in names:
+            problems.append(f"{mode} seed has wifi.yaml")
 if problems:
     print("\n".join(problems)); sys.exit(1)
 sys.exit(0)
@@ -254,10 +264,15 @@ with open(img, "rb") as f:
     n = struct.unpack("<I", f.read(4))[0]
     header = json.loads(f.read(n))
 assert header["version"] == 1
-assert "incus.raw" in header["files"]
+assert "incus.raw" in header["files"], "baked incus app missing"
+assert "gpu-support.raw" in header["files"], "baked gpu-support app missing"
+for name, meta in header["files"].items():
+    assert meta["offset"] >= 64 * 1024 * 1024, f"{name}: bad offset"
+    assert meta["size"] > 0, f"{name}: empty"
+    assert meta["offset"] + meta["size"] <= size, f"{name}: exceeds seed-data partition"
 sys.exit(0)
 PY
-    pass "public base image seed tar area empty; baked Incus app header present"
+    pass "public base image seed tar area empty; baked Incus + gpu-support app header present"
   else
     fail "public base image seed partition layout check"
   fi

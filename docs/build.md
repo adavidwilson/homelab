@@ -50,14 +50,15 @@ Steps performed (all under `out/`, never touching `secrets/` except reading):
    reuses `out/src/incus-os`), checks out the pinned commit from
    `upstream.lock`, resets tracked files.
 2. **Patch application** — applies all `patches/*.patch` in order
-   (`0001` Wi-Fi support, `0002` rootless build adjustments, `0003` baked Incus
-   app and management firewall exception) with `git apply`. Fails loudly if the
+   (`0001` Wi-Fi support, `0002` rootless build adjustments and app-skip
+   filter, `0003` baked applications and management firewall exception) with
+   `git apply`. Fails loudly if the
    pinned upstream moves and a patch no longer applies; never silently drops a
    change.
 3. **Subimage selection** — moves unused `mkosi.images/*` directories out of
-   the build tree (default keeps `base incus debug`; set `--images` to change)
-   so mkosi builds only what this appliance needs. `app-build` is told the same
-   list through `INCUSOS_IMAGES`.
+   the build tree (default keeps `base incus debug gpu-support`; set `--images`
+   to change) so mkosi builds only what this appliance needs. `app-build` is
+   told the same list through `INCUSOS_IMAGES`.
 4. **Test overlay (optional `--test`)** — copies `test/overlay/` into
    `mkosi.images/base/mkosi.extra/` and adds
    `mkosi.images/base/mkosi.conf.d/95-test.conf` (packages `bash`,
@@ -83,10 +84,14 @@ Steps performed (all under `out/`, never touching `secrets/` except reading):
      `/usr/lib/os-release` overrides base-files), and
    * `microcode-metapackage_0.1_amd64.deb`.
 8. **Application artifacts** — `app-build/build-applications.py` with
-   `INCUSOS_IMAGES="base incus debug"` clones/builds `linux-firmware-base`,
-   `tailscale`, `netbird`, `kpx` (and re-packages the already-built `incus-osd`)
-   and writes manifests + licenses. `--skip-apps` skips this step when the
-   artifacts from a previous build are still valid (fast image iteration).
+   `INCUSOS_IMAGES="base incus debug gpu-support"` clones/builds
+   `linux-firmware-base`, `tailscale`, `netbird`, `kpx` (and re-packages the
+   already-built `incus-osd`) and, for the gpu-support image, `linux-firmware-gpu`
+   (i915/xe/amdgpu/nvidia firmware). `INCUSOS_SKIP_APPS` defaults to
+   `nvidia-driver nvidia-open-gpu-kernel-modules`, so the gpu-support sysext
+   carries the open GPU stack and firmware without proprietary NVIDIA userland
+   or kernel-module sources. `--skip-apps` skips this step when the artifacts
+   from a previous build are still valid (fast image iteration).
 9. **mkosi build** — writes `mkosi.version` to echo the chosen version (or UTC
    `YYYYMMDDHHMM`) and runs `mkosi -f --cache-dir out/cache/mkosi build`.
    Output in `out/src/incus-os/mkosi.output/`.
@@ -94,12 +99,14 @@ Steps performed (all under `out/`, never touching `secrets/` except reading):
     (writes `keys/`, `mkosi.der`, DB/KEX/PK `.auth` files to the ESP),
     `scripts/inject-random-seed.sh` (random seed file for systemd) and
     `scripts/inject_baked_incus.py` (writes the baked-app header at seed offset
-    16 MiB and `incus.raw` at offset 64 MiB).
+    16 MiB and stores `incus.raw` plus `gpu-support.raw` back to back from
+    offset 64 MiB with per-file SHA-256 digests).
 11. **Artifacts** — copies the raw disk image to
     `out/images/incusos-wifi-<ver>.img`, converts it to
     `out/images/incusos-wifi-<ver>.iso` with `scripts/gpt.py raw2iso`,
-    writes SHA-256 sums, and copies `incus.raw`, `debug.raw` and
-    `base.manifest` to `out/artifacts/`. Logs are in `out/logs/`.
+    writes SHA-256 sums, and copies `incus.raw`, `debug.raw`, `gpu-support.raw`,
+    `base.manifest` and `gpu-support.manifest` to `out/artifacts/`. Logs are in
+    `out/logs/`.
 
 `--clean` deletes `out/src/incus-os` first (full re-clone + full app rebuild).
 The build is reproducible from a clean checkout modulo: upstream/apt package
@@ -151,6 +158,9 @@ in `app-build/applications.json`, and the timestamp version unless
   run; replaced by `scripts/gpt.py raw2iso`.
 * Upstream `make` also builds Sphinx docs and all app images plus NVIDIA
   kernel modules; our patches skip docs/NVIDIA/subimages as documented so the
-  build completes unattended in the unprivileged environment. The reference
-  build takes ~3–4 minutes for base+incus+debug once caches are warm
-  (`~10 s` for Go rebuilds).
+  build completes unattended in the unprivileged environment. Measured on the
+  reference builder (2026-12-22): clean test build including the app-build
+  step (base apps + `linux-firmware-gpu`) **351 s**; warm rebuilds with
+  `--skip-apps` (base + incus + debug + gpu-support, bake, raw/ISO) **268–279 s**.
+  App-build clones `linux-firmware` (~2.7 GiB) and caches it in
+  `out/src/incus-os/app-build/` for the next build.

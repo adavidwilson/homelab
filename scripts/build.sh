@@ -11,14 +11,18 @@ OUT="$ROOT/out"
 SRC="$OUT/src/incus-os"
 CACHE="$OUT/cache"
 LOGS="$OUT/logs"
-IMAGES="base incus debug"
+IMAGES="base incus debug gpu-support"
+# The appliance is Intel-only: skip the proprietary NVIDIA userland and kernel
+# module sources in the gpu-support image (linux-firmware-gpu still ships the
+# i915/xe/amdgpu firmware; the base image ships the GPU kernel modules).
+APP_SKIP_LIST="${INCUSOS_SKIP_APPS:-nvidia-driver nvidia-open-gpu-kernel-modules}"
 CLEAN=0
 SKIP_APPS=0
 TEST_IMAGE=0
 OS_VERSION="${OS_VERSION:-}"
 
 usage() {
-  echo "usage: $0 [--version YYYYMMDDHHMM] [--images 'base incus debug'] [--skip-apps] [--test] [--clean]" >&2
+  echo "usage: $0 [--version YYYYMMDDHHMM] [--images 'base incus debug gpu-support'] [--skip-apps] [--test] [--clean]" >&2
   exit 2
 }
 
@@ -201,8 +205,8 @@ cp -r "$SRC/mkosi.images/base/mkosi.extra/usr/lib/repart.d" "$SRC/mkosi.packages
 python3 "$ROOT/scripts/build_debs.py" "$SRC" "$SRC/mkosi.packages"
 
 if [ "$SKIP_APPS" = 0 ]; then
-  echo "== building application artifacts for images: $IMAGES"
-  (cd "$SRC/app-build" && INCUSOS_IMAGES="$IMAGES" python3 build-applications.py) \
+  echo "== building application artifacts for images: $IMAGES (skipping: $APP_SKIP_LIST)"
+  (cd "$SRC/app-build" && INCUSOS_IMAGES="$IMAGES" INCUSOS_SKIP_APPS="$APP_SKIP_LIST" python3 build-applications.py) \
     >"$LOGS/app-build.log" 2>&1 || {
     tail -40 "$LOGS/app-build.log" >&2
     exit 1
@@ -243,8 +247,12 @@ if [ ! -f "$SRC/mkosi.output/incus.raw" ]; then
   echo "ERROR: $SRC/mkosi.output/incus.raw missing; cannot bake Incus application" >&2
   exit 1
 fi
-echo "== baking signed Incus application into seed-data partition"
-python3 "$ROOT/scripts/inject_baked_incus.py" "$RAW" --incus "$SRC/mkosi.output/incus.raw"
+BAKE_ARGS=(--incus "$SRC/mkosi.output/incus.raw")
+if [ -f "$SRC/mkosi.output/gpu-support.raw" ]; then
+  BAKE_ARGS+=(--gpu-support "$SRC/mkosi.output/gpu-support.raw")
+fi
+echo "== baking signed application sysexts into seed-data partition"
+python3 "$ROOT/scripts/inject_baked_incus.py" "$RAW" "${BAKE_ARGS[@]}"
 
 IMG_NAME="incusos-wifi-${OS_VERSION}"
 if [ "$TEST_IMAGE" = 1 ]; then
@@ -256,7 +264,7 @@ cp "$RAW" "$RAW_OUT"
 python3 "$ROOT/scripts/gpt.py" raw2iso "$RAW_OUT" "$ISO_OUT" >"$LOGS/raw2iso.log"
 sha256sum "$RAW_OUT" "$ISO_OUT" >"$OUT/images/${IMG_NAME}.sha256"
 
-for f in incus.raw debug.raw base.manifest; do
+for f in incus.raw debug.raw gpu-support.raw base.manifest gpu-support.manifest; do
   if [ -f "$SRC/mkosi.output/$f" ]; then
     cp "$SRC/mkosi.output/$f" "$OUT/artifacts/${IMG_NAME}-$f"
   fi

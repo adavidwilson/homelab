@@ -31,7 +31,7 @@ The deSEC token, repository, and management credentials are not in the image.
 
 The custom image uses a personal Secure Boot/update signing chain, so upstream
 update artifacts cannot validate. The build therefore bakes the signed
-`incus.raw` application sysext into the seed-data partition (behind the seed tar
+`incus.raw` and `gpu-support.raw` application sysexts into the seed-data partition (behind the seed tar
 area). `incus-osd` installs it before the first update check. This avoids any
 dependency on a temporary update server during install.
 

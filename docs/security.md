@@ -76,7 +76,7 @@ needs manual hardware provisioning.
    contains them until overwritten/destroyed.
 2. **Two-USB flow** (`scripts/make_site.py --separate-seed`): public base
    image (empty seed tar area, no secrets; contains only the baked signed Incus
-   application header/artifact) plus a small FAT image labelled
+   and gpu-support app header/artifacts) plus a small FAT image labelled
    `SEED_DATA` holding `install.yaml`, `network.yaml`, `wifi.yaml`,
    `services.yaml`, etc. Keep the SEED_DATA USB separately; remove it after
    install (IncusOS copies the files to the target seed partition during

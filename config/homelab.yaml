@@ -16,7 +16,9 @@ guests:
     type: container
     cpu: '1'
     memory: 512MiB
-    disk: 4GiB
+    # Full signed mirror (OS updates + incus/gpu-support + raw image) is ~2.2 GiB;
+    # 4 GiB left no room for ansible's temp copy of a single large file.
+    disk: 8GiB
     role: update_server
     deploy_test: true
   caddy:

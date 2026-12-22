@@ -39,12 +39,14 @@ Pinned upstream: [`lxc/incus-os`](https://github.com/lxc/incus-os) commit
    seed partition after install. `install.yaml` drives unattended install
    (`force_reboot`, target selectors, security degraded flags). After install,
    `CleanupPostInstall` deletes `install.*` and merges external seed files.
-6. **Baked primary application.** The custom build bakes only the signed
-   `incus.raw` sysext into the seed-data partition behind the 16 MiB seed tar
-   area (header at 16 MiB, blob at 64 MiB). On first boot `incus-osd` installs
-   and verifies it before the startup update check, so Incus API availability
-   does not depend on an external update server. No bootstrap service, repo
-   snapshot, or secret is baked into the image.
+6. **Baked applications.** The custom build bakes the signed `incus.raw`
+   sysext and the signed `gpu-support.raw` sysext into the seed-data partition
+   behind the 16 MiB seed tar area (length-prefixed JSON header at 16 MiB;
+   artifacts stored back to back from 64 MiB with SHA-256 digests). On first
+   boot `incus-osd` installs and verifies both before the startup update check,
+   so Incus API availability and the GPU support extension (Intel/AMD GPU
+   firmware and kernel modules) do not depend on an external update server. No
+   bootstrap service, repo snapshot, or secret is baked into the image.
 7. **Networking during install and later boots.** Install runs from the live
    image (no network needed when the seed is local). On installed boots,
    `ApplyNetworkConfiguration` validates the stored config, generates networkd
@@ -86,7 +88,7 @@ All changes live in `patches/` (applied to the pinned upstream tree by
 | `incus-osd/api/system_network.go` | `Wireless *SystemNetworkWireless` on `SystemNetworkInterface`; `SystemNetworkWirelessState` on interface state (interface device, state, SSID, connected). |
 | `incus-osd/api/seed/wifi.go` (new) | `Wifi`/`WifiInterface` seed schema (`name`, `hwaddr`, `ssid`, `passphrase`, `hidden`). |
 | `incus-osd/internal/network/wireless.go` (new) | iwd profile naming/escaping/writes in `/var/lib/iwd` (0600); iwd start/restart; MAC↔kernel device resolution; `hwaddr: auto`; `iwctl station` status parsing; association wait (`WirelessStartupTimeout`/`WirelessApplyTimeout` = 90 s); `wirelessDeviceByMAC`, `HasWireless`. |
-| `incus-osd/internal/network/networkd.go` | Wireless interfaces skip bridge/veth creation, MAC-based renames and link/netdev files; generated `.network` matches `PermanentMACAddress` (iwd/networkd split); `resolveMACs` resolves `auto`; startup tolerates missing association/network with warnings and continues; DNS/NTP checks skipped with a warning when wireless isn't ready; state reporting uses the kernel wireless device and live iwd state; validation rejects bonds/VLANs using wireless interfaces; old-config diff never deletes the physical wireless device. |
+| `incus-osd/internal/network/networkd.go` | Wireless interfaces skip bridge/veth creation, MAC-based renames and link/netdev files; generated `.network` matches the interface MAC (`MACAddress=` for wireless, `PermanentMACAddress=` for wired; iwd/networkd split); `resolveMACs` resolves `auto`; startup tolerates missing association/network with warnings and continues; DNS/NTP checks skipped with a warning when wireless isn't ready; state reporting uses the kernel wireless device and live iwd state; validation rejects bonds/VLANs using wireless interfaces; old-config diff never deletes the physical wireless device. |
 | `incus-osd/internal/network/networkd_validate.go` | Validation for wireless interfaces (SSID ≤ 32 bytes, passphrase 8–63 chars, no bridge/ethernet options, no bond/VLAN membership). |
 | `incus-osd/internal/network/network_templates.go`, `templates/network-common.txt` | Template variable for `Type: wireless` matched by MAC. |
 | `incus-osd/internal/network/wireless_test.go` (new) | Unit tests for profile encoding/escaping, generated network file, validation/exclusions, `HasWireless`. |
@@ -108,8 +110,8 @@ All changes live in `patches/` (applied to the pinned upstream tree by
 
 | File | Change |
 |---|---|
-| `app-build/build-applications.py` | `INCUSOS_IMAGES` env allowlist limits which app images/artifacts are built (default upstream behaviour when unset). |
-| `mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.{conf,sh}` (deleted) | Skip NVIDIA open kernel-module build (Intel-only target, no NVIDIA hardware; also gpu-support image not built by default). |
+| `app-build/build-applications.py` | `INCUSOS_IMAGES` env allowlist limits which app images/artifacts are built (default upstream behaviour when unset). `INCUSOS_SKIP_APPS` drops individual applications from the selected images (used to skip `nvidia-driver` and `nvidia-open-gpu-kernel-modules` in the gpu-support image). |
+| `mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.{conf,sh}` (deleted) | Skip the NVIDIA open kernel-module build (Intel-only target, no NVIDIA hardware). The gpu-support image is still built by default; its base-gpu-modules copy contains the in-kernel i915/xe/amdgpu/nouveau/ivpu modules, without `updates/nvidia`. |
 | `mkosi.images/base/mkosi.postinst.d/30-install-doc.sh` | Skip copying Sphinx output when `doc/html` was not built. |
 | `scripts/inject-secure-boot-vars.sh` | Drop root requirement; require `mcopy` instead (rootless mtools works). |
 
@@ -118,8 +120,8 @@ All changes live in `patches/` (applied to the pinned upstream tree by
 | File | Change |
 |---|---|
 | `incus-osd/cmd/incus-osd/main.go` | Call `applications.EnsureBakedApplications` before `RefreshExtensions` and the startup update check. |
-| `incus-osd/internal/applications/baked.go` (new) | Copy the baked `incus.raw` sysext from seed-data, verify it, install it under the running release and link it into system extensions. |
-| `incus-osd/internal/seed/baked.go` (new) | Read the length-prefixed JSON header at seed offset 16 MiB and copy the artifact at 64 MiB with SHA-256 verification. |
+| `incus-osd/internal/applications/baked.go` (new) | Copy the baked `incus.raw` and `gpu-support.raw` sysexts from seed-data, verify them, install each under the running release and link it into system extensions. An artifact absent from the baked header is skipped. |
+| `incus-osd/internal/seed/baked.go` (new) | Read the length-prefixed JSON header at seed offset 16 MiB and copy the artifacts (offset/size per file, stored back to back from 64 MiB) with SHA-256 verification. |
 | `incus-osd/internal/nftables/nft.go` | Allow the management guest (`iifname homelab0 ip saddr 10.10.0.2 tcp dport 8443 accept`) before the API drop rule. |
 | `mkosi.repart/01-seed-data.conf` | Enlarge the seed-data partition from 100 MiB to 2 GiB for the baked artifact. |
 
@@ -130,8 +132,8 @@ copied into **test builds** by `scripts/build.sh --test`; production images do
 not contain it (validated by manifest/probe absence checks). `test/overlay`
 itself is versioned in this repository, not as an upstream patch.
 
-`scripts/inject_baked_incus.py` writes the baked-app header and `incus.raw` into
-the image's seed-data partition on every build.
+`scripts/inject_baked_incus.py` writes the baked-app header plus `incus.raw`
+and `gpu-support.raw` into the image's seed-data partition on every build.
 
 ## Service provisioning layer
 
@@ -154,6 +156,6 @@ verification and mTLS API are preserved. The new code paths are (a) iwd
 profiles and network config in the encrypted state, (b) untrusted seed
 credentials merged then scrubbed, (c) an added nftables default-deny for the
 management port on all non-tailnet/non-loopback interfaces. The main
-redactions from upstream are the skipped NVIDIA/other app images and the
-Sphinx docs in the image (no security effect), plus the QEMU test-only overlay
-in test builds.
+redactions from upstream are the skipped NVIDIA kernel-module/userland build
+and other app images, the omitted Sphinx docs in the image (no security
+effect), and the QEMU test-only overlay in test builds.

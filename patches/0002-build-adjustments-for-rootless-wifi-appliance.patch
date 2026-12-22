@@ -1,8 +1,8 @@
 diff --git a/app-build/build-applications.py b/app-build/build-applications.py
-index 3d5c085..8090494 100755
+index 3d5c0858..8ed6907d 100755
 --- a/app-build/build-applications.py
 +++ b/app-build/build-applications.py
-@@ -61,6 +61,13 @@ images = [
+@@ -61,6 +61,18 @@ images = [
      ]
  ]
  
@@ -11,12 +11,17 @@ index 3d5c085..8090494 100755
 +allowlist = os.environ.get("INCUSOS_IMAGES", "").split()
 +if allowlist:
 +    images = [entry for entry in images if entry[0] in allowlist]
-+needed_apps = {app for _, apps in images for app in apps}
++
++# INCUSOS_SKIP_APPS optionally drops individual applications from the selected
++# images, e.g. INCUSOS_SKIP_APPS="nvidia-driver nvidia-open-gpu-kernel-modules"
++# so the Intel/AMD gpu-support sysext doesn't carry proprietary NVIDIA userland.
++skip_apps = set(os.environ.get("INCUSOS_SKIP_APPS", "").split())
++needed_apps = {app for _, apps in images for app in apps} - skip_apps
 +
  def build(artifact):
      version = applications[artifact]["version"]
      repo = applications[artifact]["repo"]
-@@ -349,6 +356,9 @@ def download_extract_github_asset(asset_url, directory):
+@@ -349,6 +361,9 @@ def download_extract_github_asset(asset_url, directory):
  
  if __name__ == "__main__":
      for app in applications:
@@ -26,19 +31,27 @@ index 3d5c085..8090494 100755
          skip = False
          for requirement in applications[app].get("requires", []):
              if not os.path.exists(requirement):
-@@ -368,6 +378,9 @@ if __name__ == "__main__":
+@@ -368,10 +383,15 @@ if __name__ == "__main__":
      shutil.rmtree("licenses", ignore_errors=True)
  
      for image, apps in images:
+-        for app in apps:
 +        if allowlist and image not in allowlist:
 +            continue
 +
-         for app in apps:
++        image_apps = [app for app in apps if app not in skip_apps]
++
++        for app in image_apps:
              print("Installing " + app + " for image " + image)
              install(image, app)
+             install_licenses(image, app)
+ 
+         print("Creating manifest for " + image)
+-        create_image_manifest(image, apps)
++        create_image_manifest(image, image_apps)
 diff --git a/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.conf b/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.conf
 deleted file mode 100644
-index 87b690c..0000000
+index 87b690c3..00000000
 --- a/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.conf
 +++ /dev/null
 @@ -1,6 +0,0 @@
@@ -50,7 +63,7 @@ index 87b690c..0000000
 -BuildScripts=mkosi.conf.d/01-kernel-nvidia.sh
 diff --git a/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.sh b/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.sh
 deleted file mode 100755
-index d942ee0..0000000
+index d942ee06..00000000
 --- a/mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.sh
 +++ /dev/null
 @@ -1,28 +0,0 @@
@@ -83,7 +96,7 @@ index d942ee0..0000000
 -
 -rm -rf /tmp/nvidia-modules
 diff --git a/mkosi.images/base/mkosi.postinst.d/30-install-doc.sh b/mkosi.images/base/mkosi.postinst.d/30-install-doc.sh
-index a746c76..49d2907 100755
+index a746c76e..49d29078 100755
 --- a/mkosi.images/base/mkosi.postinst.d/30-install-doc.sh
 +++ b/mkosi.images/base/mkosi.postinst.d/30-install-doc.sh
 @@ -2,6 +2,9 @@
@@ -100,7 +113,7 @@ index a746c76..49d2907 100755
 +  rm -rf "${BUILDROOT}/usr/share/incus-os/doc/404" "${BUILDROOT}/usr/share/incus-os/doc/_sources" "${BUILDROOT}/usr/share/incus-os/doc/.buildinfo"
 +fi
 diff --git a/scripts/inject-secure-boot-vars.sh b/scripts/inject-secure-boot-vars.sh
-index 70b2bec..ca8dfd1 100755
+index 70b2becd..ca8dfd13 100755
 --- a/scripts/inject-secure-boot-vars.sh
 +++ b/scripts/inject-secure-boot-vars.sh
 @@ -15,8 +15,8 @@ if [ ! -d incus-osd/certs/files/ ]; then

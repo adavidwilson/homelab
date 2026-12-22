@@ -22,11 +22,16 @@
   `lo`, `_tailscale0`, and the management guest exception on `homelab0`
   (`10.10.0.2`); DHCP replies are accepted; wireless per-interface rules accept
   UDP 41641 and drop LAN traffic.
-* **Baked primary application**: the signed `incus.raw` sysext is baked into
-  the seed-data partition behind the seed tar area; `incus-osd` installs and
-  verifies it before the startup update check, so first boot does not require
-  an update server. No bootstrap service, repository snapshot, or secret is
-  baked into the image.
+* **Baked applications**: the signed `incus.raw` and `gpu-support.raw` sysexts
+  are baked into the seed-data partition behind the seed tar area; `incus-osd`
+  installs and verifies both before the startup update check, so first boot
+  does not require an update server. The `gpu-support` sysext carries
+  `linux-firmware-gpu` (i915/xe/amdgpu/nvidia/intel-vpu firmware) plus the
+  base image's GPU kernel modules (i915, xe, amdgpu, nouveau, ivpu). The
+  proprietary NVIDIA userland and `nvidia-open-gpu-kernel-modules` are skipped
+  at build time (`INCUSOS_SKIP_APPS`), as is the NVIDIA kernel-module build.
+  No bootstrap service, repository snapshot, or secret is baked into the
+  image.
 * **Build tooling (rootless)**: clean-checkout reproducible `scripts/build.sh`,
   rootless helper `.deb` builder, pure-Python GPT raw/ISO conversion, seed
   injection, baked-app injection (`scripts/inject_baked_incus.py`), site image
@@ -48,8 +53,13 @@
   service guests, stages the Caddy image and update mirror, and hands OpenTofu
   state to the management guest's reconciliation timer.
 * **Testing**: host unit tests, `scripts/validate_project.sh`, QEMU E2E
-  `scripts/test_e2e.py` with a test-only in-guest probe/AP simulator, and
-  `scripts/test_bootstrap_e2e.py` for the full operator bootstrap.
+  `scripts/test_e2e.py` with a test-only in-guest probe/AP simulator,
+  `scripts/test_bootstrap_e2e.py` for the operator bootstrap, and its
+  `--update-v1/--update-v2` mode for A/B OS updates, the version-matched
+  `gpu-support` update, and rollback to the backup slot — served by the
+  appliance's own `update-server` guest (no helper server on the builder).
+* **Publisher**: `scripts/publish_update.py` includes the `gpu-support`
+  manifest/artifact alongside `incus`/`debug` and the full OS update set.
 
 ## What was successfully tested
 
@@ -94,25 +104,86 @@
   consuming an auth key; the ephemeral second-client node was later removed
   when its namespace processes were cleaned up by a session reset.
 
+## Rebuild and follow-up verification (2026-12-22)
+
+After the private-DNS/tailnet commit, the artifacts were rebuilt and three
+gaps were closed:
+
+* `scripts/validate_project.sh`: **29/29 passed** on production image
+  `202612221200` (adds baked `gpu-support.raw` header/offset bounds checks,
+  baked-application list assertion, and `INCUSOS_SKIP_APPS` assertion).
+  Production image `202612221200` built in 268 s (base, incus, debug,
+  gpu-support) with both sysexts baked; signed mirror published to
+  `out/update-mirror` (2.2 GiB) and the real site image built with the
+  two-USB flow (`out/deploy/atlas.{iso,img}` + `atlas-seed.img` +
+  `atlas.seed.tar`) using the real Wi-Fi/Tailscale secrets (`site.env` keeps
+  `CADDY_ACME_MODE=staging` as requested).
+* **Bootstrap + A/B update + gpu-support + rollback E2E**
+  (`scripts/test_bootstrap_e2e.py --update-v1 202612221500 --update-v2
+  202612221600 --update-mirror out/test-update-mirror`, test images
+  `202612221500-test` (V1) and `202612221600-test` (V2)): **PASS** — core
+  operator bootstrap verified (guests running, mgmt direct Incus API,
+  update-server HTTP, Caddy/deSEC, reconciliation healthy, health checks), then
+  the signed test mirror was staged into the appliance's **own `update-server`
+  guest** (18 files, 2.26 GB, 15.1 s). The host fetched
+  `http://10.10.0.3:8080/os/index.sjson` (`update_boot1_mirror_reachable`) and
+  the in-guest probe drove 4 boots, **97 RESULT lines, 0 failures**
+  (update/rollback sequence 250.0 s after staging; total run 652.6 s):
+  1. V1 triggered an API update check against its own update-server guest
+     (`auto_reboot: false`, `skip_startup_check: true`): `os_status=needs_reboot`,
+     `needs_reboot=true`, `os_version_next=V2`, alternate UKI V2 present;
+     `incus` and `gpu-support` V2 were downloaded from the guest mirror
+     (`available_versions` includes V2) while the running gpu-support stays V1.
+  2. V2 booted: `os_version=V2`, alternate V1, `up_to_date`; gpu-support V2
+     active (firmware + i915 kernel modules merged into `/usr`).
+  3. Rollback: with the V2 UKI removed from `/boot/EFI/Linux`, V1 booted from
+     the backup slot (`Booted from backup`), gpu-support reverted to V1, the
+     triggered check reported `update_pending`, logged `identified as
+     problematic, skipping update`, and did not re-stage V2.
+  4. Returning to newest booted V2 again (`up_to_date`, gpu-support V2) and
+     powered off.
+* **Builder-side helper server removed**: the former `scripts/test_update_e2e.py`
+  (temporary Python HTTP mirror on `127.0.0.1:8123`) and the `test-update` seed
+  mode are gone; the update/rollback test now runs on top of the bootstrap E2E
+  with the mirror served by the update-server guest.
+* **QEMU E2E on the rebuilt test image `202612221600-test`**: wired
+  **PASS 19/19** (2 boots, 173.6 s) and Wi-Fi **PASS 43/43** (2 boots,
+  284.6 s) with both `incus.raw` and `gpu-support.raw` baked in.
+* **Notes found while testing**: IncusOS always auto-reboots when the
+  blocking startup update check applies an OS update (so the probe triggers
+  the check via `POST /1.0/system/update/:check` instead);
+  `POST /1.0/system/:reboot {"next_boot_version":"oldest"}` wrote
+  `LoaderEntryOneShot=IncusOS_<V1>.efi@main` via `bootctl set-oneshot`, but
+  systemd-boot 263 under OVMF still booted the newest UKI — the probe therefore
+  triggers the backup slot by removing the newer UKI; verify the API/boot-menu
+  selection on real hardware.
+* **Doc fixes**: stale `PermanentMACAddress` troubleshooting text changed to
+  `MACAddress`; README status refreshed; docs updated for gpu-support, the
+  publisher, the update/rollback test and the corrected rollback description
+  (rollback is manual: boot menu or API slot selection; there is no automatic
+  boot-count rollback with UKI profiles).
+
 ## What remains untested / needs manual work
 
 * **Physical N100 hardware**: actual Wi-Fi chipset/firmware, firmware Secure
   Boot Setup Mode/custom key enrollment, physical TPM 2.0/Intel PTT sealing,
-  USB boot, performance/power. QEMU with mac80211_hwsim is a simulation.
+  USB boot, performance/power, and Quick Sync/i915 with real hardware. QEMU
+  with mac80211_hwsim is a simulation.
 * **WPA3-SAE E2E**: supported in code and test AP (`TEST_AP_SAE=1`), not
-  executed in this iteration; verify on the N100.
-* **Production/Site image rebuild**: the production image
-  `incusos-wifi-202612211800.{img,iso}` predates the DNS guest, Caddy
-  `tls_resolvers`, Hermes VNC, `_tailscale0` and SNAT firewall changes; rebuild
-  production/site artifacts before real hardware deployment. Latest test image
-  is `incusos-wifi-202612220030-test`.
-* **Latest image full Hermes deployment**: `full-deploy8` exercised the full
-  path on `202612212100-test`; `202612220030-test` passed the fast bootstrap
-  E2E only (the changes are firewall-name/firewall-rule changes).
-* **Full OS A/B update/rollback**: publisher supports full OS artifacts, but
-  only app installation and manifest verification were exercised.
-* **Real site image**: depends on real Wi-Fi/Tailscale/deSEC credentials and
-  `site.env`; existing local outputs are test artifacts.
+  executed; verify on the N100.
+* **Real site image on hardware**: built (`out/deploy/atlas.*`, real Wi-Fi/
+  Tailscale secrets, ACME staging); not booted on the N100. Switch
+  `site.env` to `production` ACME and rebuild before relying on public certs.
+* **Update policy on hardware / full OS A/B with auto_reboot**: the E2E test
+  staged and activated an OS update explicitly; the maintenance-window +
+  auto_reboot path and a full OS A/B rollback triggered by an unbootable new
+  slot (panic) were not exercised. `next_boot_version: oldest` selection
+  needs verification on the N100 firmware.
+* **Latest-image full Hermes deployment**: `full-deploy8` exercised the full
+  path on `202612212100-test`; the final 20261222 test images passed validate,
+  core bootstrap, update/rollback and wired/wifi E2E, but the full Hermes
+  deployment was not rerun on them (the changes are build/publisher/
+  gpu-support, test probe/harness and docs, not the service layer).
 * **Guest backups**: host A/B rollback does not cover guest disks; independent
   backup jobs are future work.
 
@@ -128,11 +199,13 @@
 
 ## Required manual steps
 
-1. Provide real credentials (`secrets/wifi-ssid`, `secrets/wifi-password`,
-   `secrets/tailscale-authkey`, `secrets/desec-token`), `site.env`, and the
-   signed update mirror.
-2. Build production and Caddy images, publish the update mirror, and build the
-   site image with `scripts/make_site.py --mode real ...`.
+1. Real credentials are in place (`secrets/wifi-ssid`, `secrets/wifi-password`,
+   `secrets/tailscale-authkey` — fresh key; `secrets/desec-token`). Switch
+   `site.env` to production ACME and rebuild the site image when ready for
+   public certificates.
+2. Artifacts are built for image `202612221200`: production image, signed
+   update mirror (`out/update-mirror`) and site image
+   (`out/deploy/atlas.{iso,img}` + `atlas-seed.img`).
 3. Firmware: UEFI boot, TPM 2.0/PTT, Secure Boot Setup Mode/custom keys (or
    degraded seed), USB boot selection.
 4. Boot USB, wait for install, retrieve the LUKS recovery key, approve the

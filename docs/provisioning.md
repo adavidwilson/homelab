@@ -8,7 +8,7 @@ files in `secrets/` plus `site.env`:
 
 | Mode | Files | Purpose |
 |---|---|---|
-| `base` | `install.yaml`, `applications.yaml`, `incus.yaml`, `update.yaml` | Public, credential-free seed (base image seed tar area is empty; the baked Incus app header is separate). |
+| `base` | `install.yaml`, `applications.yaml`, `incus.yaml`, `update.yaml` | Public, credential-free seed (base image seed tar area is empty; the baked Incus + gpu-support app header is separate). |
 | `test-wired` | above + `network.yaml` (virtio NIC MAC, DHCP), `kernel.yaml` (serial console), `probe.yaml`, `provider.yaml` | QEMU E2E wired baseline. |
 | `test-wifi` | above + `wifi.yaml` (SSID `incusos-test`/PSK `incusos-test-psk`), Wi-Fi `network.yaml` with `hwaddr: auto` and LAN-drop rules | QEMU E2E Wi-Fi with the in-image mac80211_hwsim/hostapd AP simulator. |
 | `test-tailnet` | `test-wifi` + real `services.yaml` Tailscale auth key + `real_tailnet_test: true` probe | QEMU real tailnet join test (`scripts/test_real_tailnet_e2e.py`); consumes the single-use auth key. |
@@ -59,8 +59,8 @@ python3 scripts/make_site.py --mode real --base-version <VER> \
 Creates:
 
 * `out/deploy/atlas.iso` / `atlas.img` — public base image with an **empty**
-  seed tar area (no credentials; it contains only the baked signed Incus app
-  header/artifact).
+  seed tar area (no credentials; it contains only the baked signed Incus and
+  gpu-support app header/artifacts).
 * `out/deploy/atlas-seed.img` — a 16 MiB FAT filesystem labelled `SEED_DATA`
   containing all rendered seed files.
 * `out/deploy/atlas.seed.tar` — the seed tar (kept for record; guard it).
@@ -97,8 +97,9 @@ seed USB after install.
    merges `wifi.yaml` into `network.yaml`, writes the iwd profile in
    `/var/lib/iwd`, starts iwd; networkd DHCPs on `wlan0`; the configured
    firewall is applied; credentials are scrubbed from the seed partition.
-   `incus-osd` installs the baked signed `incus.raw` sysext from the seed-data
-   partition and starts Incus without waiting for an external update server;
+   `incus-osd` installs the baked signed `incus.raw` and `gpu-support.raw`
+   sysexts from the seed-data partition and starts Incus (and the GPU support
+   extension) without waiting for an external update server;
    `apply_defaults` creates storage pool `local`, default network `incusbr0`,
    and trusts the admin client certificate from `incus.yaml`; if
    `services.yaml` enables Tailscale, `tailscaled` joins the tailnet with the

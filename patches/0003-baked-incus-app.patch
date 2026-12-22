@@ -19,10 +19,10 @@ index e8f15871..17beba57 100644
  	if err != nil {
 diff --git a/incus-osd/internal/applications/baked.go b/incus-osd/internal/applications/baked.go
 new file mode 100644
-index 00000000..13bcdb95
+index 00000000..5137098a
 --- /dev/null
 +++ b/incus-osd/internal/applications/baked.go
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,141 @@
 +package applications
 +
 +import (
@@ -31,26 +31,73 @@ index 00000000..13bcdb95
 +	"os"
 +	"path/filepath"
 +
++	"github.com/lxc/incus-os/incus-osd/api"
 +	"github.com/lxc/incus-os/incus-osd/internal/seed"
 +	"github.com/lxc/incus-os/incus-osd/internal/state"
 +	"github.com/lxc/incus-os/incus-osd/internal/systemd"
 +)
 +
++// bakedApplications lists the application sysext images that can be installed
++// directly from the installation media seed-data partition (after the seed tar
++// area). An artifact that isn't present in the seed is skipped.
++var bakedApplications = []string{"incus", "gpu-support"}
++
 +// EnsureBakedApplications installs application sysext images that were baked
 +// into the installation media seed-data partition (after the seed tar area).
 +// This removes the first-boot dependency on an external update server for the
-+// primary application. It is idempotent: an already installed matching baked
-+// application is left untouched.
++// primary application and the GPU support extension. It is idempotent: an
++// already installed matching baked application is left untouched.
 +func EnsureBakedApplications(ctx context.Context, s *state.State) error {
 +	release := s.OS.RunningRelease
++
++	for _, name := range bakedApplications {
++		err := ensureBakedApplication(ctx, s, name, release)
++		if err != nil {
++			return err
++		}
++	}
++
++	return nil
++}
++
++func bakedApplicationState(s *state.State, name string) *api.ApplicationState {
++	switch name {
++	case "incus":
++		return &s.Applications.Incus.State.ApplicationState
++	case "gpu-support":
++		return &s.Applications.GPUSupport.State
++	default:
++		return nil
++	}
++}
++
++func ensureBakedApplication(ctx context.Context, s *state.State, name string, release string) error {
++	appState := bakedApplicationState(s, name)
++	if appState == nil {
++		return nil
++	}
++
++	artifact := name + ".raw"
++
++	// Skip applications whose artifact isn't present in the baked header (for
++	// example a build that only baked the primary application).
++	_, err := seed.GetBakedArtifact(artifact)
++	if err != nil {
++		if errors.Is(err, seed.ErrNoBakedArtifacts) || name != "incus" {
++			return nil
++		}
++
++		return err
++	}
++
 +	dstDir := filepath.Join(systemd.LocalExtensionsPath, release)
-+	dst := filepath.Join(dstDir, "incus.raw")
++	dst := filepath.Join(dstDir, artifact)
 +
 +	needCopy := true
 +
-+	if s.Applications.Incus.State.Version == release {
-+		_, err := os.Stat(dst)
-+		if err == nil {
++	if appState.Version == release {
++		_, statErr := os.Stat(dst)
++		if statErr == nil {
 +			needCopy = false
 +		}
 +	}
@@ -64,7 +111,7 @@ index 00000000..13bcdb95
 +		tmp := dst + ".tmp"
 +		_ = os.Remove(tmp)
 +
-+		err = seed.CopyBakedArtifact("incus.raw", tmp)
++		err = seed.CopyBakedArtifact(artifact, tmp)
 +		if err != nil {
 +			if errors.Is(err, seed.ErrNoBakedArtifacts) {
 +				return nil
@@ -85,9 +132,9 @@ index 00000000..13bcdb95
 +			return err
 +		}
 +
-+		s.Applications.Incus.State.Version = release
-+		s.Applications.Incus.State.AvailableVersions = []string{release}
-+		s.Applications.Incus.State.Initialized = false
++		appState.Version = release
++		appState.AvailableVersions = []string{release}
++		appState.Initialized = false
 +
 +		err = s.Save()
 +		if err != nil {
@@ -96,12 +143,12 @@ index 00000000..13bcdb95
 +	}
 +
 +	// Ensure the systemd-sysext symlink points at the baked image.
-+	err := os.MkdirAll(systemd.SystemExtensionsPath, 0o700)
++	err = os.MkdirAll(systemd.SystemExtensionsPath, 0o700)
 +	if err != nil {
 +		return err
 +	}
 +
-+	link := filepath.Join(systemd.SystemExtensionsPath, "incus.raw")
++	link := filepath.Join(systemd.SystemExtensionsPath, artifact)
 +
 +	info, err := os.Lstat(link)
 +	if err == nil {
@@ -118,7 +165,7 @@ index 00000000..13bcdb95
 +	return os.Symlink(dst, link)
 +}
 diff --git a/incus-osd/internal/nftables/nft.go b/incus-osd/internal/nftables/nft.go
-index d1d400fc..6185f333 100644
+index 755e9ecf..4d1988ec 100644
 --- a/incus-osd/internal/nftables/nft.go
 +++ b/incus-osd/internal/nftables/nft.go
 @@ -246,6 +246,13 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)

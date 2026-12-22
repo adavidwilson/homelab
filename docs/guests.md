@@ -26,7 +26,7 @@ sets `security.nesting=false`; no guest uses `security.privileged` or nesting.
 
 Caddy is an unprivileged LXC container running the pinned custom Caddy native
 binary as a systemd system service (`/usr/local/bin/caddy`, user `caddy`,
-`CAP_NET_BIND_SERVICE` for port 443). Debian's packaged Caddy does not include
+`CAP_NET_BIND_SERVICE` for ports 80 and 443). Debian's packaged Caddy does not include
 the `caddy-dns/desec` module required for DNS-01, so the builder uses rootless
 Podman/`xcaddy` (`applications/caddy/Containerfile`) to compile the binary and
 exports it as `out/artifacts/caddy` (`sha256` + version metadata). The bootstrap
@@ -54,8 +54,9 @@ wlan0 -> Wi-Fi AP
   subnet-router SNAT is on by default, so guests see source `10.10.0.1`; the
   guest firewalls allow both `10.10.0.1` and `100.64.0.0/10`.
 * Each guest gets an `nftables` input firewall generated from the catalog:
-  * Caddy accepts TCP 443 from the tailnet (`100.64.0.0/10`) and host SNAT
-    (`10.10.0.1/32`).
+  * Caddy accepts TCP 80 and 443 from the tailnet (`100.64.0.0/10`) and host
+    SNAT (`10.10.0.1/32`); port 80 only answers with a permanent redirect to
+    `https://` and never serves application content.
   * The DNS guest accepts UDP/TCP 53 from the tailnet, host SNAT, and the
     management guest; it answers only the private `lab.<domain>` zone.
   * The update server accepts TCP 8080 from the host (`10.10.0.1`) and the
@@ -82,9 +83,10 @@ testing, but service guests are intentionally placed on `homelab0`.
   `2.11.9` and `github.com/caddy-dns/desec@v1.1.1`; `scripts/build_caddy.sh`
   exports `out/artifacts/caddy`, `caddy.sha256` and `caddy.version` for the
   bootstrap to stage and checksum-verify.
-* `Caddyfile.j2` renders a wildcard route for `LAB_DOMAIN` plus one host route
-  per entry in `http_services`; static responses and reverse proxies are
-  configured from the catalog.
+* `Caddyfile.j2` renders an explicit `http://LAB_DOMAIN, http://*.LAB_DOMAIN`
+  site that permanently redirects to `https://{host}{uri}`, plus a wildcard
+  HTTPS route for `LAB_DOMAIN` and one host route per entry in `http_services`;
+  static responses and reverse proxies are configured from the catalog.
 * The deSEC token is stored mode `0600` root-owned in
   `/etc/caddy/desec.env` on the Caddy guest and mode `0600` on the management
   guest (`/srv/homelab/secrets/desec-token`). It is never committed or baked

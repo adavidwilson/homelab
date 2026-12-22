@@ -13,6 +13,7 @@ import tarfile
 from pathlib import Path
 
 INCLUDE = [
+    ".gitignore",
     "README.md",
     "Makefile",
     "versions.lock",

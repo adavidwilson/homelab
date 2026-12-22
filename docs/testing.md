@@ -340,7 +340,8 @@ against a test image. Default (core) mode:
 * verifies the expected guests are running, the management guest can reach the
   host Incus API directly through `homelab0` with its own certificate, the
   bootstrap completion marker exists, the reconciliation timer is active, the
-  update-server serves HTTP, Caddy is active/listening with the deSEC module
+  update-server serves HTTP, Caddy is active/listening on 80/443 with a working
+  HTTP-to-HTTPS redirect and the deSEC module
   and can reach the test-app backend while the management guest is blocked,
   reconciliation outputs a healthy status, and `health_checks.py` passes;
 * copies `out/evidence/bootstrap-e2e-{summary.json,log,serial.log}` and powers

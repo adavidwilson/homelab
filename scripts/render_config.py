@@ -45,6 +45,18 @@ def firewall_rules_for(name, guest, cfg):
         rules += [
             {
                 "proto": "tcp",
+                "port": 80,
+                "source": "100.64.0.0/10",
+                "comment": "tailnet HTTP to HTTPS redirect",
+            },
+            {
+                "proto": "tcp",
+                "port": 80,
+                "source": "10.10.0.1/32",
+                "comment": "tailnet via host SNAT HTTP redirect",
+            },
+            {
+                "proto": "tcp",
                 "port": 443,
                 "source": "100.64.0.0/10",
                 "comment": "tailnet ingress only",

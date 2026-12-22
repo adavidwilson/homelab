@@ -118,16 +118,19 @@
     state: started
     daemon_reload: true
 
-- name: Wait for Caddy HTTPS listener and verify plain HTTP is not listening
+- name: Apply pending Caddy restarts before checking listeners
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for Caddy HTTPS and HTTP redirect listeners
   ansible.builtin.shell: |
     set -euo pipefail
     for i in $(seq 1 60); do
-      if ss -ltn | grep -q ':443 '; then break; fi
+      if ss -ltn | grep -q ':443 ' && ss -ltn | grep -Eq '[:.]80[[:space:]]'; then break; fi
       sleep 2
     done
     ss -ltn | grep -q ':443 '
-    if ss -ltn | grep -Eq '[:.]80[[:space:]]'; then
-      echo "unexpected plain HTTP listener on port 80" >&2
+    if ! ss -ltn | grep -Eq '[:.]80[[:space:]]'; then
+      echo "missing HTTP to HTTPS redirect listener on port 80" >&2
       exit 1
     fi
   args:

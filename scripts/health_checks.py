@@ -150,8 +150,31 @@ def main():
         result["caddy_https_listener"] = (
             "pass" if rc == 0 and ":443 " in out else "fail"
         )
-        result["caddy_plain_http_absent"] = (
-            "pass" if rc == 0 and ":80 " not in out else "fail"
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "caddy",
+                "--",
+                "curl",
+                "-sS",
+                "--max-time",
+                "5",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code} %{redirect_url}",
+                "-H",
+                f"Host: caddy.{lab_domain}",
+                "http://127.0.0.1/",
+            ]
+        )
+        target = f"https://caddy.{lab_domain}/"
+        result["caddy_http_redirect"] = (
+            "pass"
+            if rc == 0 and out.split()[:1] in (["301"], ["308"]) and out.split()[1:2] == [target]
+            else "fail"
         )
         rc, out, _ = sh(
             [

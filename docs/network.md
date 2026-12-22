@@ -36,7 +36,7 @@ the service layer creates a dedicated NAT bridge through OpenTofu:
   reconnects and host reboots.
 * Each guest receives an nftables input policy rendered by
   `scripts/render_config.py` and installed by the `base` Ansible role: Caddy
-  accepts 443 from the tailnet, backends accept their port from Caddy, Hermes
+  accepts 80/443 from the tailnet (80 redirects to HTTPS), backends accept their port from Caddy, Hermes
   accepts SSH/VNC from the tailnet and management, and all other guest ingress
   is dropped.
 * Guest-to-guest traffic uses the `homelab0` bridge; backend services rely on
@@ -155,7 +155,8 @@ subnet route in the tailnet admin console). Tailscale's subnet-router SNAT is
 enabled by default, so tailnet clients appear to guests with the host's
 `homelab0` address (`10.10.0.1`); guest firewalls allow both `10.10.0.1` and
 the original tailnet range (`100.64.0.0/10`). Tailnet clients reach Caddy at
-`10.10.0.10:443`; Caddy proxies to backend guests on `homelab0`. Backend guest
+`10.10.0.10:443` (plain HTTP on `:80` returns a permanent redirect to HTTPS);
+Caddy proxies to backend guests on `homelab0`. Backend guest
 firewalls accept only Caddy (`10.10.0.10`) for HTTP ports and management
 (`10.10.0.2`) or the tailnet (`100.64.0.0/10`, `10.10.0.1`) for Hermes
 SSH/VNC. The host API on 8443 is never exposed to the LAN.

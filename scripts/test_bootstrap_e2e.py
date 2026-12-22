@@ -628,6 +628,23 @@ def main() -> int:
                 "caddy",
             ],
             "caddy_listener": ["incus", "exec", "caddy", "--", "ss", "-ltn"],
+            "caddy_http_redirect": [
+                "incus",
+                "exec",
+                "caddy",
+                "--",
+                "curl",
+                "-sS",
+                "--max-time",
+                "5",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code} %{redirect_url}",
+                "-H",
+                f"Host: caddy.{lab_domain}",
+                "http://127.0.0.1/",
+            ],
             "caddy_desec_module": [
                 "incus",
                 "exec",
@@ -990,9 +1007,16 @@ def main() -> int:
         if (
             verify["caddy_listener"]["rc"] != 0
             or ":443 " not in verify["caddy_listener"]["out"]
-            or ":80 " in verify["caddy_listener"]["out"]
+            or ":80 " not in verify["caddy_listener"]["out"]
         ):
             raise RuntimeError("Caddy listener check failed")
+        if (
+            verify["caddy_http_redirect"]["rc"] != 0
+            or "301" not in verify["caddy_http_redirect"]["out"]
+            or f"https://caddy.{lab_domain}/"
+            not in verify["caddy_http_redirect"]["out"]
+        ):
+            raise RuntimeError("Caddy HTTP to HTTPS redirect check failed")
         if verify["caddy_desec_module"]["rc"] != 0:
             raise RuntimeError("Caddy deSEC DNS module check failed")
         if (

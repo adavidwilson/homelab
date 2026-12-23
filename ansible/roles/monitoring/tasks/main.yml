@@ -25,6 +25,7 @@
     - prometheus
     - grafana
     - loki
+    - alloy
 
 - name: Create monitoring directories
   ansible.builtin.file:
@@ -39,6 +40,8 @@
     - { path: /var/lib/prometheus, owner: prometheus, group: prometheus, mode: "0750" }
     - { path: /etc/loki, owner: root, group: root, mode: "0755" }
     - { path: /var/lib/loki, owner: loki, group: loki, mode: "0750" }
+    - { path: /etc/alloy, owner: root, group: root, mode: "0755" }
+    - { path: /var/lib/alloy, owner: alloy, group: alloy, mode: "0750" }
     - { path: /etc/grafana, owner: root, group: root, mode: "0755" }
     - { path: /etc/grafana/provisioning, owner: root, group: root, mode: "0755" }
     - { path: /etc/grafana/provisioning/datasources, owner: root, group: root, mode: "0755" }
@@ -51,6 +54,7 @@
     - { path: "/opt/prometheus-{{ prometheus_version }}", owner: root, group: root, mode: "0755" }
     - { path: "/opt/grafana-{{ grafana_version }}", owner: root, group: root, mode: "0755" }
     - { path: "/opt/loki-{{ loki_version }}", owner: root, group: root, mode: "0755" }
+    - { path: "/opt/alloy-{{ alloy_version }}", owner: root, group: root, mode: "0755" }
 
 - name: Download Prometheus release
   ansible.builtin.get_url:
@@ -88,6 +92,18 @@
   delay: 5
   until: loki_download is succeeded
 
+- name: Download Alloy release
+  ansible.builtin.get_url:
+    url: "https://github.com/grafana/alloy/releases/download/v{{ alloy_version }}/alloy-linux-amd64.zip"
+    dest: "/var/cache/homelab-monitoring/alloy-linux-amd64.zip"
+    checksum: "sha256:{{ alloy_sha256 }}"
+    mode: "0644"
+    timeout: 600
+  register: alloy_download
+  retries: 3
+  delay: 5
+  until: alloy_download is succeeded
+
 - name: Extract Prometheus
   ansible.builtin.unarchive:
     src: "/var/cache/homelab-monitoring/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
@@ -119,6 +135,19 @@
 - name: Make Loki binary executable
   ansible.builtin.file:
     path: "/opt/loki-{{ loki_version }}/loki-linux-amd64"
+    mode: "0755"
+
+- name: Extract Alloy
+  ansible.builtin.unarchive:
+    src: "/var/cache/homelab-monitoring/alloy-linux-amd64.zip"
+    dest: "/opt/alloy-{{ alloy_version }}"
+    remote_src: true
+    creates: "/opt/alloy-{{ alloy_version }}/alloy-linux-amd64"
+  register: alloy_extract
+
+- name: Make Alloy binary executable
+  ansible.builtin.file:
+    path: "/opt/alloy-{{ alloy_version }}/alloy-linux-amd64"
     mode: "0755"
 
 - name: Install Incus host certificate for Prometheus TLS verification
@@ -201,6 +230,31 @@
     name: loki
     enabled: true
     state: "{{ 'restarted' if (loki_unit.changed or loki_config.changed or loki_extract.changed) else 'started' }}"
+    daemon_reload: true
+
+- name: Install Alloy configuration
+  ansible.builtin.template:
+    src: alloy-config.alloy.j2
+    dest: /etc/alloy/config.alloy
+    owner: root
+    group: alloy
+    mode: "0640"
+  register: alloy_config
+
+- name: Install Alloy systemd unit
+  ansible.builtin.template:
+    src: alloy.service.j2
+    dest: /etc/systemd/system/alloy.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: alloy_unit
+
+- name: Enable and start Alloy
+  ansible.builtin.systemd_service:
+    name: alloy
+    enabled: true
+    state: "{{ 'restarted' if (alloy_unit.changed or alloy_config.changed or alloy_extract.changed) else 'started' }}"
     daemon_reload: true
 
 - name: Ensure Grafana admin password exists
@@ -303,7 +357,8 @@
       p=$(curl -fsS --max-time 2 http://127.0.0.1:9090/-/ready 2>/dev/null || true)
       l=$(curl -fsS --max-time 2 http://127.0.0.1:3100/ready 2>/dev/null || true)
       g=$(curl -fsS --max-time 2 http://127.0.0.1:3000/api/health 2>/dev/null || true)
-      if [ -n "$p" ] && [ "$l" = "ready" ] && echo "$g" | grep -q '"database": *"ok"'; then
+      a=$(curl -fsS --max-time 2 http://127.0.0.1:12345/-/ready 2>/dev/null || true)
+      if [ -n "$p" ] && [ "$l" = "ready" ] && echo "$g" | grep -q '"database": *"ok"' && [ -n "$a" ]; then
         exit 0
       fi
       sleep 1

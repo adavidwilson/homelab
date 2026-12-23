@@ -75,8 +75,9 @@ repo and run those helpers through `sudo`.
 - Host-side settings are outside the rollback helpers and must be applied
   and undone manually with the documented commands: setting
   `core.metrics_address=10.10.0.1:8444` and trusting the guest's metrics
-  certificate; Phase 2 also sets IncusOS `/os/1.0/system/logging` syslog
-  forwarding to the Alloy collector on `10.10.0.20:1514`.
+  certificate; the log phase also sets IncusOS `/os/1.0/system/logging`
+  syslog forwarding to the Alloy collector on `10.10.0.20:1514` (TCP,
+  RFC5424), which forwards into Loki with 14-day retention.
 - Before rolling back a change that had host-side monitoring settings
   applied, undo those host settings first; the rollback helper only manages
   repo/Tofu/guest state.

@@ -1,0 +1,23 @@
+[Unit]
+Description=Grafana Alloy syslog collector
+After=network-online.target loki.service
+Wants=network-online.target
+Requires=loki.service
+
+[Service]
+User=alloy
+Group=alloy
+ExecStart=/opt/alloy-{{ alloy_version }}/alloy-linux-amd64 run \
+  --storage.path=/var/lib/alloy \
+  --server.http.listen-addr=127.0.0.1:12345 \
+  --disable-reporting \
+  /etc/alloy/config.alloy
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadWritePaths=/var/lib/alloy
+
+[Install]
+WantedBy=multi-user.target

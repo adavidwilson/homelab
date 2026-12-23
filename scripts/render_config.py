@@ -132,14 +132,20 @@ def firewall_rules_for(name, guest, cfg):
             }
         )
     elif role == "monitoring":
-        rules.append(
+        rules += [
             {
                 "proto": "tcp",
                 "port": 3000,
                 "source": "10.10.0.10/32",
                 "comment": "Caddy Grafana proxy only",
-            }
-        )
+            },
+            {
+                "proto": "tcp",
+                "port": 1514,
+                "source": "10.10.0.1/32",
+                "comment": "IncusOS host syslog to Alloy",
+            },
+        ]
     elif role == "hermes":
         rules += [
             {
@@ -342,6 +348,8 @@ def main():
         "grafana_sha256": versions.get("grafana_sha256", ""),
         "loki_version": versions.get("loki_version", ""),
         "loki_sha256": versions.get("loki_sha256", ""),
+        "alloy_version": versions.get("alloy_version", ""),
+        "alloy_sha256": versions.get("alloy_sha256", ""),
         "hermes_ssh_public_key": hermes_pubkey,
         "homelab_network": "homelab0",
         "management_name": "mgmt",

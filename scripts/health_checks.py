@@ -76,7 +76,7 @@ def main():
 
     if states.get("monitoring") == "RUNNING":
         result["guest_monitoring"] = "pass"
-        for svc in ("prometheus", "grafana", "loki"):
+        for svc in ("prometheus", "grafana", "loki", "alloy"):
             rc, out, _ = sh(
                 ["incus", "exec", "-T", "monitoring", "--", "systemctl", "is-active", svc]
             )
@@ -115,6 +115,27 @@ def main():
             ]
         )
         result["loki_ready"] = "pass" if rc == 0 and out.strip() == "ready" else "fail"
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "http://127.0.0.1:12345/-/ready",
+            ]
+        )
+        result["alloy_ready"] = "pass" if rc == 0 and out.strip() != "" else "fail"
+        rc, out, _ = sh(
+            ["incus", "exec", "-T", "monitoring", "--", "ss", "-ltn"]
+        )
+        result["monitoring_syslog_listener"] = (
+            "pass" if rc == 0 and ":1514" in out else "fail"
+        )
         rc, out, _ = sh(
             [
                 "incus",
@@ -329,14 +350,45 @@ def main():
         except Exception:  # noqa: BLE001
             target_up = False
         result["prometheus_incus_target_up"] = "pass" if target_up else "fail"
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "--get",
+                "--data-urlencode",
+                'query={job="incusos-syslog"}',
+                "--data-urlencode",
+                "limit=1",
+                "http://127.0.0.1:3100/loki/api/v1/query_range",
+            ]
+        )
+        try:
+            lq = json.loads(out)
+            logs_present = (
+                lq.get("status") == "success"
+                and bool(lq.get("data", {}).get("result"))
+            )
+        except Exception:  # noqa: BLE001
+            logs_present = False
+        result["incusos_logs_in_loki"] = "pass" if logs_present else "fail"
     else:
         result["guest_monitoring"] = "fail"
         for check in (
             "monitoring_prometheus_service",
             "monitoring_grafana_service",
             "monitoring_loki_service",
+            "monitoring_alloy_service",
             "prometheus_ready",
             "loki_ready",
+            "alloy_ready",
+            "monitoring_syslog_listener",
             "grafana_ready",
             "grafana_login_required",
             "grafana_admin_password_generated",
@@ -348,6 +400,7 @@ def main():
             "monitoring_host_api_blocked",
             "incus_metrics_requires_cert",
             "prometheus_incus_target_up",
+            "incusos_logs_in_loki",
         ):
             result[check] = "fail"
 

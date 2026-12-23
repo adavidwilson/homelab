@@ -37,6 +37,20 @@
       changed_when: false
       register: mgmt_incus_list
 
+    - name: Pin Hermes VM SSH host key on management guest
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        ssh-keyscan -T 5 -t ed25519 10.10.0.40 > "$tmp"
+        grep -q . "$tmp"
+        install -m 0600 -o root -g root "$tmp" /var/lib/homelab/hermes_ssh_host_key.pub
+      args:
+        executable: /bin/bash
+      when: "'hermes' in groups.get('role_hermes', [])"
+      changed_when: false
+
     - name: Configure host Incus metrics listener
       ansible.builtin.shell: |
         set -euo pipefail

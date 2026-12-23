@@ -5,9 +5,12 @@ Prints a JSON object mapping check name to pass/fail. No secrets are read.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+HERMES_HOST_KEY_FILE = "/var/lib/homelab/hermes_ssh_host_key.pub"
 
 
 def sh(cmd, timeout=60):
@@ -60,6 +63,67 @@ def load_dns_records():
         return []
 
 
+def load_catalog_guests():
+    try:
+        import yaml
+
+        cfg = yaml.safe_load(Path("/srv/homelab/config/homelab.yaml").read_text())
+        guests = cfg.get("guests") or {}
+        if isinstance(guests, dict) and guests:
+            return [str(name) for name in guests]
+    except Exception:  # noqa: BLE001
+        pass
+    return ["mgmt", "update-server", "caddy", "dns", "test-app", "monitoring", "hermes"]
+
+
+def catalog_guest_checks(states, catalog=None):
+    names = load_catalog_guests() if catalog is None else catalog
+    return {
+        f"guest_{name}": "pass" if states.get(name) == "RUNNING" else "fail"
+        for name in names
+    }
+
+
+def fetch_hermes_host_key():
+    rc, out, _ = sh(
+        ["ssh-keyscan", "-T", "5", "-t", "ed25519", "10.10.0.40"], timeout=15
+    )
+    if rc != 0:
+        return None
+    for line in out.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and len(line.split()) >= 3:
+            return line
+    return None
+
+
+def verify_hermes_host_key(pin_path=HERMES_HOST_KEY_FILE):
+    current = fetch_hermes_host_key()
+    if not current:
+        return False
+    current_key = " ".join(current.split()[1:3])
+    try:
+        pinned_lines = Path(pin_path).read_text().splitlines()
+    except OSError:
+        pinned_lines = []
+    pinned_key = None
+    for line in pinned_lines:
+        parts = line.strip().split()
+        if len(parts) >= 3 and not line.strip().startswith("#"):
+            pinned_key = " ".join(parts[1:3])
+            break
+    if pinned_key is None:
+        try:
+            path = Path(pin_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(current + "\n")
+            os.chmod(path, 0o600)
+        except OSError:
+            return False
+        pinned_key = current_key
+    return pinned_key == current_key
+
+
 def main():
     result = {}
 
@@ -68,9 +132,7 @@ def main():
     lines = [l.split(",") for l in out.splitlines() if l]
     states = {row[0]: row[1] for row in lines if len(row) >= 2}
 
-    for name in ("mgmt", "update-server", "caddy", "dns", "test-app"):
-        if name in states:
-            result[f"guest_{name}"] = "pass" if states[name] == "RUNNING" else "fail"
+    result.update(catalog_guest_checks(states))
 
     lab_domain = load_lab_domain()
 
@@ -595,6 +657,9 @@ def main():
 
     if "hermes" in states:
         result["guest_hermes"] = "pass" if states["hermes"] == "RUNNING" else "fail"
+        result["hermes_ssh_host_key"] = (
+            "pass" if verify_hermes_host_key() else "fail"
+        )
         remote = (
             "printf 'ssh=%s\\n' \"$(systemctl is-active ssh || true)\"; "
             "printf 'vnc=%s\\n' \"$(systemctl is-active hermes-vnc || true)\"; "
@@ -612,9 +677,11 @@ def main():
                 "-o",
                 "ConnectTimeout=5",
                 "-o",
-                "StrictHostKeyChecking=no",
+                "StrictHostKeyChecking=yes",
                 "-o",
-                "UserKnownHostsFile=/dev/null",
+                f"UserKnownHostsFile={HERMES_HOST_KEY_FILE}",
+                "-o",
+                "HostKeyAlgorithms=ssh-ed25519",
                 "-o",
                 "LogLevel=ERROR",
                 "root@10.10.0.40",

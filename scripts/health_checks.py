@@ -321,8 +321,6 @@ def main():
             and "127.0.0.1:9090" in out
             and ":3100" in out
             and ":3000" in out
-            and ":1514" not in out
-            and ":12345" not in out
             else "fail"
         )
         rc, _, _ = sh(

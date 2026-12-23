@@ -88,32 +88,6 @@
   delay: 5
   until: loki_download is succeeded
 
-- name: Stop and remove retired Alloy service
-  ansible.builtin.shell: |
-    set -euo pipefail
-    systemctl disable --now alloy.service >/dev/null 2>&1 || true
-    rm -f /etc/systemd/system/alloy.service
-    systemctl daemon-reload
-  args:
-    executable: /bin/bash
-  changed_when: false
-
-- name: Remove retired Alloy files
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/alloy
-    - /var/lib/alloy
-    - /opt/alloy-1.23.0
-    - /var/cache/homelab-monitoring/alloy-linux-amd64.zip
-
-- name: Remove retired Alloy user
-  ansible.builtin.user:
-    name: alloy
-    state: absent
-    remove: true
-
 - name: Extract Prometheus
   ansible.builtin.unarchive:
     src: "/var/cache/homelab-monitoring/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"

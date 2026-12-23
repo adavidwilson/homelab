@@ -263,6 +263,7 @@ class StateMachineTests(unittest.TestCase):
                 "REPO",
                 "STATE_DIR",
                 "APPLIED_COMMIT",
+                "DIRTY_MARKER",
                 "LOCK",
                 "STATUS",
                 "LOG",
@@ -271,6 +272,7 @@ class StateMachineTests(unittest.TestCase):
         reconcile.REPO = self.tmp / "repo"
         reconcile.STATE_DIR = self.tmp / "state"
         reconcile.APPLIED_COMMIT = reconcile.STATE_DIR / "applied-commit"
+        reconcile.DIRTY_MARKER = reconcile.STATE_DIR / "reconcile-dirty"
         reconcile.LOCK = reconcile.STATE_DIR / "reconcile.lock"
         reconcile.STATUS = reconcile.STATE_DIR / "reconcile-status.json"
         reconcile.LOG = self.tmp / "log" / "reconcile.log"
@@ -652,7 +654,7 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "needs_approval")
 
-    def test_apply_failure_reports_error_without_recording_applied(self):
+    def test_apply_failure_keeps_baseline_and_marks_dirty(self):
         applied = "a" * 40
         commit = "b" * 40
         plan = {
@@ -672,10 +674,11 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(status["state"], "error")
         self.assertEqual(status["step"], "apply")
-        self.assertIsNone(reconcile.read_applied_commit())
-        self.assertIsNone(status["applied_commit"])
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertEqual(status["applied_commit"], applied)
+        self.assertTrue(reconcile.dirty_marker_exists())
 
-    def test_ansible_failure_reports_error_without_recording_applied(self):
+    def test_ansible_failure_keeps_baseline_and_marks_dirty(self):
         applied = "a" * 40
         commit = "b" * 40
         scope = {
@@ -697,8 +700,8 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(status["state"], "error")
         self.assertEqual(status["step"], "ansible")
-        self.assertIsNone(reconcile.read_applied_commit())
-        self.assertIsNone(status["applied_commit"])
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertTrue(reconcile.dirty_marker_exists())
 
     def test_health_failure_records_error_after_applied(self):
         applied = "a" * 40
@@ -713,6 +716,101 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(status["state"], "error")
         self.assertEqual(status["step"], "health")
         self.assertEqual(reconcile.read_applied_commit(), commit)
+        self.assertFalse(reconcile.dirty_marker_exists())
+
+    def test_retry_after_failure_stays_scoped_to_affected_guests(self):
+        applied = "a" * 40
+        commit = "b" * 40
+        scope = {
+            "shared_all": False,
+            "targets": {"monitoring"},
+            "manual_mgmt": False,
+            "catalog_changed": False,
+            "created_from_catalog": set(),
+            "modified_from_catalog": set(),
+            "removed_from_catalog": set(),
+            "notes": [],
+        }
+        rc, status, calls = self.run_main(
+            applied=applied,
+            commit=commit,
+            scope=scope,
+            fail_on="playbooks/site.yml",
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertTrue(reconcile.dirty_marker_exists())
+
+        rc, status, calls = self.run_main(
+            applied=applied, commit=commit, scope=scope
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "healthy")
+        self.assertEqual(reconcile.read_applied_commit(), commit)
+        self.assertFalse(reconcile.dirty_marker_exists())
+        site_calls = [
+            c
+            for c in calls
+            if "ansible-playbook" in c
+            and "--syntax-check" not in c
+            and "playbooks/site.yml" in " ".join(c)
+        ]
+        self.assertEqual(len(site_calls), 1)
+        self.assertIn("--limit", site_calls[0])
+        self.assertEqual(
+            site_calls[0][site_calls[0].index("--limit") + 1], "monitoring"
+        )
+
+    def test_retry_keeps_manual_mgmt_gate(self):
+        applied = "a" * 40
+        commit = "b" * 40
+        scope = {
+            "shared_all": False,
+            "targets": {"monitoring"},
+            "manual_mgmt": True,
+            "catalog_changed": False,
+            "created_from_catalog": set(),
+            "modified_from_catalog": set(),
+            "removed_from_catalog": set(),
+            "notes": [],
+        }
+        approval = self.approve("manual-mgmt", commit)
+        rc, status, _ = self.run_main(
+            applied=applied,
+            commit=commit,
+            scope=scope,
+            fail_on="playbooks/site.yml",
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertTrue(reconcile.dirty_marker_exists())
+        self.assertTrue(approval.exists())  # consumed only on success
+        approval.unlink()
+
+        rc, status, calls = self.run_main(
+            applied=applied, commit=commit, scope=scope
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "needs_manual_mgmt")
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertTrue(reconcile.dirty_marker_exists())
+        self.assertFalse(
+            any(
+                "ansible-playbook" in c and "--syntax-check" not in c
+                for c in calls
+            )
+        )
+
+    def test_dirty_marker_at_applied_commit_cannot_report_healthy(self):
+        applied = "a" * 40
+        reconcile.write_applied_commit(applied)
+        reconcile.write_dirty_marker(applied)
+        rc, status, _ = self.run_main(applied=applied, commit=applied)
+        self.assertEqual(rc, 1)
+        self.assertEqual(status["state"], "error")
+        self.assertEqual(status["step"], "dirty")
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertTrue(reconcile.dirty_marker_exists())
 
 
 class ApprovalCommandTests(unittest.TestCase):

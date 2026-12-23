@@ -17,12 +17,17 @@ on its own timer.
   that is a fast-forward; it never moves `main` backwards or through a
   divergence.
 - `/var/lib/homelab/applied-commit` records the last commit for which both
-  OpenTofu apply and the scoped Ansible play succeeded. The record is cleared
-  immediately before applying, so a partial Tofu/Ansible failure cannot leave
-  an older baseline looking applied or healthy; it is rewritten only after
-  both succeed. A commit is not considered applied just because the OpenTofu
-  plan is empty; role- or catalog-only changes still run Ansible for the
-  affected guests.
+  OpenTofu apply and the scoped Ansible play succeeded. It is left at the last
+  good commit while a change is applied; before any mutation a separate
+  `/var/lib/homelab/reconcile-dirty` marker is written. Tofu or Ansible failure
+  leaves the marker in place: status cannot be healthy, the next run retries
+  using the last good commit as the scoping baseline (keeping the affected
+  guest set and any manual-mgmt approval gate), and the marker is cleared only
+  after both apply and Ansible succeed. If the repo is reverted to the applied
+  commit while dirty, reconciliation reports an error and refuses to call it
+  healthy. A commit is not considered applied just because the OpenTofu plan
+  is empty; role- or catalog-only changes still run Ansible for the affected
+  guests.
 - Ansible is limited to guests affected by the commit. Shared Ansible inputs
   (`ansible.cfg`, requirements, the `base` role, or unknown files) fall back
   to all service guests. `scripts/render_config.py` and
@@ -82,7 +87,10 @@ approval with the same command plus `--revoke`.
 The root-owned helpers live under `/usr/local/lib/homelab-ops/` and
 `/usr/local/sbin/`; they are installed by hand and are not updated by repo
 reconciliation. The unprivileged `deploy` SSH user may only push to the bare
-repo and run those helpers through `sudo`.
+repo (write access confined to `objects/` and `refs/heads/`; `config` and
+`hooks/` stay root-owned/read-only with `core.hooksPath=/dev/null`) and run
+those helpers through `sudo`. Root git commands in the helpers also pass
+`-c core.hooksPath=/dev/null`.
 
 The management setup bundle in `mgmt/` is the repo source for the deploy user,
 SSH configuration, firewall rule, sudoers, wrappers, snapshot/rollback helpers

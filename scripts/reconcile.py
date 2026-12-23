@@ -36,6 +36,7 @@ except ImportError:  # pragma: no cover - management guest has python3-yaml
 REPO = Path("/srv/homelab")
 STATE_DIR = Path("/var/lib/homelab")
 APPLIED_COMMIT = STATE_DIR / "applied-commit"
+DIRTY_MARKER = STATE_DIR / "reconcile-dirty"
 LOCK = STATE_DIR / "reconcile.lock"
 STATUS = STATE_DIR / "reconcile-status.json"
 LOG = Path("/var/log/homelab/reconcile.log")
@@ -106,9 +107,23 @@ def write_applied_commit(commit):
     tmp.replace(APPLIED_COMMIT)
 
 
-def clear_applied_commit():
+def dirty_marker_exists():
+    return DIRTY_MARKER.exists()
+
+
+def write_dirty_marker(commit):
+    if not SHA_RE.match(commit or ""):
+        raise RuntimeError(f"refusing to record invalid dirty commit: {commit!r}")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = DIRTY_MARKER.with_suffix(".tmp")
+    tmp.write_text(commit + "\n")
+    os.chmod(tmp, 0o644)
+    tmp.replace(DIRTY_MARKER)
+
+
+def clear_dirty_marker():
     try:
-        APPLIED_COMMIT.unlink()
+        DIRTY_MARKER.unlink()
     except FileNotFoundError:
         pass
 
@@ -674,7 +689,18 @@ def main():
                 env,
             )
 
-        needs_apply = args.force_plan or commit != applied
+        dirty = dirty_marker_exists()
+        if dirty and commit == applied:
+            write_status(
+                "error",
+                step="dirty",
+                commit=commit,
+                applied_commit=applied,
+                message="dirty marker present at applied commit; retry the failed change or roll back",
+            )
+            return 1
+
+        needs_apply = args.force_plan or commit != applied or dirty
         if not needs_apply:
             try:
                 run(
@@ -811,21 +837,21 @@ def main():
                 )
                 return 0
 
-        # Clear the applied record before any mutation. If Tofu or Ansible
-        # fails partway, reverting the repo to the old applied commit cannot
-        # look like a no-op healthy state; the next run must reconcile again.
+        # Keep the last good applied commit as the scoping baseline and mark
+        # the working state dirty before mutating anything. On failure the
+        # marker forces a retry (and blocks a false healthy no-op); it is
+        # cleared only after Tofu and Ansible both succeed.
         try:
-            clear_applied_commit()
+            write_dirty_marker(commit)
         except Exception as exc:  # noqa: BLE001
             write_status(
                 "error",
-                step="record-applied",
+                step="dirty",
                 commit=commit,
                 applied_commit=applied,
                 message=str(exc),
             )
             return 1
-        applied = None
 
         if actions:
             write_status(
@@ -915,6 +941,17 @@ def main():
                 step="record-applied",
                 commit=commit,
                 applied_commit=applied,
+                message=str(exc),
+            )
+            return 1
+        try:
+            clear_dirty_marker()
+        except Exception as exc:  # noqa: BLE001
+            write_status(
+                "error",
+                step="dirty",
+                commit=commit,
+                applied_commit=commit,
                 message=str(exc),
             )
             return 1

@@ -65,8 +65,11 @@ update-server guest is reachable.
    loading the Caddy image and mirroring the signed update artifacts.
 8. Runs `ansible/playbooks/bootstrap-finalize.yml`, which copies the OpenTofu
    state into the management guest, validates OpenTofu there, verifies the
-   management certificate, enables the reconciliation timer, and writes the
-   completion marker.
+   management certificate, configures the host-only monitoring settings
+   (`core.metrics_address=10.10.0.1:8444`, trusts the monitoring guest's
+   metrics certificate, and points Incus's native `logging.loki01.*` at
+   `http://10.10.0.20:3100` with `instance=incus`), enables the reconciliation
+   timer, and writes the completion marker.
 
 The operator wrapper also removes its temporary Incus configuration on exit.
 

@@ -37,6 +37,67 @@
       changed_when: false
       register: mgmt_incus_list
 
+    - name: Configure host Incus metrics listener
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cur="$(incus config get core.metrics_address 2>/dev/null || true)"
+        if [ "$cur" = "10.10.0.1:8444" ]; then
+          echo present
+        else
+          incus config set core.metrics_address=10.10.0.1:8444
+          echo changed
+        fi
+      args:
+        executable: /bin/bash
+      register: host_metrics_address
+      changed_when: "'changed' in host_metrics_address.stdout"
+
+    - name: Trust monitoring guest metrics certificate on the host
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        incus exec -T atlas:monitoring -- cat /etc/prometheus/tls/metrics.crt > "$tmp"
+        fp="$(openssl x509 -in "$tmp" -noout -fingerprint -sha256 | sed 's/^.*=//' | tr -d ':' | tr 'A-F' 'a-f')"
+        if incus config trust list --format json | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=d if isinstance(d,list) else d.get("metadata",[]); sys.exit(0 if any(r.get("fingerprint")==sys.argv[1] and r.get("type")=="metrics" for r in rows) else 1)' "$fp"; then
+          echo present
+          exit 0
+        fi
+        incus config trust list --format json | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=d if isinstance(d,list) else d.get("metadata",[]); print("\n".join(r["fingerprint"] for r in rows if r.get("name")=="homelab-monitoring" and r.get("fingerprint")!=sys.argv[1]))' "$fp" | while read -r old; do
+          if [ -n "$old" ]; then incus config trust remove "$old" >/dev/null; fi
+        done
+        incus config trust add-certificate "$tmp" --type=metrics \
+          --name homelab-monitoring --description "Homelab Prometheus metrics scraper"
+        echo added
+      args:
+        executable: /bin/bash
+      register: host_metrics_cert
+      changed_when: "'added' in host_metrics_cert.stdout"
+
+    - name: Configure Incus native logging to Loki
+      ansible.builtin.shell: |
+        set -euo pipefail
+        changed=0
+        set_kv() {
+          key="$1"
+          val="$2"
+          cur="$(incus config get "$key" 2>/dev/null || true)"
+          if [ "$cur" != "$val" ]; then
+            incus config set "$key" "$val"
+            changed=1
+          fi
+        }
+        set_kv logging.loki01.target.type loki
+        set_kv logging.loki01.target.address http://10.10.0.20:3100
+        set_kv logging.loki01.target.instance incus
+        set_kv logging.loki01.types lifecycle,logging
+        if [ "$changed" = 1 ]; then echo changed; else echo present; fi
+      args:
+        executable: /bin/bash
+      register: host_loki_logging
+      changed_when: "'changed' in host_loki_logging.stdout"
+
     - name: Enable and start reconciliation timer
       ansible.builtin.systemd_service:
         name: homelab-reconcile.timer

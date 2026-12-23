@@ -72,12 +72,14 @@ repo and run those helpers through `sudo`.
   with a `metrics`-type certificate whose private key is generated and kept
   inside the guest. The host certificate is verified with the pinned public
   host certificate and `server_name: atlas`.
-- Host-side settings are outside the rollback helpers and must be applied
-  and undone manually with the documented commands: setting
-  `core.metrics_address=10.10.0.1:8444` and trusting the guest's metrics
-  certificate; Incus server logs are sent directly to Loki through Incus's
+- Host-side settings remain outside the rollback helpers and must be applied
+  and undone manually during day-2 operations: setting
+  `core.metrics_address=10.10.0.1:8444`, trusting the guest's metrics
+  certificate, and sending Incus server logs directly to Loki through Incus's
   native `logging.loki01.*` server configuration (`http://10.10.0.20:3100`,
-  `target.instance=incus`, types `lifecycle,logging`). Loki listens on
+  `target.instance=incus`, types `lifecycle,logging`). These same host settings
+  are codified in `ansible/playbooks/bootstrap-finalize.yml` so a fresh
+  `bootstrap.sh` reprovision configures them automatically. Loki listens on
   `10.10.0.20:3100` but the guest firewall admits only the host
   (`10.10.0.1`); no Alloy or syslog collector is used.
 - Before rolling back a change that had host-side monitoring settings

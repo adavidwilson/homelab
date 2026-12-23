@@ -72,6 +72,285 @@ def main():
         if name in states:
             result[f"guest_{name}"] = "pass" if states[name] == "RUNNING" else "fail"
 
+    lab_domain = load_lab_domain()
+
+    if states.get("monitoring") == "RUNNING":
+        result["guest_monitoring"] = "pass"
+        for svc in ("prometheus", "grafana", "loki"):
+            rc, out, _ = sh(
+                ["incus", "exec", "-T", "monitoring", "--", "systemctl", "is-active", svc]
+            )
+            result[f"monitoring_{svc}_service"] = (
+                "pass" if rc == 0 and out == "active" else "fail"
+            )
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "http://127.0.0.1:9090/-/ready",
+            ]
+        )
+        result["prometheus_ready"] = (
+            "pass" if rc == 0 and "Ready" in out else "fail"
+        )
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "http://127.0.0.1:3100/ready",
+            ]
+        )
+        result["loki_ready"] = "pass" if rc == 0 and out.strip() == "ready" else "fail"
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "http://127.0.0.1:3000/api/health",
+            ]
+        )
+        try:
+            gh = json.loads(out)
+            grafana_ok = rc == 0 and gh.get("database") == "ok"
+        except Exception:  # noqa: BLE001
+            grafana_ok = False
+        result["grafana_ready"] = "pass" if grafana_ok else "fail"
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "curl",
+                "-sS",
+                "--max-time",
+                "5",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "http://127.0.0.1:3000/api/search",
+            ]
+        )
+        result["grafana_login_required"] = (
+            "pass" if rc == 0 and out.strip() == "401" else "fail"
+        )
+        rc, _, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "test",
+                "-s",
+                "/etc/grafana/admin-password",
+            ]
+        )
+        result["grafana_admin_password_generated"] = "pass" if rc == 0 else "fail"
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "sh",
+                "-c",
+                "pw=$(cat /etc/grafana/admin-password); "
+                "curl -fsS --max-time 5 -u admin:$pw http://127.0.0.1:3000/api/datasources",
+            ]
+        )
+        try:
+            datasources = json.loads(out)
+            ds_names = {
+                str(d.get("name"))
+                for d in datasources
+                if isinstance(d, dict)
+            }
+        except Exception:  # noqa: BLE001
+            ds_names = set()
+        result["grafana_datasources"] = (
+            "pass" if {"Prometheus", "Loki"} <= ds_names else "fail"
+        )
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "sh",
+                "-c",
+                "pw=$(cat /etc/grafana/admin-password); "
+                "curl -fsS --max-time 5 -u admin:$pw "
+                "'http://127.0.0.1:3000/api/search?type=dash-db'",
+            ]
+        )
+        try:
+            dashboards = json.loads(out)
+            dash_titles = {
+                str(d.get("title"))
+                for d in dashboards
+                if isinstance(d, dict)
+            }
+        except Exception:  # noqa: BLE001
+            dash_titles = set()
+        result["grafana_dashboards"] = (
+            "pass" if {"Homelab Host", "Homelab Instances"} <= dash_titles else "fail"
+        )
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "sh",
+                "-c",
+                "test -s /etc/prometheus/tls/incus-host.crt && "
+                "test -s /etc/prometheus/tls/metrics.crt && "
+                "test -s /etc/prometheus/tls/metrics.key",
+            ]
+        )
+        result["monitoring_tls_files_present"] = "pass" if rc == 0 else "fail"
+        rc, _, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "sh",
+                "-c",
+                "grep -q -- '--storage.tsdb.retention.time=30d' "
+                "/etc/systemd/system/prometheus.service && "
+                "grep -q 'retention_period: 336h' /etc/loki/loki-config.yaml",
+            ]
+        )
+        result["monitoring_retention_config"] = "pass" if rc == 0 else "fail"
+        rc, out, _ = sh(
+            ["incus", "exec", "-T", "monitoring", "--", "ss", "-ltn"]
+        )
+        result["monitoring_listeners"] = (
+            "pass"
+            if rc == 0
+            and "127.0.0.1:9090" in out
+            and "127.0.0.1:3100" in out
+            and ":3000" in out
+            else "fail"
+        )
+        rc, _, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "sh",
+                "-c",
+                "if curl -s --max-time 3 -k https://10.10.0.1:8443/1.0 >/dev/null 2>&1; "
+                "then exit 1; else exit 0; fi",
+            ],
+            timeout=15,
+        )
+        result["monitoring_host_api_blocked"] = "pass" if rc == 0 else "fail"
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "curl",
+                "-sS",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "--max-time",
+                "5",
+                "--cacert",
+                "/etc/prometheus/tls/incus-host.crt",
+                "--resolve",
+                "atlas:8444:10.10.0.1",
+                "https://atlas:8444/1.0/metrics",
+            ]
+        )
+        result["incus_metrics_requires_cert"] = (
+            "pass" if rc == 0 and out.strip() in ("401", "403") else "fail"
+        )
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "monitoring",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "--get",
+                "--data-urlencode",
+                'query=up{job="incus"}',
+                "http://127.0.0.1:9090/api/v1/query",
+            ]
+        )
+        try:
+            q = json.loads(out)
+            vals = [
+                r.get("value", [None, None])[1]
+                for r in q.get("data", {}).get("result", [])
+                if isinstance(r, dict)
+            ]
+            target_up = q.get("status") == "success" and bool(vals) and all(v == "1" for v in vals)
+        except Exception:  # noqa: BLE001
+            target_up = False
+        result["prometheus_incus_target_up"] = "pass" if target_up else "fail"
+    else:
+        result["guest_monitoring"] = "fail"
+        for check in (
+            "monitoring_prometheus_service",
+            "monitoring_grafana_service",
+            "monitoring_loki_service",
+            "prometheus_ready",
+            "loki_ready",
+            "grafana_ready",
+            "grafana_login_required",
+            "grafana_admin_password_generated",
+            "grafana_datasources",
+            "grafana_dashboards",
+            "monitoring_tls_files_present",
+            "monitoring_retention_config",
+            "monitoring_listeners",
+            "monitoring_host_api_blocked",
+            "incus_metrics_requires_cert",
+            "prometheus_incus_target_up",
+        ):
+            result[check] = "fail"
+
     if "update-server" in states:
         rc, _, _ = sh(
             [
@@ -212,6 +491,76 @@ def main():
         result["test_app_via_caddy"] = (
             "pass" if rc == 0 and "Homelab HTTPS ingress test: OK" in out else "fail"
         )
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "caddy",
+                "--",
+                "curl",
+                "-ksS",
+                "--max-time",
+                "5",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "--resolve",
+                f"grafana.{lab_domain}:443:127.0.0.1",
+                f"https://grafana.{lab_domain}/api/health",
+            ]
+        )
+        result["grafana_via_caddy"] = (
+            "pass" if rc == 0 and out.strip() == "200" else "fail"
+        )
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "caddy",
+                "--",
+                "curl",
+                "-ksS",
+                "--max-time",
+                "5",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "--resolve",
+                f"grafana.{lab_domain}:443:127.0.0.1",
+                f"https://grafana.{lab_domain}/api/search",
+            ]
+        )
+        result["grafana_login_required_caddy"] = (
+            "pass" if rc == 0 and out.strip() == "401" else "fail"
+        )
+        for svc_name in ("prometheus", "loki"):
+            rc, out, _ = sh(
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "caddy",
+                    "--",
+                    "curl",
+                    "-ksS",
+                    "--max-time",
+                    "5",
+                    "-o",
+                    "/dev/null",
+                    "-w",
+                    "%{http_code}",
+                    "--resolve",
+                    f"{svc_name}.{lab_domain}:443:127.0.0.1",
+                    f"https://{svc_name}.{lab_domain}/",
+                ]
+            )
+            result[f"{svc_name}_not_exposed_caddy"] = (
+                "pass" if rc == 0 and out.strip() == "404" else "fail"
+            )
 
     if "hermes" in states:
         result["guest_hermes"] = "pass" if states["hermes"] == "RUNNING" else "fail"

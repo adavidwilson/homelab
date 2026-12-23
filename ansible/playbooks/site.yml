@@ -40,6 +40,13 @@
     - base
     - example
 
+- name: Provision monitoring guest
+  hosts: role_monitoring
+  become: false
+  roles:
+    - base
+    - monitoring
+
 - name: Provision Hermes VM
   hosts: role_hermes
   become: false

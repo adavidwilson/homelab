@@ -1,0 +1,18 @@
+[Unit]
+Description=Grafana
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=grafana
+Group=grafana
+EnvironmentFile=/etc/grafana/grafana.env
+ExecStart=/opt/grafana-{{ grafana_version }}/bin/grafana server \
+  --homepath /opt/grafana-{{ grafana_version }} \
+  --config /etc/grafana/grafana.ini
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -19,9 +19,13 @@ on its own timer.
   considered applied just because the OpenTofu plan is empty; role- or
   catalog-only changes still run Ansible for the affected guests.
 - Ansible is limited to guests affected by the commit. Shared Ansible inputs
-  (`site.yml`, `ansible.cfg`, requirements, `base` role, `render_config.py`,
-  or unknown files) fall back to all service guests. `site.yml` excludes the
-  management group.
+  (`ansible.cfg`, requirements, the `base` role, or unknown files) fall back
+  to all service guests. `scripts/render_config.py` and
+  `ansible/playbooks/site.yml` are scoped semantically: rendered firewall,
+  inventory, and service inputs are compared between the applied baseline
+  and candidate, and changed plays are mapped to their target role; any
+  global/ambiguous change still falls back to all service guests. `site.yml`
+  excludes the management group.
 - Destructive OpenTofu plans (`delete`/replacement) stop at
   `needs_approval` and are never applied automatically.
 - Management-role changes are reported as `needs_manual_mgmt`; they need the
@@ -56,6 +60,28 @@ The root-owned helpers live under `/usr/local/lib/homelab-ops/` and
 `/usr/local/sbin/`; they are installed by hand and are not updated by repo
 reconciliation. The unprivileged `deploy` SSH user may only push to the bare
 repo and run those helpers through `sudo`.
+
+## Monitoring stack
+
+- The `monitoring` guest (`10.10.0.20`) runs Prometheus, Grafana, and Loki
+  from pinned archives in `versions.lock`. Prometheus keeps 30 days of
+  metrics; Loki keeps 14 days of logs.
+- Prometheus scrapes the IncusOS host at `https://10.10.0.1:8444/1.0/metrics`
+  with a `metrics`-type certificate whose private key is generated and kept
+  inside the guest. The host certificate is verified with the pinned public
+  host certificate and `server_name: atlas`.
+- Host-side settings are outside the rollback helpers and must be applied
+  and undone manually with the documented commands: setting
+  `core.metrics_address=10.10.0.1:8444` and trusting the guest's metrics
+  certificate; Phase 2 also sets IncusOS `/os/1.0/system/logging` syslog
+  forwarding to the Alloy collector on `10.10.0.20:1514`.
+- Before rolling back a change that had host-side monitoring settings
+  applied, undo those host settings first; the rollback helper only manages
+  repo/Tofu/guest state.
+- Grafana is exposed through Caddy at `grafana.<lab_domain>` on the existing
+  wildcard certificate; Prometheus and Loki are loopback-only and have no
+  Caddy route. The Grafana admin password is generated inside the guest at
+  `/etc/grafana/admin-password` (root-only).
 
 ## Least privilege
 

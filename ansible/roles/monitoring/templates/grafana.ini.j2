@@ -1,0 +1,29 @@
+[paths]
+data = /var/lib/grafana
+logs = /var/log/grafana
+plugins = /var/lib/grafana/plugins
+provisioning = /etc/grafana/provisioning
+
+[server]
+http_addr = 0.0.0.0
+http_port = 3000
+domain = grafana.{{ lab_domain }}
+root_url = https://grafana.{{ lab_domain }}/
+
+[database]
+type = sqlite3
+path = /var/lib/grafana/grafana.db
+
+[security]
+admin_user = admin
+
+[auth.anonymous]
+enabled = false
+
+[users]
+allow_sign_up = false
+
+[analytics]
+reporting_enabled = false
+check_for_updates = false
+check_for_plugin_updates = false

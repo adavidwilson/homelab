@@ -1,0 +1,19 @@
+[Unit]
+Description=Loki
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=loki
+Group=loki
+ExecStart=/opt/loki-{{ loki_version }}/loki-linux-amd64 \
+  -config.file=/etc/loki/loki-config.yaml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadWritePaths=/var/lib/loki
+
+[Install]
+WantedBy=multi-user.target

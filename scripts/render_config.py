@@ -131,6 +131,15 @@ def firewall_rules_for(name, guest, cfg):
                 "comment": "Caddy proxy only",
             }
         )
+    elif role == "monitoring":
+        rules.append(
+            {
+                "proto": "tcp",
+                "port": 3000,
+                "source": "10.10.0.10/32",
+                "comment": "Caddy Grafana proxy only",
+            }
+        )
     elif role == "hermes":
         rules += [
             {
@@ -327,6 +336,12 @@ def main():
         "tofu_version": versions.get("tofu_version", "1.13.12"),
         "tofu_sha256": versions.get("tofu_sha256", ""),
         "hermes_agent_commit": versions.get("hermes_agent_commit", ""),
+        "prometheus_version": versions.get("prometheus_version", ""),
+        "prometheus_sha256": versions.get("prometheus_sha256", ""),
+        "grafana_version": versions.get("grafana_version", ""),
+        "grafana_sha256": versions.get("grafana_sha256", ""),
+        "loki_version": versions.get("loki_version", ""),
+        "loki_sha256": versions.get("loki_sha256", ""),
         "hermes_ssh_public_key": hermes_pubkey,
         "homelab_network": "homelab0",
         "management_name": "mgmt",

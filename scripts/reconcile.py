@@ -21,8 +21,10 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -58,8 +60,6 @@ KNOWN_NO_ANSIBLE_FILES = {
 SHARED_ANSIBLE_FILES = {
     "ansible/ansible.cfg",
     "ansible/requirements.yml",
-    "ansible/playbooks/site.yml",
-    "scripts/render_config.py",
 }
 
 
@@ -176,6 +176,176 @@ def _config_at(commit):
     return _load_config_text(run(["git", "show", f"{commit}:config/homelab.yaml"]))
 
 
+def _render_commit_outputs(commit):
+    """Render config for a commit in a temp tree and return group_vars/inventory."""
+    tmp = Path(tempfile.mkdtemp(prefix="scope-render-"))
+    try:
+        archive = subprocess.run(
+            ["git", "archive", commit],
+            cwd=str(REPO),
+            check=True,
+            capture_output=True,
+        ).stdout
+        subprocess.run(
+            ["tar", "-x", "-C", str(tmp)],
+            input=archive,
+            check=True,
+            capture_output=True,
+        )
+        shutil.copy2(REPO / "site.env", tmp / "site.env")
+        subprocess.run(
+            [
+                sys.executable,
+                str(tmp / "scripts" / "render_config.py"),
+                "--homelab",
+                str(tmp / "config" / "homelab.yaml"),
+                "--site-env",
+                str(tmp / "site.env"),
+                "--out",
+                str(tmp / "out"),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        gv = _load_config_text(
+            (tmp / "out" / "inventory" / "group_vars" / "all.yml").read_text()
+        )
+        inv = _load_config_text(
+            (tmp / "out" / "inventory" / "hosts.yml").read_text()
+        )
+        return gv, inv
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _add_existing_target(scope, base_guests, head_guests, name):
+    if name in head_guests and (head_guests.get(name) or {}).get("role") != "management":
+        scope["targets"].add(name)
+        if name in base_guests:
+            scope["modified_from_catalog"].add(name)
+
+
+def _semantic_render_scope(base, head, scope, base_cfg, head_cfg):
+    try:
+        gb, ib = _render_commit_outputs(base)
+        gh, ih = _render_commit_outputs(head)
+    except Exception as exc:  # noqa: BLE001
+        scope["shared_all"] = True
+        scope["notes"].append(f"render_config change could not be compared: {exc}")
+        return
+    base_guests = (base_cfg or {}).get("guests") or {}
+    head_guests = (head_cfg or {}).get("guests") or {}
+    per_guest_keys = {"guest_firewall", "guest_ips", "guest_roles", "http_services", "dns_records"}
+    for key in set(gb) & set(gh):
+        if key in per_guest_keys:
+            continue
+        if gb.get(key) != gh.get(key):
+            scope["shared_all"] = True
+            scope["notes"].append(f"rendered global config changed: {key}")
+            return
+    for key in set(gb) - set(gh):
+        if key in per_guest_keys:
+            continue
+        # Removed rendered global key: be conservative.
+        scope["shared_all"] = True
+        scope["notes"].append(f"rendered global config key removed: {key}")
+        return
+    fb = gb.get("guest_firewall") or {}
+    fh = gh.get("guest_firewall") or {}
+    for name in set(fb) | set(fh):
+        if fb.get(name) != fh.get(name):
+            _add_existing_target(scope, base_guests, head_guests, name)
+    for key in ("guest_ips", "guest_roles"):
+        b = gb.get(key) or {}
+        h = gh.get(key) or {}
+        for name in set(b) | set(h):
+            if b.get(name) != h.get(name):
+                _add_existing_target(scope, base_guests, head_guests, name)
+    if gb.get("http_services") != gh.get("http_services"):
+        for name, guest in head_guests.items():
+            if (guest or {}).get("role") == "caddy":
+                _add_existing_target(scope, base_guests, head_guests, name)
+    if gb.get("dns_records") != gh.get("dns_records"):
+        for name, guest in head_guests.items():
+            if (guest or {}).get("role") == "dns":
+                _add_existing_target(scope, base_guests, head_guests, name)
+    bh = ((ib.get("all") or {}).get("hosts") or {})
+    hh = ((ih.get("all") or {}).get("hosts") or {})
+    for name in set(bh) | set(hh):
+        if bh.get(name) != hh.get(name):
+            _add_existing_target(scope, base_guests, head_guests, name)
+    bg = ((ib.get("all") or {}).get("children") or {})
+    hg = ((ih.get("all") or {}).get("children") or {})
+    for group in set(bg) | set(hg):
+        if bg.get(group) != hg.get(group):
+            if group.startswith("role_"):
+                role = group[len("role_"):]
+                if role == "management":
+                    scope["manual_mgmt"] = True
+                else:
+                    for name, guest in head_guests.items():
+                        if (guest or {}).get("role") == role:
+                            _add_existing_target(scope, base_guests, head_guests, name)
+            else:
+                scope["shared_all"] = True
+                scope["notes"].append(f"rendered inventory group changed: {group}")
+                return
+
+
+def _site_play_key(play):
+    return (str(play.get("name") or ""), str(play.get("hosts") or ""))
+
+
+def _semantic_site_scope(base, head, scope, base_cfg, head_cfg):
+    try:
+        base_doc = [
+            x
+            for x in (_load_config_text(run(["git", "show", f"{base}:ansible/playbooks/site.yml"])) or [])
+        ]
+        head_doc = [
+            x
+            for x in (_load_config_text(run(["git", "show", f"{head}:ansible/playbooks/site.yml"])) or [])
+        ]
+    except Exception as exc:  # noqa: BLE001
+        scope["shared_all"] = True
+        scope["notes"].append(f"site.yml could not be compared: {exc}")
+        return
+    bmap = {_site_play_key(p): json.dumps(p, sort_keys=True) for p in base_doc if isinstance(p, dict)}
+    hmap = {_site_play_key(p): json.dumps(p, sort_keys=True) for p in head_doc if isinstance(p, dict)}
+    if bmap == hmap:
+        return
+    base_guests = (base_cfg or {}).get("guests") or {}
+    head_guests = (head_cfg or {}).get("guests") or {}
+    for key in set(bmap) | set(hmap):
+        if bmap.get(key) == hmap.get(key):
+            continue
+        p = next((p for p in (head_doc if key in hmap else base_doc) if isinstance(p, dict) and _site_play_key(p) == key), None)
+        if not p:
+            scope["shared_all"] = True
+            continue
+        hosts = str(p.get("hosts") or "")
+        if hosts == "all:!role_management":
+            scope["shared_all"] = True
+            scope["notes"].append("site.yml generic service play changed")
+        elif hosts.startswith("role_") and "/" not in hosts and "," not in hosts and ":" not in hosts:
+            role = hosts[len("role_"):]
+            if role == "management":
+                scope["manual_mgmt"] = True
+            elif key in hmap:
+                for name, guest in head_guests.items():
+                    if (guest or {}).get("role") == role:
+                        _add_existing_target(scope, base_guests, head_guests, name)
+            else:
+                # Removed play: be conservative.
+                scope["shared_all"] = True
+                scope["notes"].append(f"site.yml play removed: {key}")
+        else:
+            scope["shared_all"] = True
+            scope["notes"].append(f"site.yml play with complex hosts changed: {hosts}")
+
+
 def compute_change_scope(base, head):
     """Classify changed files into Ansible targets and catalog effects.
 
@@ -209,6 +379,8 @@ def compute_change_scope(base, head):
         return scope
 
     roles = set()
+    render_changed = False
+    site_changed = False
     for f in files:
         if f.startswith("ansible/roles/"):
             parts = f.split("/")
@@ -222,9 +394,13 @@ def compute_change_scope(base, head):
                     roles.add(role)
         elif f in SHARED_ANSIBLE_FILES:
             scope["shared_all"] = True
+        elif f == "ansible/playbooks/site.yml":
+            site_changed = True
         elif f.startswith("ansible/playbooks/"):
             # Only site.yml is reconciled; bootstrap/finalize are operator-run.
             continue
+        elif f == "scripts/render_config.py":
+            render_changed = True
         elif f == "config/homelab.yaml":
             scope["catalog_changed"] = True
         elif f.startswith("tofu/"):
@@ -246,7 +422,7 @@ def compute_change_scope(base, head):
             scope["shared_all"] = True
 
     base_cfg = head_cfg = None
-    if scope["catalog_changed"] or roles or scope["shared_all"]:
+    if scope["catalog_changed"] or roles or scope["shared_all"] or render_changed or site_changed:
         try:
             base_cfg = _config_at(base)
             head_cfg = _config_at(head)
@@ -304,6 +480,11 @@ def compute_change_scope(base, head):
             }
     elif scope["shared_all"]:
         scope["targets"] = None  # unknown catalog: let Ansible run its own plays
+
+    if render_changed:
+        _semantic_render_scope(base, head, scope, base_cfg, head_cfg)
+    if site_changed:
+        _semantic_site_scope(base, head, scope, base_cfg, head_cfg)
 
     return scope
 

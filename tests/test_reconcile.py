@@ -297,6 +297,7 @@ class StateMachineTests(unittest.TestCase):
         commit="b" * 40,
         changed=False,
         scope=None,
+        scope_fn=None,
         plan=None,
         health=None,
         fail_on=None,
@@ -356,7 +357,10 @@ class StateMachineTests(unittest.TestCase):
         ), mock.patch.object(
             reconcile, "git_sync", return_value=(commit, changed)
         ), mock.patch.object(
-            reconcile, "compute_change_scope", return_value=scope
+            reconcile,
+            "compute_change_scope",
+            side_effect=scope_fn if scope_fn else None,
+            return_value=None if scope_fn else scope,
         ), mock.patch.object(
             reconcile, "run", side_effect=fake_run
         ), mock.patch.object(
@@ -801,15 +805,95 @@ class StateMachineTests(unittest.TestCase):
             )
         )
 
-    def test_dirty_marker_at_applied_commit_cannot_report_healthy(self):
+    def test_dirty_targets_union_applied_to_dirty_and_head(self):
+        applied, dirty_commit, head = "a" * 40, "b" * 40, "c" * 40
+        scopes = {
+            dirty_commit: {
+                "shared_all": False,
+                "targets": {"monitoring"},
+                "manual_mgmt": False,
+                "catalog_changed": False,
+                "created_from_catalog": set(),
+                "modified_from_catalog": set(),
+                "removed_from_catalog": set(),
+                "notes": [],
+            },
+            head: {
+                "shared_all": False,
+                "targets": {"caddy"},
+                "manual_mgmt": False,
+                "catalog_changed": False,
+                "created_from_catalog": set(),
+                "modified_from_catalog": set(),
+                "removed_from_catalog": set(),
+                "notes": [],
+            },
+        }
+        reconcile.write_dirty_marker(dirty_commit)
+        rc, status, calls = self.run_main(
+            applied=applied,
+            commit=head,
+            scope_fn=lambda base, h: scopes[h],
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "healthy")
+        self.assertEqual(reconcile.read_applied_commit(), head)
+        self.assertFalse(reconcile.dirty_marker_exists())
+        site = [
+            c
+            for c in calls
+            if "ansible-playbook" in c
+            and "--syntax-check" not in c
+            and "playbooks/site.yml" in " ".join(c)
+        ]
+        self.assertEqual(len(site), 1)
+        self.assertIn("--limit", site[0])
+        self.assertEqual(site[0][site[0].index("--limit") + 1], "caddy,monitoring")
+
+    def test_dirty_head_equals_applied_uses_dirty_targets(self):
+        applied, dirty_commit = "a" * 40, "b" * 40
+
+        def scope_fn(base, h):
+            targets = {"monitoring"} if h == dirty_commit else set()
+            return {
+                "shared_all": False,
+                "targets": targets,
+                "manual_mgmt": False,
+                "catalog_changed": False,
+                "created_from_catalog": set(),
+                "modified_from_catalog": set(),
+                "removed_from_catalog": set(),
+                "notes": [],
+            }
+
+        reconcile.write_applied_commit(applied)
+        reconcile.write_dirty_marker(dirty_commit)
+        rc, status, calls = self.run_main(
+            applied=applied, commit=applied, scope_fn=scope_fn
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "healthy")
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertFalse(reconcile.dirty_marker_exists())
+        site = [
+            c
+            for c in calls
+            if "ansible-playbook" in c
+            and "--syntax-check" not in c
+            and "playbooks/site.yml" in " ".join(c)
+        ]
+        self.assertEqual(len(site), 1)
+        self.assertIn("--limit", site[0])
+        self.assertEqual(site[0][site[0].index("--limit") + 1], "monitoring")
+
+    def test_invalid_dirty_marker_is_error(self):
         applied = "a" * 40
         reconcile.write_applied_commit(applied)
-        reconcile.write_dirty_marker(applied)
-        rc, status, _ = self.run_main(applied=applied, commit=applied)
+        reconcile.DIRTY_MARKER.write_text("not-a-sha\n")
+        rc, status, calls = self.run_main(applied=applied, commit=applied)
         self.assertEqual(rc, 1)
         self.assertEqual(status["state"], "error")
         self.assertEqual(status["step"], "dirty")
-        self.assertEqual(reconcile.read_applied_commit(), applied)
         self.assertTrue(reconcile.dirty_marker_exists())
 
 

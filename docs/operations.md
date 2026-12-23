@@ -19,15 +19,15 @@ on its own timer.
 - `/var/lib/homelab/applied-commit` records the last commit for which both
   OpenTofu apply and the scoped Ansible play succeeded. It is left at the last
   good commit while a change is applied; before any mutation a separate
-  `/var/lib/homelab/reconcile-dirty` marker is written. Tofu or Ansible failure
-  leaves the marker in place: status cannot be healthy, the next run retries
-  using the last good commit as the scoping baseline (keeping the affected
-  guest set and any manual-mgmt approval gate), and the marker is cleared only
-  after both apply and Ansible succeed. If the repo is reverted to the applied
-  commit while dirty, reconciliation reports an error and refuses to call it
-  healthy. A commit is not considered applied just because the OpenTofu plan
-  is empty; role- or catalog-only changes still run Ansible for the affected
-  guests.
+  `/var/lib/homelab/reconcile-dirty` marker records the candidate commit.
+  Tofu or Ansible failure leaves the marker in place: status cannot be healthy,
+  the next run computes targets as the union of `applied..dirty-commit` and
+  `applied..HEAD` (including when `HEAD` equals `applied`), keeping the
+  affected guest set and any manual-mgmt approval gate, and the marker is
+  cleared only after both apply and Ansible succeed. A successful rollback
+  clears the marker; a failed or partial rollback leaves it in place. A commit
+  is not considered applied just because the OpenTofu plan is empty; role- or
+  catalog-only changes still run Ansible for the affected guests.
 - Ansible is limited to guests affected by the commit. Shared Ansible inputs
   (`ansible.cfg`, requirements, the `base` role, or unknown files) fall back
   to all service guests. `scripts/render_config.py` and
@@ -97,7 +97,11 @@ SSH configuration, firewall rule, sudoers, wrappers, snapshot/rollback helpers
 and GitHub sync units. It is installed only by hand as root or by bootstrap
 (`mgmt/install.sh`), never by reconciliation; commits touching `mgmt/` stop at
 `needs_manual_mgmt` until a root-only per-commit approval is recorded. The
-per-install deploy public key is not committed.
+per-install deploy public key is not committed. Root-owned git operations on
+the bare repo run as the unprivileged `deploy` user, and root fetches from the
+working repo use `/usr/local/lib/homelab-ops/git-upload-pack-deploy` so
+`upload-pack` also runs as `deploy`; the installer refuses a `commondir` or
+other unexpected bare-repo entries before touching it.
 
 ## Monitoring stack
 

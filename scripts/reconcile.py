@@ -111,6 +111,14 @@ def dirty_marker_exists():
     return DIRTY_MARKER.exists()
 
 
+def read_dirty_commit():
+    try:
+        value = DIRTY_MARKER.read_text().strip()
+    except OSError:
+        return None
+    return value if SHA_RE.match(value) else None
+
+
 def write_dirty_marker(commit):
     if not SHA_RE.match(commit or ""):
         raise RuntimeError(f"refusing to record invalid dirty commit: {commit!r}")
@@ -202,7 +210,18 @@ def plan_guest_actions(plan_json):
 
 
 def git_sync():
-    run(["git", "fetch", "origin", BRANCH], timeout=180)
+    run(
+        [
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "fetch",
+            "--upload-pack=/usr/local/lib/homelab-ops/git-upload-pack-deploy",
+            "origin",
+            BRANCH,
+        ],
+        timeout=180,
+    )
     local = run(["git", "rev-parse", "HEAD"]).strip()
     remote = run(["git", "rev-parse", f"origin/{BRANCH}"]).strip()
     if local == remote:
@@ -606,6 +625,35 @@ def compute_change_scope(base, head):
     return scope
 
 
+def merge_scopes(first, second):
+    """Merge two change scopes; target sets are unioned when scoped."""
+    merged = {
+        "shared_all": bool(first.get("shared_all") or second.get("shared_all")),
+        "manual_mgmt": bool(first.get("manual_mgmt") or second.get("manual_mgmt")),
+        "catalog_changed": bool(
+            first.get("catalog_changed") or second.get("catalog_changed")
+        ),
+        "created_from_catalog": set(first.get("created_from_catalog") or set())
+        | set(second.get("created_from_catalog") or set()),
+        "modified_from_catalog": set(first.get("modified_from_catalog") or set())
+        | set(second.get("modified_from_catalog") or set()),
+        "removed_from_catalog": set(first.get("removed_from_catalog") or set())
+        | set(second.get("removed_from_catalog") or set()),
+        "notes": [],
+        "targets": set(),
+    }
+    for note in list(first.get("notes") or []) + list(second.get("notes") or []):
+        if note not in merged["notes"]:
+            merged["notes"].append(note)
+    t1 = first.get("targets")
+    t2 = second.get("targets")
+    if t1 is None or t2 is None:
+        merged["targets"] = None
+    else:
+        merged["targets"] = set(t1) | set(t2)
+    return merged
+
+
 def change_summary(scope):
     return {
         "shared_all": bool(scope.get("shared_all")),
@@ -690,13 +738,14 @@ def main():
             )
 
         dirty = dirty_marker_exists()
-        if dirty and commit == applied:
+        dirty_commit = read_dirty_commit() if dirty else None
+        if dirty and not dirty_commit:
             write_status(
                 "error",
                 step="dirty",
                 commit=commit,
                 applied_commit=applied,
-                message="dirty marker present at applied commit; retry the failed change or roll back",
+                message="dirty marker contains an invalid commit; refusing to guess scope",
             )
             return 1
 
@@ -794,6 +843,10 @@ def main():
                 if any(a in ("create", "update") for a in item["actions"]):
                     if scope.get("targets") is not None:
                         scope["targets"].add(item["name"])
+            if dirty_commit:
+                scope = merge_scopes(
+                    scope, compute_change_scope(applied, dirty_commit)
+                )
         except Exception as exc:  # noqa: BLE001
             write_status(
                 "error",

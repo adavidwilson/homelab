@@ -66,7 +66,7 @@ done
   exit 2
 }
 
-for bin in tofu ansible-playbook ansible-galaxy incus openssl ssh-keygen python3 tar; do
+for bin in tofu ansible-playbook ansible-galaxy incus openssl ssh-keygen ssh scp python3 tar; do
   command -v "$bin" >/dev/null 2>&1 || {
     echo "ERROR: required operator tool missing: $bin" >&2
     exit 1
@@ -156,6 +156,10 @@ if [ ! -s "$BOOT/hermes_ed25519" ]; then
   ssh-keygen -q -t ed25519 -N '' -C homelab-management -f "$BOOT/hermes_ed25519"
   chmod 0600 "$BOOT/hermes_ed25519"
 fi
+if [ ! -s "$BOOT/deploy_ed25519" ]; then
+  ssh-keygen -q -t ed25519 -N '' -C hermes-homelab-deploy -f "$BOOT/deploy_ed25519"
+  chmod 0600 "$BOOT/deploy_ed25519"
+fi
 
 echo "== packaging repository snapshot and rendering configuration"
 python3 "$ROOT/scripts/make_repo_bundle.py" --root "$ROOT" --out "$BOOT/repo.tar.gz" >/dev/null
@@ -190,6 +194,12 @@ echo "== initializing management guest via Ansible"
     -e "incus_server_cert_path=$CONF/servercerts/atlas.crt"
 )
 
+echo "== installing management loop setup and deploy key"
+INCUS_CONF="$CONF" incus file push "$BOOT/deploy_ed25519.pub" mgmt/root/deploy_ed25519.pub
+INCUS_CONF="$CONF" incus exec -T mgmt -- \
+  /srv/homelab/mgmt/install.sh --deploy-pubkey /root/deploy_ed25519.pub --no-start
+INCUS_CONF="$CONF" incus exec -T mgmt -- rm -f /root/deploy_ed25519.pub
+
 echo "== deploying service guests with OpenTofu"
 tofu -chdir="$ROOT/tofu" apply -input=false -auto-approve -no-color \
   -var-file="$TFVARS" -var "incus_config_dir=$CONF"
@@ -219,6 +229,18 @@ echo "== configuring service guests via Ansible"
     -e "incus_server_cert_path=$CONF/servercerts/atlas.crt" \
     -e "ansible_ssh_private_key_file=$BOOT/hermes_ed25519"
 )
+
+echo "== installing deploy SSH key on Hermes VM"
+scp -q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
+  -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  -i "$BOOT/hermes_ed25519" "$BOOT/deploy_ed25519" \
+  root@10.10.0.40:/tmp/homelab-deploy-ed25519
+ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
+  -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  -i "$BOOT/hermes_ed25519" root@10.10.0.40 \
+  'install -d -m 700 -o hermes -g hermes /home/hermes/.ssh && \
+   install -m 600 -o hermes -g hermes /tmp/homelab-deploy-ed25519 /home/hermes/.ssh/mgmt_deploy_ed25519 && \
+   rm -f /tmp/homelab-deploy-ed25519'
 
 echo "== handing OpenTofu state to management guest"
 (

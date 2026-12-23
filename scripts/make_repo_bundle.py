@@ -27,6 +27,7 @@ INCLUDE = [
     "ansible",
     "applications",
     "scripts",
+    "mgmt",
     "bootstrap",
     "docs",
     "patches",

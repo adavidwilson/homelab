@@ -48,17 +48,18 @@ update-server guest is reachable.
    and verifies the host API.
 2. Generates or reuses the per-install management guest Incus client
    certificate, registers it with the host trust store, and generates the Hermes
-   SSH key pair.
+   SSH key pair and the deploy SSH key pair (`out/bootstrap/deploy_ed25519`).
 3. Packages a clean repository snapshot (no secrets, keys, build outputs, or
-   `.git`) and renders `out/render/`.
+   `.git`; includes `mgmt/`) and renders `out/render/`.
 4. Runs the shared OpenTofu root with `-target=incus_network.homelab` and
    `-target=incus_instance.guest["mgmt"]` to create `homelab0` and the
    management container at `10.10.0.2`.
 5. Runs `ansible/playbooks/bootstrap.yml`, which initializes the management
-   guest: packages, pinned OpenTofu, repo snapshot, protected deSEC token,
-   Hermes SSH key, per-install Incus client certificate, and the host remote
-   configuration. It verifies the management guest can query the host Incus API
-   directly over `homelab0`.
+   guest (packages, pinned OpenTofu, repo snapshot, protected deSEC token,
+   Hermes SSH key, per-install Incus client certificate, host remote config),
+   then bootstrap installs the management setup by running
+   `/srv/homelab/mgmt/install.sh --deploy-pubkey ... --no-start` and verifies
+   the management guest can query the host Incus API directly over `homelab0`.
 6. Runs the full OpenTofu root to create service guests (update-server, Caddy,
    Hermes, test backend).
 7. Runs `ansible/playbooks/site.yml` to configure all service guests, including
@@ -68,8 +69,8 @@ update-server guest is reachable.
    management certificate, configures the host-only monitoring settings
    (`core.metrics_address=10.10.0.1:8444`, trusts the monitoring guest's
    metrics certificate, and points Incus's native `logging.loki01.*` at
-   `http://10.10.0.20:3100` with `instance=incus`), enables the reconciliation
-   timer, and writes the completion marker.
+   `http://10.10.0.20:3100` with `instance=incus`), starts the reconciliation
+   and GitHub-sync timers, and writes the completion marker.
 
 The operator wrapper also removes its temporary Incus configuration on exit.
 
@@ -92,6 +93,9 @@ directly without a Tailscale identity. All other guest bridges remain dropped.
   build logs, or the image.
 - The Hermes SSH private key is generated per install, uploaded to the
   management guest, and its public half is used in cloud-init.
+- The deploy SSH key is generated per install (`out/bootstrap/deploy_ed25519`);
+  its public half is installed on `mgmt` for `deploy`, and its private half is
+  installed at `/home/hermes/.ssh/mgmt_deploy_ed25519` on the Hermes VM.
 
 ## Idempotency and recovery
 

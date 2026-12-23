@@ -7,6 +7,7 @@ set -euo pipefail
 BARE="${1:?usage: harden_bare_repo.sh BARE_REPO}"
 OWNER="${HOMELAB_REPO_OWNER:-root}"
 ROOT_GROUP="${HOMELAB_REPO_ROOT_GROUP:-root}"
+DEPLOY_USER="${HOMELAB_REPO_DEPLOY_USER:-deploy}"
 DEPLOY_GROUP="${HOMELAB_REPO_DEPLOY_GROUP:-deploy}"
 
 [ -d "$BARE" ] || { echo "not a bare repo: $BARE" >&2; exit 1; }
@@ -38,6 +39,11 @@ chown -R "$OWNER:$ROOT_GROUP" "$BARE"
 find "$BARE" -type d -exec chmod 0755 {} +
 find "$BARE" -type f -exec chmod 0644 {} +
 
+# Repo root must be group-writable (push locks HEAD.lock/packed-refs.lock
+# there), but sticky so deploy cannot remove/rename root-owned config/hooks.
+chown "$OWNER:$DEPLOY_GROUP" "$BARE"
+chmod 1775 "$BARE"
+
 # ...then grant deploy group write only where git push needs it.
 for path in "$BARE/objects" "$BARE/refs/heads"; do
   [ -d "$path" ] || continue
@@ -46,14 +52,17 @@ for path in "$BARE/objects" "$BARE/refs/heads"; do
   find "$path" -type d -exec chmod g+s {} +
 done
 
+# Push updates HEAD.lock/packed-refs.lock (and may replace HEAD/packed-refs).
+for f in HEAD packed-refs; do
+  [ -f "$BARE/$f" ] || continue
+  chown "$DEPLOY_USER:$DEPLOY_GROUP" "$BARE/$f"
+  chmod 0664 "$BARE/$f"
+done
+
 # Explicitly keep config and hooks root-owned and read-only to deploy.
 chown -R "$OWNER:$ROOT_GROUP" "$BARE/hooks" "$BARE/config" 2>/dev/null || true
 chmod 0755 "$BARE/hooks" 2>/dev/null || true
 find "$BARE/hooks" -type f -exec chmod 0644 {} + 2>/dev/null || true
 chmod 0644 "$BARE/config"
-if [ -f "$BARE/HEAD" ]; then
-  chown "$OWNER:$ROOT_GROUP" "$BARE/HEAD"
-  chmod 0644 "$BARE/HEAD"
-fi
 
-echo "hardened bare repo $BARE (owner=$OWNER root_group=$ROOT_GROUP deploy_group=$DEPLOY_GROUP)"
+echo "hardened bare repo $BARE (owner=$OWNER root_group=$ROOT_GROUP deploy=$DEPLOY_USER:$DEPLOY_GROUP)"

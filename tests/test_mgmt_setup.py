@@ -32,6 +32,7 @@ class HardenBareRepoTests(unittest.TestCase):
             os.environ,
             HOMELAB_REPO_OWNER=user,
             HOMELAB_REPO_ROOT_GROUP=group,
+            HOMELAB_REPO_DEPLOY_USER=user,
             HOMELAB_REPO_DEPLOY_GROUP=group,
         )
 
@@ -80,6 +81,8 @@ class HardenBareRepoTests(unittest.TestCase):
         self.assertEqual(head, "refs/heads/main")
         for path in (self.bare / "config", self.bare / "hooks"):
             self.assertEqual(os.stat(path).st_mode & 0o022, 0, path)
+        self.assertTrue(os.stat(self.bare).st_mode & stat.S_ISVTX)
+        self.assertTrue(os.stat(self.bare).st_mode & 0o020)
         for path in (self.bare / "hooks").iterdir():
             if path.is_file():
                 self.assertEqual(os.stat(path).st_mode & 0o022, 0, path)

@@ -9,7 +9,9 @@ on its own timer.
 
 - `homelab-reconcile.timer` runs every 15 minutes and invokes
   `/usr/local/sbin/homelab-reconcile`, which executes
-  `/srv/homelab/scripts/reconcile.py --once`.
+  `/srv/homelab/scripts/reconcile.py --once`. The root-owned wrapper advances
+  the working tree to `origin/main` before loading the repo script, so a
+  commit that changes `scripts/reconcile.py` is interpreted by its own code.
 - `homelab-github-sync.timer` runs every 15 minutes (offset) and
   fast-forwards `/srv/git/homelab.git` `main` from public GitHub `main` when
   that is a fast-forward; it never moves `main` backwards or through a

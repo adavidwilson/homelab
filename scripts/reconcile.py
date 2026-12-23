@@ -557,6 +557,21 @@ def main():
             )
             return 1
 
+        # If git_sync checked out a commit that changes this script, re-exec it
+        # so the candidate's own scoping logic is used before applying anything.
+        if (
+            changed
+            and commit != applied
+            and os.environ.get("HOMELAB_RECONCILE_REEXEC") != commit
+        ):
+            env = os.environ.copy()
+            env["HOMELAB_RECONCILE_REEXEC"] = commit
+            os.execve(
+                sys.executable,
+                [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]],
+                env,
+            )
+
         needs_apply = args.force_plan or commit != applied
         if not needs_apply:
             try:

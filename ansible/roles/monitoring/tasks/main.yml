@@ -93,16 +93,26 @@
   until: loki_download is succeeded
 
 - name: Download Alloy release
-  ansible.builtin.get_url:
-    url: "https://github.com/grafana/alloy/releases/download/v{{ alloy_version }}/alloy-linux-amd64.zip"
-    dest: "/var/cache/homelab-monitoring/alloy-linux-amd64.zip"
-    checksum: "sha256:{{ alloy_sha256 }}"
-    mode: "0644"
-    timeout: 600
+  ansible.builtin.shell: |
+    set -euo pipefail
+    dest=/var/cache/homelab-monitoring/alloy-linux-amd64.zip
+    want="{{ alloy_sha256 }}"
+    if [ -f "$dest" ] && [ "$(sha256sum "$dest" | awk '{print $1}')" = "$want" ]; then
+      echo present
+      exit 0
+    fi
+    tmp="${dest}.part"
+    rm -f "$tmp"
+    curl -4 -fL --retry 6 --retry-delay 2 --retry-all-errors \
+      --connect-timeout 15 --speed-limit 10240 --speed-time 30 --max-time 900 \
+      -o "$tmp" "https://github.com/grafana/alloy/releases/download/v{{ alloy_version }}/alloy-linux-amd64.zip"
+    printf '%s  %s\n' "$want" "$tmp" | sha256sum -c -
+    mv -f "$tmp" "$dest"
+    echo fetched
+  args:
+    executable: /bin/bash
   register: alloy_download
-  retries: 3
-  delay: 5
-  until: alloy_download is succeeded
+  changed_when: "'fetched' in alloy_download.stdout"
 
 - name: Extract Prometheus
   ansible.builtin.unarchive:

@@ -239,10 +239,7 @@ def main():
         except Exception:  # noqa: BLE001
             dash_titles = set()
         result["grafana_dashboards"] = (
-            "pass"
-            if {"Homelab Host", "Homelab Instances", "Incus", "IncusOS"}
-            <= dash_titles
-            else "fail"
+            "pass" if dash_titles == {"Incus"} else "fail"
         )
         rc, out, _ = sh(
             [

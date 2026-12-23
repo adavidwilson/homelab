@@ -84,9 +84,9 @@ repo and run those helpers through `sudo`.
 - Grafana is exposed through Caddy at `grafana.<lab_domain>` on the existing
   wildcard certificate; Prometheus and Loki are loopback-only and have no
   Caddy route. The Grafana admin password is generated inside the guest at
-  `/etc/grafana/admin-password` (root-only). Provisioned dashboards: Homelab
-  Host, Homelab Instances, IncusOS (host metrics + syslog logs), and the
-  official Incus dashboard (ID 19727 revision 15, datasource-bound).
+  `/etc/grafana/admin-password` (root-only). The provisioned dashboard is the
+  official Incus dashboard (ID 19727 revision 15, datasource-bound); its Loki
+  panels are bound to the IncusOS syslog stream (`{job="incusos-syslog"}`).
 
 ## Least privilege
 

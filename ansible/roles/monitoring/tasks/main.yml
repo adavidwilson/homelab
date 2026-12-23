@@ -326,23 +326,15 @@
     mode: "0644"
   register: grafana_dashboard_provider
 
-- name: Install Grafana host dashboard
-  ansible.builtin.copy:
-    src: dashboards/host.json
-    dest: /var/lib/grafana/dashboards/host.json
-    owner: root
-    group: root
-    mode: "0644"
-  register: grafana_dashboard_host
-
-- name: Install Grafana instances dashboard
-  ansible.builtin.copy:
-    src: dashboards/instances.json
-    dest: /var/lib/grafana/dashboards/instances.json
-    owner: root
-    group: root
-    mode: "0644"
-  register: grafana_dashboard_instances
+- name: Remove superseded custom Grafana dashboards
+  ansible.builtin.file:
+    path: "/var/lib/grafana/dashboards/{{ item }}"
+    state: absent
+  loop:
+    - host.json
+    - instances.json
+    - incusos.json
+  register: grafana_dashboard_removed
 
 - name: Install Grafana official Incus dashboard
   ansible.builtin.copy:
@@ -352,15 +344,6 @@
     group: root
     mode: "0644"
   register: grafana_dashboard_incus
-
-- name: Install Grafana IncusOS dashboard
-  ansible.builtin.copy:
-    src: dashboards/incusos.json
-    dest: /var/lib/grafana/dashboards/incusos.json
-    owner: root
-    group: root
-    mode: "0644"
-  register: grafana_dashboard_incusos
 
 - name: Install Grafana systemd unit
   ansible.builtin.template:
@@ -375,7 +358,7 @@
   ansible.builtin.systemd_service:
     name: grafana
     enabled: true
-    state: "{{ 'restarted' if (grafana_unit.changed or grafana_config.changed or grafana_datasources.changed or grafana_dashboard_provider.changed or grafana_dashboard_host.changed or grafana_dashboard_instances.changed or grafana_dashboard_incus.changed or grafana_dashboard_incusos.changed or grafana_env.changed or grafana_extract.changed) else 'started' }}"
+    state: "{{ 'restarted' if (grafana_unit.changed or grafana_config.changed or grafana_datasources.changed or grafana_dashboard_provider.changed or grafana_dashboard_incus.changed or grafana_env.changed or grafana_extract.changed) else 'started' }}"
     daemon_reload: true
 
 - name: Verify monitoring services respond locally
@@ -395,4 +378,18 @@
     exit 1
   args:
     executable: /bin/bash
+  changed_when: false
+
+- name: Delete superseded custom Grafana dashboards via API
+  ansible.builtin.shell: |
+    set -euo pipefail
+    pw=$(cat /etc/grafana/admin-password)
+    for uid in homelab-host homelab-instances homelab-incusos; do
+      code=$(curl -sS --max-time 5 -o /dev/null -w "%{http_code}" \
+        -u "admin:$pw" -X DELETE "http://127.0.0.1:3000/api/dashboards/uid/$uid") || true
+      case "$code" in 200|404) ;; *) echo "delete $uid returned $code" >&2; exit 1 ;; esac
+    done
+  args:
+    executable: /bin/bash
+  no_log: true
   changed_when: false

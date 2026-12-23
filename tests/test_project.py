@@ -310,5 +310,19 @@ class SeedTests(unittest.TestCase):
         self.assertNotIn("network.yaml", files)
 
 
+class BootstrapCertPathTests(unittest.TestCase):
+    def test_monitoring_and_management_use_shared_host_cert_path(self):
+        monitoring = (ROOT / "ansible/roles/monitoring/tasks/main.yml").read_text()
+        self.assertIn("incus_server_cert_path | default('/root/.config/incus/servercerts/' ~ site_hostname ~ '.crt')", monitoring)
+        management = (ROOT / "ansible/roles/management/tasks/main.yml").read_text()
+        self.assertIn(
+            'dest: "/root/.config/incus/servercerts/{{ site_hostname }}.crt"',
+            management,
+        )
+        self.assertNotIn("servercerts/atlas.crt", management)
+        bootstrap = (ROOT / "scripts/bootstrap.sh").read_text()
+        self.assertIn("-e \"incus_server_cert_path=$CONF/servercerts/atlas.crt\"", bootstrap)
+
+
 if __name__ == "__main__":
     unittest.main()

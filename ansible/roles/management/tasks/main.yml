@@ -138,7 +138,7 @@
 - name: Upload pinned host Incus server certificate
   ansible.builtin.copy:
     src: "{{ incus_server_cert_path }}"
-    dest: /root/.config/incus/servercerts/atlas.crt
+    dest: "/root/.config/incus/servercerts/{{ site_hostname }}.crt"
     owner: root
     group: root
     mode: "0644"

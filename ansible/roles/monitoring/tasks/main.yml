@@ -149,7 +149,7 @@
 
 - name: Install Incus host certificate for Prometheus TLS verification
   ansible.builtin.copy:
-    content: "{{ lookup('file', '/root/.config/incus/servercerts/' ~ site_hostname ~ '.crt') }}"
+    content: "{{ lookup('file', incus_server_cert_path | default('/root/.config/incus/servercerts/' ~ site_hostname ~ '.crt')) }}"
     dest: /etc/prometheus/tls/incus-host.crt
     owner: root
     group: prometheus

@@ -216,6 +216,7 @@ echo "== configuring service guests via Ansible"
     -e "caddy_bin_path=$CADDY_BIN" \
     -e "caddy_bin_sha256=$CADDY_BIN_SHA256" \
     -e "update_mirror_dir=$UPDATE_MIRROR" \
+    -e "incus_server_cert_path=$CONF/servercerts/atlas.crt" \
     -e "ansible_ssh_private_key_file=$BOOT/hermes_ed25519"
 )
 

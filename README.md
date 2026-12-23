@@ -291,3 +291,19 @@ backups, visual TUI footer confirmation, and Quick Sync/i915 transcode.
   NVIDIA kernel modules are not built.
 * Custom updates require the custom signed update channel (`docs/updates.md`);
   upstream update servers will not verify against a custom-signed image.
+
+## License
+
+This is an unofficial modified build of
+[IncusOS](https://github.com/lxc/incus-os) by Linux Containers and contributors
+(Apache-2.0). See [NOTICE](NOTICE) for attribution.
+
+Original code, patches, scripts, templates and documentation in this repository
+are licensed under **AGPL-3.0-or-later** unless otherwise noted. The patches in
+`patches/` apply to Apache-2.0 upstream IncusOS source; upstream portions
+remain under Apache-2.0 and both license texts are included in
+[LICENSES/](LICENSES/) (`LICENSE` contains the full AGPL-3.0 text). The
+combined patched work is distributed under AGPL-3.0-or-later with the
+Apache-2.0 notices preserved. Documentation is kept under the same license as
+the code to avoid per-file license bookkeeping; see `docs/` for the design and
+build details.

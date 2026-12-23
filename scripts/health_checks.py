@@ -595,41 +595,47 @@ def main():
 
     if "hermes" in states:
         result["guest_hermes"] = "pass" if states["hermes"] == "RUNNING" else "fail"
-        rc, out, _ = sh(
-            ["incus", "exec", "-T", "hermes", "--", "systemctl", "is-active", "ssh"]
+        remote = (
+            "printf 'ssh=%s\\n' \"$(systemctl is-active ssh || true)\"; "
+            "printf 'vnc=%s\\n' \"$(systemctl is-active hermes-vnc || true)\"; "
+            "ss -ltn | grep -q ':22 ' && echo ssh_listener=1 || echo ssh_listener=0; "
+            "ss -ltn | grep -q ':5900 ' && echo vnc_listener=1 || echo vnc_listener=0; "
+            "test -f /home/hermes/.hermes/.homelab-installed && echo agent=1 || echo agent=0"
         )
-        result["hermes_ssh_service"] = "pass" if rc == 0 and out == "active" else "fail"
         rc, out, _ = sh(
             [
-                "incus",
-                "exec",
-                "-T",
-                "hermes",
-                "--",
-                "systemctl",
-                "is-active",
-                "hermes-vnc",
+                "ssh",
+                "-i",
+                "/root/.ssh/homelab_hermes_ed25519",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=5",
+                "-o",
+                "StrictHostKeyChecking=no",
+                "-o",
+                "UserKnownHostsFile=/dev/null",
+                "-o",
+                "LogLevel=ERROR",
+                "root@10.10.0.40",
+                remote,
             ]
         )
-        result["hermes_vnc_service"] = "pass" if rc == 0 and out == "active" else "fail"
-        rc, out, _ = sh(["incus", "exec", "-T", "hermes", "--", "ss", "-ltn"])
-        result["hermes_ssh_listener"] = "pass" if rc == 0 and ":22 " in out else "fail"
+        vals = {}
+        if rc == 0:
+            for line in out.splitlines():
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    vals[key] = value
+        result["hermes_ssh_service"] = "pass" if vals.get("ssh") == "active" else "fail"
+        result["hermes_vnc_service"] = "pass" if vals.get("vnc") == "active" else "fail"
+        result["hermes_ssh_listener"] = (
+            "pass" if vals.get("ssh_listener") == "1" else "fail"
+        )
         result["hermes_vnc_listener"] = (
-            "pass" if rc == 0 and ":5900 " in out else "fail"
+            "pass" if vals.get("vnc_listener") == "1" else "fail"
         )
-        rc, _, _ = sh(
-            [
-                "incus",
-                "exec",
-                "-T",
-                "hermes",
-                "--",
-                "test",
-                "-f",
-                "/home/hermes/.hermes/.homelab-installed",
-            ]
-        )
-        result["hermes_agent_installed"] = "pass" if rc == 0 else "fail"
+        result["hermes_agent_installed"] = "pass" if vals.get("agent") == "1" else "fail"
 
     print(json.dumps(result, indent=2))
     return 0 if all(v == "pass" for v in result.values()) else 1

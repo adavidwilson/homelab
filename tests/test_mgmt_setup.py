@@ -201,6 +201,12 @@ class HardenBareRepoTests(unittest.TestCase):
         self.assertIn('git config --file "$BARE/config"', text)
         self.assertNotIn('symbolic-ref HEAD', text)
 
+    def test_harden_replaces_head_via_root_owned_temp_file(self):
+        text = HARDEN.read_text()
+        self.assertNotIn('> "$BARE/HEAD"', text)
+        self.assertIn('mktemp "$BARE/.HEAD.harden.XXXXXX"', text)
+        self.assertIn('mv -f "$head_tmp" "$BARE/HEAD"', text)
+
     def test_root_fetches_use_deploy_upload_pack(self):
         wrapper = ROOT / "mgmt" / "files" / "git-upload-pack-deploy"
         self.assertTrue(wrapper.stat().st_mode & 0o111)

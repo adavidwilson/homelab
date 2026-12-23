@@ -57,7 +57,15 @@ git config --file "$BARE/config" receive.autogc false
 git config --file "$BARE/config" maintenance.auto false
 git config --file "$BARE/config" gc.auto 0
 # The loop uses main; avoid a stale default-branch HEAD (e.g. master).
-printf 'ref: refs/heads/main\n' > "$BARE/HEAD"
+# HEAD may be owned by deploy in a sticky group-writable repo root, where
+# fs.protected_regular can block root opening it directly; replace via a
+# root-owned temporary file and rename instead.
+head_tmp="$(mktemp "$BARE/.HEAD.harden.XXXXXX")"
+trap 'rm -f "$head_tmp"' EXIT
+printf 'ref: refs/heads/main\n' > "$head_tmp"
+chmod 0644 "$head_tmp"
+mv -f "$head_tmp" "$BARE/HEAD"
+trap - EXIT
 
 mkdir -p "$BARE/refs/remotes"
 

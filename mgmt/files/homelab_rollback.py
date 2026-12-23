@@ -60,6 +60,14 @@ def ensure_timers_paused():
             systemctl("disable", t)
 
 
+def clear_dirty_marker():
+    """Clear the reconcile dirty marker only after a fully successful rollback."""
+    try:
+        (STATE / "reconcile-dirty").unlink()
+    except FileNotFoundError:
+        pass
+
+
 def snapshot_exists(guest, snap):
     p = incus(
         ["snapshot", "list", guest, "--format", "csv", "-c", "n"], check=False
@@ -410,10 +418,12 @@ def main_impl(change_id, manifest_path, manifest, change_dir, state_backup):
     manifest["rolled_back_at"] = result["updated_at"]
     manifest["rollback_health"] = health
     atomic_write_json(manifest_path, manifest, mode=0o600)
-    log(f"rollback {change_id}: complete state={result['state']}")
     print(json.dumps(result, indent=2))
     if not healthy:
+        log(f"rollback {change_id}: incomplete (health degraded) state={result['state']}")
         raise SystemExit(1)
+    clear_dirty_marker()
+    log(f"rollback {change_id}: complete state={result['state']}")
 
 
 def main():

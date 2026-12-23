@@ -95,7 +95,9 @@ directly without a Tailscale identity. All other guest bridges remain dropped.
   management guest, and its public half is used in cloud-init.
 - The deploy SSH key is generated per install (`out/bootstrap/deploy_ed25519`);
   its public half is installed on `mgmt` for `deploy`, and its private half is
-  installed at `/home/hermes/.ssh/mgmt_deploy_ed25519` on the Hermes VM.
+  copied to `/home/hermes/.ssh/mgmt_deploy_ed25519` with `incus file push`
+  when `ENABLE_HERMES` is not false; with `ENABLE_HERMES=false` that Hermes
+  copy is skipped.
 
 ## Idempotency and recovery
 

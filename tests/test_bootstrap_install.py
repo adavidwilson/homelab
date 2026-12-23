@@ -73,6 +73,22 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn("homelab-github-sync.timer", text)
         self.assertIn("loop:", text)
 
+    def test_bootstrap_skips_hermes_key_copy_when_disabled_uses_file_push(self):
+        text = BOOTSTRAP.read_text()
+        self.assertIn("ENABLE_HERMES=", text)
+        self.assertIn("skipping Hermes deploy key copy", text)
+        self.assertIn(
+            'incus file push "$BOOT/deploy_ed25519"', text
+        )
+        self.assertIn("hermes/tmp/mgmt-deploy-ed25519", text)
+        self.assertIn(
+            "install -m 600 -o hermes -g hermes /tmp/mgmt-deploy-ed25519 "
+            "/home/hermes/.ssh/mgmt_deploy_ed25519",
+            text,
+        )
+        self.assertNotIn("scp ", text)
+        self.assertNotIn("StrictHostKeyChecking", text)
+
 
 if __name__ == "__main__":
     unittest.main()

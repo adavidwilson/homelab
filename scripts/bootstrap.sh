@@ -66,7 +66,7 @@ done
   exit 2
 }
 
-for bin in tofu ansible-playbook ansible-galaxy incus openssl ssh-keygen ssh scp python3 tar; do
+for bin in tofu ansible-playbook ansible-galaxy incus openssl ssh-keygen python3 tar; do
   command -v "$bin" >/dev/null 2>&1 || {
     echo "ERROR: required operator tool missing: $bin" >&2
     exit 1
@@ -230,17 +230,22 @@ echo "== configuring service guests via Ansible"
     -e "ansible_ssh_private_key_file=$BOOT/hermes_ed25519"
 )
 
+hermes_enabled=1
+if grep -q '^ENABLE_HERMES=' "$SITE_ENV"; then
+  hermes_enabled="$(sed -n 's/^ENABLE_HERMES=//p' "$SITE_ENV" | tail -n 1 | tr -d '"\r' | tr '[:upper:]' '[:lower:]')"
+fi
+case "$hermes_enabled" in
+  false|0|no|off) hermes_enabled=0 ;;
+esac
 echo "== installing deploy SSH key on Hermes VM"
-scp -q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
-  -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-  -i "$BOOT/hermes_ed25519" "$BOOT/deploy_ed25519" \
-  root@10.10.0.40:/tmp/homelab-deploy-ed25519
-ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
-  -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-  -i "$BOOT/hermes_ed25519" root@10.10.0.40 \
-  'install -d -m 700 -o hermes -g hermes /home/hermes/.ssh && \
-   install -m 600 -o hermes -g hermes /tmp/homelab-deploy-ed25519 /home/hermes/.ssh/mgmt_deploy_ed25519 && \
-   rm -f /tmp/homelab-deploy-ed25519'
+if [ "$hermes_enabled" = 1 ]; then
+  INCUS_CONF="$CONF" incus file push "$BOOT/deploy_ed25519" \
+    hermes/tmp/mgmt-deploy-ed25519
+  INCUS_CONF="$CONF" incus exec -T hermes -- \
+    sh -c 'install -d -m 700 -o hermes -g hermes /home/hermes/.ssh && install -m 600 -o hermes -g hermes /tmp/mgmt-deploy-ed25519 /home/hermes/.ssh/mgmt_deploy_ed25519 && rm -f /tmp/mgmt-deploy-ed25519'
+else
+  echo "ENABLE_HERMES=false; skipping Hermes deploy key copy"
+fi
 
 echo "== handing OpenTofu state to management guest"
 (

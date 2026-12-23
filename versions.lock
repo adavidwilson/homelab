@@ -33,6 +33,11 @@ LOKI_SHA256=85063c20203a7c1f24c2eaab3b057ae088a849118a1ee7828351785ce195af79
 ALLOY_VERSION=1.23.0
 ALLOY_SHA256=4f29754be839b01d336fc5cc1432a78f8e8c1dc6b827cc92d9f5adfcea5a7863
 
+# Provenance for the official Grafana.com Incus dashboard (ID 19727, revision 15);
+# the vendored JSON has datasource UIDs bound to the provisioned Prometheus/Loki.
+GRAFANA_INCUS_DASHBOARD_REVISION=15
+GRAFANA_INCUS_DASHBOARD_SHA256=dfe7f5d6fdea7d398cea9a02c235009509b264db3d5f44f0702771153adecae4
+
 # Builder tools used by the existing Wi-Fi image build
 MKOSI_VERSION=27.1
 GO_VERSION=1.27.5

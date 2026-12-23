@@ -344,6 +344,24 @@
     mode: "0644"
   register: grafana_dashboard_instances
 
+- name: Install Grafana official Incus dashboard
+  ansible.builtin.copy:
+    src: dashboards/incus.json
+    dest: /var/lib/grafana/dashboards/incus.json
+    owner: root
+    group: root
+    mode: "0644"
+  register: grafana_dashboard_incus
+
+- name: Install Grafana IncusOS dashboard
+  ansible.builtin.copy:
+    src: dashboards/incusos.json
+    dest: /var/lib/grafana/dashboards/incusos.json
+    owner: root
+    group: root
+    mode: "0644"
+  register: grafana_dashboard_incusos
+
 - name: Install Grafana systemd unit
   ansible.builtin.template:
     src: grafana.service.j2
@@ -357,7 +375,7 @@
   ansible.builtin.systemd_service:
     name: grafana
     enabled: true
-    state: "{{ 'restarted' if (grafana_unit.changed or grafana_config.changed or grafana_datasources.changed or grafana_dashboard_provider.changed or grafana_dashboard_host.changed or grafana_dashboard_instances.changed or grafana_env.changed or grafana_extract.changed) else 'started' }}"
+    state: "{{ 'restarted' if (grafana_unit.changed or grafana_config.changed or grafana_datasources.changed or grafana_dashboard_provider.changed or grafana_dashboard_host.changed or grafana_dashboard_instances.changed or grafana_dashboard_incus.changed or grafana_dashboard_incusos.changed or grafana_env.changed or grafana_extract.changed) else 'started' }}"
     daemon_reload: true
 
 - name: Verify monitoring services respond locally

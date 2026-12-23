@@ -55,7 +55,6 @@ KNOWN_NO_ANSIBLE_FILES = {
     "README.md",
     "site.env.example",
     "upstream.lock",
-    "versions.lock",
 }
 SHARED_ANSIBLE_FILES = {
     "ansible/ansible.cfg",
@@ -354,6 +353,38 @@ def _semantic_site_scope(base, head, scope, base_cfg, head_cfg):
             scope["notes"].append(f"site.yml play with complex hosts changed: {hosts}")
 
 
+def _parse_versions_text(text):
+    versions = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        versions[key.strip().lower()] = value.strip().strip('"').strip("'")
+    return versions
+
+
+def _versions_roles(head, keys):
+    """Map changed versions.lock keys to roles that reference them."""
+    roles = set()
+    for key in sorted(keys):
+        proc = subprocess.run(
+            ["git", "grep", "-l", "-F", key, head, "--", "ansible/roles"],
+            cwd=str(REPO),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode not in (0, 1):
+            raise RuntimeError(f"git grep failed for versions key {key}: {proc.stderr}")
+        for line in proc.stdout.splitlines():
+            path = line.split(":", 1)[1] if ":" in line else line
+            parts = path.split("/")
+            if len(parts) >= 3 and parts[0] == "ansible" and parts[1] == "roles":
+                roles.add(parts[2])
+    return roles
+
+
 def compute_change_scope(base, head):
     """Classify changed files into Ansible targets and catalog effects.
 
@@ -389,6 +420,7 @@ def compute_change_scope(base, head):
     roles = set()
     render_changed = False
     site_changed = False
+    versions_changed = False
     for f in files:
         if f.startswith("ansible/roles/"):
             parts = f.split("/")
@@ -409,6 +441,8 @@ def compute_change_scope(base, head):
             continue
         elif f == "scripts/render_config.py":
             render_changed = True
+        elif f == "versions.lock":
+            versions_changed = True
         elif f == "config/homelab.yaml":
             scope["catalog_changed"] = True
         elif f.startswith("tofu/"):
@@ -428,6 +462,26 @@ def compute_change_scope(base, head):
             continue
         else:
             scope["shared_all"] = True
+
+    if versions_changed:
+        try:
+            vb = _parse_versions_text(run(["git", "show", f"{base}:versions.lock"]))
+            vh = _parse_versions_text(run(["git", "show", f"{head}:versions.lock"]))
+            changed_keys = {
+                key for key in set(vb) | set(vh) if vb.get(key) != vh.get(key)
+            }
+            version_roles = _versions_roles(head, changed_keys)
+        except Exception as exc:  # noqa: BLE001
+            scope["shared_all"] = True
+            scope["notes"].append(f"versions.lock could not be compared: {exc}")
+            version_roles = set()
+        for role in version_roles:
+            if role == "management":
+                scope["manual_mgmt"] = True
+            elif role == "base":
+                scope["shared_all"] = True
+            else:
+                roles.add(role)
 
     base_cfg = head_cfg = None
     if scope["catalog_changed"] or roles or scope["shared_all"] or render_changed or site_changed:

@@ -151,6 +151,75 @@ class ScopeTests(unittest.TestCase):
             scope = reconcile.compute_change_scope("a" * 40, "b" * 40)
         self.assertTrue(scope["shared_all"])
 
+    def run_versions_scope(self, base_text, head_text, role_map):
+        from types import SimpleNamespace
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:3] == ["git", "diff", "--name-only"]:
+                return "versions.lock\n"
+            if cmd[:2] == ["git", "show"] and cmd[2].endswith(":versions.lock"):
+                return base_text if cmd[2].startswith("a") else head_text
+            raise AssertionError(cmd)
+
+        def fake_subproc(cmd, **kwargs):
+            if cmd[:2] == ["git", "grep"]:
+                key = cmd[4]
+                return SimpleNamespace(
+                    returncode=0 if key in role_map else 1,
+                    stdout=role_map.get(key, ""),
+                    stderr="",
+                )
+            raise AssertionError(cmd)
+
+        with mock.patch.object(reconcile, "run", side_effect=fake_run), mock.patch.object(
+            reconcile, "_config_at", return_value=sample_catalog()
+        ), mock.patch.object(
+            reconcile.subprocess, "run", side_effect=fake_subproc
+        ):
+            return reconcile.compute_change_scope("a" * 40, "b" * 40)
+
+    def test_versions_lock_monitoring_bump_targets_monitoring_only(self):
+        base = "PROMETHEUS_VERSION=3.17.0\nPROMETHEUS_SHA256=aaa\n"
+        head = "PROMETHEUS_VERSION=3.18.0\nPROMETHEUS_SHA256=bbb\n"
+        scope = self.run_versions_scope(
+            base,
+            head,
+            {
+                "prometheus_version": "HEAD:ansible/roles/monitoring/tasks/main.yml\n",
+                "prometheus_sha256": "HEAD:ansible/roles/monitoring/tasks/main.yml\n",
+            },
+        )
+        self.assertFalse(scope["shared_all"])
+        self.assertEqual(scope["targets"], {"monitoring"})
+        self.assertFalse(scope["manual_mgmt"])
+
+    def test_versions_lock_hermes_commit_targets_hermes(self):
+        scope = self.run_versions_scope(
+            "HERMES_AGENT_COMMIT=aaa\n",
+            "HERMES_AGENT_COMMIT=bbb\n",
+            {"hermes_agent_commit": "HEAD:ansible/roles/hermes/tasks/main.yml\n"},
+        )
+        self.assertFalse(scope["shared_all"])
+        self.assertEqual(scope["targets"], {"hermes"})
+
+    def test_versions_lock_management_version_is_manual_mgmt(self):
+        scope = self.run_versions_scope(
+            "TOFU_VERSION=1.0\n",
+            "TOFU_VERSION=1.1\n",
+            {"tofu_version": "HEAD:ansible/roles/management/tasks/main.yml\n"},
+        )
+        self.assertTrue(scope["manual_mgmt"])
+        self.assertEqual(scope["targets"], set())
+
+    def test_versions_lock_build_only_bump_targets_nothing(self):
+        scope = self.run_versions_scope(
+            "GO_VERSION=1.27.5\n",
+            "GO_VERSION=1.27.6\n",
+            {},
+        )
+        self.assertFalse(scope["shared_all"])
+        self.assertEqual(scope["targets"], set())
+
     def test_site_play_change_targets_role(self):
         base_play = {
             "name": "Provision monitoring guest",

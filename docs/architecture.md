@@ -126,6 +126,12 @@ All changes live in `patches/` (applied to the pinned upstream tree by
 | `incus-osd/internal/nftables/nft.go` | Allow the management guest (`iifname homelab0 ip saddr 10.10.0.2 tcp dport 8443 accept`) before the API drop rule. |
 | `mkosi.repart/01-seed-data.conf` | Enlarge the seed-data partition from 100 MiB to 2 GiB for the baked artifact. |
 
+### `0004-skip-existing-preseed-certificates.patch`
+
+| File | Change |
+|---|---|
+| `incus-osd/internal/applications/app_incus.go` | Before `ApplyServerPreseed`, drop any preseed certificates whose PEM fingerprint is already present in the Incus trust store (logging `Skipping already trusted preseed certificate`). Baked-app version changes reset `Initialized`, so the seed preseed is re-applied against persistent Incus state; otherwise `CreateCertificate` fails with `Certificate already in trust store`, initialization never completes, and the fallback HTTPS listener warning appears every boot. |
+
 ### Project-side (not upstream patches)
 
 `test/overlay/` (probe + mac80211_hwsim hostapd/dnsmasq AP simulator) is only

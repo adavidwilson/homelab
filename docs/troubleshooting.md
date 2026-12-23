@@ -109,6 +109,17 @@
 * **No network after `force_reboot`**: remove USB media; if the installer
   rebooted while USB still attached, IncusOS detects the install-complete EFI
   variable and waits for media removal rather than reinstalling.
+* **Boot log: `Failed to create certificate "admin": Certificate already in
+  trust store` followed by `Primary application incus failed to start` /
+  `Fallback HTTPS listener started`** — on OS/application version changes the
+  baked application installer resets `Initialized`, so `incus-osd` re-applies
+  the `incus.yaml` seed preseed against persistent Incus state; the existing
+  trusted `admin` certificate makes `ApplyServerPreseed` fail, initialization
+  never completes, and the fallback listener starts. Fixed by
+  `patches/0004` (skip preseed certificates already in the trust store; logs
+  `Skipping already trusted preseed certificate` instead). Verify
+  `/os/1.0/applications/incus` reports `initialized: true` and the boot journal
+  contains neither the certificate error nor the fallback-listener warning.
 * **Update check S/MIME error**: provider points at a server whose index isn't
   signed by our update CA (e.g., upstream default) or the internal update
   server is not running. Configure `provider.yaml` (`server_url`, `update_ca`)

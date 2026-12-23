@@ -3,11 +3,12 @@
 ## What was implemented
 
 * **Patched IncusOS** pinned at upstream `lxc/incus-os`
-  `464517a425e5e06992f4aa8e7ba1a450e34d06ef`, maintained as three patches
+  `464517a425e5e06992f4aa8e7ba1a450e34d06ef`, maintained as four patches
   (`patches/0001-wireless-iwd-network-and-seed-support.patch`,
   `patches/0002-build-adjustments-for-rootless-wifi-appliance.patch`,
-  `patches/0003-baked-incus-app.patch`) applied by `scripts/build.sh` to a
-  clean upstream checkout.
+  `patches/0003-baked-incus-app.patch`,
+  `patches/0004-skip-existing-preseed-certificates.patch`) applied by
+  `scripts/build.sh` to a clean upstream checkout.
 * **Wi-Fi as a first-class interface**: `wireless` object (ssid/passphrase/
   hidden), wireless state reporting, `hwaddr: auto`, 90 s association timeout,
   non-fatal boot when the AP is absent, validation rules, and no bridge/veth/
@@ -272,18 +273,26 @@ The appliance was installed and bootstrapped on a physical N100 mini-PC.
   `TestOS - Secure Boot 4 R1` (`dbx`, fingerprint `250A5E12…`) — each followed
   by a reboot and `Secure Boot update confirmed` in the journal; a subsequent
   full check completed with `needs_reboot=false` and all six guests / 23-of-23
-  health checks passed. Encryption recovery keys are present on the host
-  (`encryption_recovery_keys_retrieved=false`) and must still be retrieved and
-  stored offline. Tailscale split DNS for `lab.example.com` → `10.10.0.53`
-  was already configured.
+  health checks passed. Recovery keys were rotated on 2026-12-22 after
+  accidental exposure in tool output (new LUKS and ZFS `local` keys stored
+  under `keys/recovery/`; operator backup archive under `out/backups/`) and
+  `encryption_recovery_keys_retrieved` was set to `true`. The reusable
+  Tailscale auth key was revoked. Later that day the host was live-upgraded to
+  `202612230030` via a full mgmt-triggered update check (reboot ~38 s);
+  `patches/0004` makes the seed preseed idempotent, so the version-change boot
+  logged `Skipping already trusted preseed certificate`, reported
+  `/os/1.0/applications/incus` `initialized=true`, and had no `Failed to create
+  certificate "admin"` error or fallback HTTPS listener warning; a second
+  reboot confirmed clean logs and 23/23 health checks. Tailscale split DNS for
+  `lab.example.com` → `10.10.0.53` was already configured.
 
 ## What remains untested / needs manual work
 
 * **Hardware validation follow-ups on the N100**: WPA3-SAE association (bring-up
   used a WPA2-class AP); exact Wi-Fi chipset/firmware load (`lspci -nnk`/`dmesg`
-  not recorded); LAN-side `:8443` isolation from a separate LAN host; recovery
-  key retrieval/storage and the recovery-key restore path
-  (`encryption_recovery_keys_retrieved=false`); Quick Sync/i915 transcode;
+  not recorded); LAN-side `:8443` isolation from a separate LAN host; the
+  recovery-key restore path (retrieval/storage is complete and marked
+  retrieved); Quick Sync/i915 transcode;
   long-run stability/power.
 * **Update policy on hardware / full OS A/B with auto_reboot**: the manual
   mgmt-triggered OS-only update check with `auto_reboot: true` (`202612221200`
@@ -317,23 +326,24 @@ The appliance was installed and bootstrapped on a physical N100 mini-PC.
    `secrets/tailscale-authkey`; `secrets/desec-token`). `site.env` is set to
    `CADDY_ACME_MODE=production` (it is gitignored — keep it with the repo on
    the tailnet operator machine used for `make bootstrap`).
-2. Artifacts are built for image `202612222120`: production image, signed
-   update mirror (`out/update-mirror`, carrying `202612221200` and
-   `202612222120`) and the single-USB site image
-   (`out/deploy/atlas.{iso,img}` with embedded seed + `atlas.seed.tar` +
-   `atlas.sha256`; overwrite/destroy the USB and treat the image as secret
-   after install).
+2. Artifacts are built for image `202612230030`: production image, signed
+   update mirror (`out/update-mirror`, carrying `202612222120` and
+   `202612230030`). The single-USB site image (`out/deploy/atlas.{iso,img}`
+   with embedded seed + `atlas.seed.tar` + `atlas.sha256`) is still built from
+   `202612222120`; rebuild it from `202612230030` after supplying a fresh
+   Tailscale auth key (the embedded key was revoked). Overwrite/destroy the USB
+   and treat the image as secret after install.
 3. **Done on the physical N100 (2026-12-22)**: firmware UEFI/TPM/Secure Boot
    Setup Mode, USB boot/install, Tailscale join + subnet route approval,
    production ACME certificate, operator bootstrap and tailnet modality
    verification (see "Physical N100 deployment" above).
-4. **Still outstanding on the physical N100**: retrieve and store the
-   encryption recovery key (`encryption_recovery_keys_retrieved=false`);
-   revoke/rotate the reusable Tailscale auth key used in the seed; destroy the
-   single-USB install media; exercise the scheduled maintenance-window update
-   path and the rollback path; visually confirm the TUI Wi-Fi footer on the
-   console (OS is now `202612222120`); complete `docs/hardware.md` hardware
-   checklist items still open; back up `keys/incusos/` offline.
+4. **Still outstanding on the physical N100**: destroy the single-USB install
+   media; exercise the scheduled maintenance-window update path and the
+   rollback path; visually confirm the TUI Wi-Fi footer on the console (OS is
+   now `202612230030`); complete `docs/hardware.md` hardware checklist items
+   still open. Recovery keys were rotated, archived and marked retrieved; the
+   reusable Tailscale auth key was revoked; a fresh auth key is needed before
+   rebuilding the site image.
 
 ## Suitability for deployment on the target N100
 

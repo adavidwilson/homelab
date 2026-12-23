@@ -1,0 +1,90 @@
+--- a/incus-osd/internal/applications/app_incus.go
++++ b/incus-osd/internal/applications/app_incus.go
+@@ -2,7 +2,10 @@
+ 
+ import (
+ 	"context"
++	"crypto/sha256"
+ 	"crypto/tls"
++	"encoding/hex"
++	"encoding/pem"
+ 	"errors"
+ 	"fmt"
+ 	"io"
+@@ -304,6 +307,11 @@
+ 	if incusSeed.Preseed != nil {
+ 		a.skipExistingLocalStorage(ctx, incusSeed.Preseed)
+ 
++		err = a.skipExistingCertificates(ctx, c, incusSeed.Preseed)
++		if err != nil {
++			return err
++		}
++
+ 		err = c.ApplyServerPreseed(*incusSeed.Preseed)
+ 		if err != nil {
+ 			return err
+@@ -751,6 +759,64 @@
+ 	return logsPath, true
+ }
+ 
++// skipExistingCertificates drops preseed certificates that are already present
++// in the Incus trust store. The seed partition outlives OS/application version
++// updates, and baked applications reset Initialized on version changes, so
++// re-applying the preseed must not fail on an already-trusted certificate.
++func (*incus) skipExistingCertificates(ctx context.Context, c incusclient.InstanceServer, preseed *incusapi.InitPreseed) error {
++	if len(preseed.Certificates) == 0 {
++		return nil
++	}
++
++	existingCerts, err := c.GetCertificates()
++	if err != nil {
++		return err
++	}
++
++	knownFingerprints := make(map[string]struct{}, len(existingCerts))
++
++	for _, cert := range existingCerts {
++		fingerprint := strings.ToLower(cert.Fingerprint)
++		if fingerprint == "" {
++			block, _ := pem.Decode([]byte(cert.Certificate))
++			if block == nil {
++				continue
++			}
++
++			sum := sha256.Sum256(block.Bytes)
++			fingerprint = hex.EncodeToString(sum[:])
++		}
++
++		knownFingerprints[fingerprint] = struct{}{}
++	}
++
++	kept := make([]incusapi.CertificatesPost, 0, len(preseed.Certificates))
++
++	for _, cert := range preseed.Certificates {
++		block, _ := pem.Decode([]byte(cert.Certificate))
++		if block == nil {
++			kept = append(kept, cert)
++
++			continue
++		}
++
++		sum := sha256.Sum256(block.Bytes)
++		fingerprint := hex.EncodeToString(sum[:])
++
++		if _, ok := knownFingerprints[fingerprint]; ok {
++			slog.InfoContext(ctx, "Skipping already trusted preseed certificate", "name", cert.Name, "fingerprint", fingerprint)
++
++			continue
++		}
++
++		kept = append(kept, cert)
++	}
++
++	preseed.Certificates = kept
++
++	return nil
++}
++
+ // skipExistingLocalStorage drops preseed entries relying on the local/incus dataset when it already exists.
+ func (*incus) skipExistingLocalStorage(ctx context.Context, preseed *incusapi.InitPreseed) {
+ 	if !storage.DatasetExists(ctx, "local/incus") {

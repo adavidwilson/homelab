@@ -51,7 +51,8 @@ Steps performed (all under `out/`, never touching `secrets/` except reading):
    `upstream.lock`, resets tracked files.
 2. **Patch application** — applies all `patches/*.patch` in order
    (`0001` Wi-Fi support, `0002` rootless build adjustments and app-skip
-   filter, `0003` baked applications and management firewall exception) with
+   filter, `0003` baked applications and management firewall exception,
+   `0004` idempotent-seed certificate handling on app updates) with
    `git apply`. Fails loudly if the
    pinned upstream moves and a patch no longer applies; never silently drops a
    change.

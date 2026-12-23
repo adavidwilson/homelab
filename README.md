@@ -55,6 +55,11 @@ the smallest practical patch set (`patches/`):
   the seed-data partition behind the seed tar area (`patches/0003`).
   `incus-osd` installs and verifies it before the startup update check, so
   first boot does not depend on an external update server.
+* **Idempotent preseed on app updates:** when a baked application version
+  changes, `incus-osd` resets its initialized state and re-applies the
+  `incus.yaml` seed. `patches/0004` filters out certificates already present in
+  the Incus trust store before applying the preseed, avoiding the boot-time
+  `admin` certificate error and the fallback HTTPS listener warning.
 
 Guests are never bridged directly onto Wi-Fi. The topology is:
 
@@ -170,25 +175,29 @@ using the same OpenTofu root and playbooks used by reconciliation.
 
 Authoritative details and evidence are in [docs/testing.md](docs/testing.md)
 and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest results (2026-12-22:
-production image `202612222120`; latest test image `202612221700-test`):
+production image `202612230030`; latest test image `202612221700-test`):
 
 * `scripts/validate_project.sh`: **29 passed, 0 failed** — sequential patch
   application, Go build/unit tests, gofmt, patch assertions (incl. baked
   gpu-support app list and `INCUSOS_SKIP_APPS`), seed hygiene, image
   GPT/raw→ISO parity, baked `incus.raw` + `gpu-support.raw` header checks,
   package manifest checks and UKI signature verification.
-* Production image `202612222120` built (base, incus, debug, gpu-support;
+* Production image `202612230030` built (base, incus, debug, gpu-support;
   both sysexts baked; NVIDIA userland/kernel modules skipped; includes the
-  TUI Wi-Fi IP footer fix — wireless interfaces resolve `wifi` → `wlan0`). Signed
-  update mirror published in `out/update-mirror` (2.2 GiB per release; now
-  carries `202612221200` and `202612222120`). Site image switched to
-  Let's Encrypt **production** ACME (`site.env` `CADDY_ACME_MODE=production`)
-  and rebuilt for the **single-USB flow** from `202612222120`: `out/deploy/atlas.{iso,img}` now
-  contain the embedded rendered seed (real Wi-Fi/Tailscale credentials; 0600,
-  treat as a secret), with `atlas.seed.tar` and `atlas.sha256` (checksums
-  verified). The earlier separate `atlas-seed.img` was removed; `--separate-seed`
-  remains available for the two-USB flow. ACME mode is read from `site.env` by
-  `bootstrap.sh` at deploy time (the site image itself carries no ACME setting).
+  TUI Wi-Fi IP footer fix and `patches/0004` idempotent seed-preseed
+  certificate handling). Signed update mirror published in
+  `out/update-mirror` (2.2 GiB per release; now carries `202612222120` and
+  `202612230030`; `202612221200` moved to `out/mirror-backup/`). Site image
+  switched to Let's Encrypt **production** ACME (`site.env`
+  `CADDY_ACME_MODE=production`) and rebuilt for the **single-USB flow** from
+  `202612222120`: `out/deploy/atlas.{iso,img}` now contain the embedded
+  rendered seed (real Wi-Fi/Tailscale credentials; 0600, treat as a secret),
+  with `atlas.seed.tar` and `atlas.sha256` (checksums verified). The site
+  image was not rebuilt for `202612230030` because the embedded Tailscale auth
+  key was revoked; rebuild it after supplying a fresh key. The earlier
+  separate `atlas-seed.img` was removed; `--separate-seed` remains available
+  for the two-USB flow. ACME mode is read from `site.env` by `bootstrap.sh` at
+  deploy time (the site image itself carries no ACME setting).
 * QEMU E2E on `202612221600-test`: wired **PASS 19/19** (2 boots, 173.6 s);
   Wi-Fi **PASS 43/43** (2 boots, 284.6 s; baked app install, association/
   DHCP/DNS/HTTP, firewall isolation, AP outage recovery, seed scrub, reboot
@@ -242,8 +251,17 @@ production image `202612222120`; latest test image `202612221700-test`):
   update-server guest starts after Incus; full update checks via the mgmt API
   then applied and confirmed the pending Secure Boot key updates (DB-3 `db`,
   DBX-4 `dbx`) across two reboots, and the publisher now emits
-  `SecureBootKeys_<version>.tar.gz`. Recovery-key retrieval is still pending
-  (`encryption_recovery_keys_retrieved=false`).
+  `SecureBootKeys_<version>.tar.gz`. Recovery keys were rotated on 2026-12-22
+  (new LUKS and ZFS `local` keys stored under `keys/recovery/`, with the
+  operator backup archive under `out/backups/`) and
+  `encryption_recovery_keys_retrieved` was set to `true`; the reusable
+  Tailscale auth key was revoked. Host was live-upgraded again to
+  `202612230030` via a full mgmt-triggered update check (reboot ~38 s):
+  `patches/0004` makes the seed preseed idempotent, so the version-change boot
+  logged `Skipping already trusted preseed certificate`, reported
+  `applications/incus` `initialized=true`, and started with no certificate
+  error or fallback HTTPS listener; a second reboot confirmed clean logs and
+  23/23 health checks.
 
 Still untested on the physical N100: WPA3-SAE, exact chipset/firmware log
 capture, LAN-side `:8443` isolation check, recovery-key restore, scheduled

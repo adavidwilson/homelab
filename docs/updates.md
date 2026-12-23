@@ -121,7 +121,12 @@ unless one has upstream's production keys. Therefore:
   2026-12-22: `TestOS - Secure Boot 3 R1` (`db`, SHA256
   `FA48633B…B828190`) and `TestOS - Secure Boot 4 R1` (`dbx`, `250A5E12…238DBB3`)
   were applied and confirmed across two reboots, and the following full check
-  completed with `needs_reboot=false`. Manual checks can be triggered from a
+  completed with `needs_reboot=false`. A later full check on 2026-12-22
+  upgraded the N100 from `202612222120` to `202612230030` (reboot ~38 s);
+  `patches/0004` makes the seed preseed idempotent on app version changes, so
+  the boot logs report `Skipping already trusted preseed certificate` instead
+  of the `Failed to create certificate "admin"` / fallback HTTPS listener
+  errors. Manual checks can be triggered from a
   trusted client with `POST /os/1.0/system/update/:check` (`{}` or
   `{"os_only":true}` / `{"skip_secure_boot":true}`).
 * **Rollback is manual, not automatic.** IncusOS keeps the previous slot's UKI

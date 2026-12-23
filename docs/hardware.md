@@ -134,7 +134,7 @@ Validated on a real N100 mini-PC from the single-USB site image
   `/os/1.0/system/security`); TPM 2.0 sealing (`root` and `swap` volumes
   `unlocked (TPM)`); real Wi-Fi association with DHCP on `wlan0` (WPA2-class
   network); Tailscale join as `atlas` with `10.10.0.0/24` advertised and route
-  approved; operator bootstrap over the tailnet (six guests Running, all play
+  approved); operator bootstrap over the tailnet (six guests Running, all play
   recaps 0 failed, 2133 s); production Let's Encrypt wildcard certificate
   issued by deSEC DNS-01 and accepted by system trust; `mgmt` reconciliation
   `healthy` with 23/23 health checks; tailnet client verified DNS names,
@@ -145,15 +145,18 @@ Validated on a real N100 mini-PC from the single-USB site image
   from `mgmt` applied and confirmed both pending Secure Boot key updates
   (`TestOS - Secure Boot 3 R1` in `db`, `TestOS - Secure Boot 4 R1` in `dbx`)
   across two reboots, finishing with `needs_reboot=false` and 23/23 health.
+  Recovery keys were rotated on 2026-12-22 and marked retrieved
+  (`encryption_recovery_keys_retrieved=true`); the host was then live-upgraded
+  to `202612230030` (~38 s reboot, 23/23 health), where `patches/0004` removed
+  the boot-time `admin` certificate error and Incus fallback HTTPS listener
+  warning on both the version-change boot and a subsequent reboot.
 * **Still to verify**: WPA3-SAE association on the real AP; exact Wi-Fi
   chipset/firmware load (`lspci -nnk`/`dmesg` not captured during bring-up);
-  retrieving and storing the encryption recovery key
-  (`encryption_recovery_keys_retrieved` was still `false` after bootstrap) and
   the recovery-key restore path; LAN-side `:8443` isolation from a separate
   LAN host; firmware boot-menu rollback / `next_boot_version: oldest`;
   scheduled maintenance-window update checks and the firmware-dropped Secure
   Boot manual-enrollment path; GPU/Quick Sync transcode.
 * **TUI note**: the original N100 image `202612221200` omitted Wi-Fi IPs from
   the TUI `Network configuration` footer (logical `wifi` name vs `wlan0`); the
-  host now runs the fixed image `202612222120` after the live upgrade.
+  host now runs `202612230030` (includes the TUI fix and `patches/0004`).
   Visual confirmation on the console is still user-observable.

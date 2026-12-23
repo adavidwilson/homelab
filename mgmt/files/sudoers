@@ -1,0 +1,2 @@
+Defaults:deploy !requiretty
+deploy ALL=(root) NOPASSWD: /usr/local/sbin/homelab-status, /usr/local/sbin/homelab-logs, /usr/local/sbin/homelab-logs *, /usr/local/sbin/homelab-reconcile, /usr/local/sbin/homelab-reconcile *, /usr/local/sbin/homelab-snapshot *, /usr/local/sbin/homelab-rollback *

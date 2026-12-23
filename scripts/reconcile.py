@@ -479,6 +479,10 @@ def compute_change_scope(base, head):
             render_changed = True
         elif f == "versions.lock":
             versions_changed = True
+        elif f == "mgmt/" or f.startswith("mgmt/"):
+            # Management-guest setup bundle: installed by hand or bootstrap,
+            # never by reconciliation.
+            scope["manual_mgmt"] = True
         elif f == "config/homelab.yaml":
             scope["catalog_changed"] = True
         elif f.startswith("tofu/"):

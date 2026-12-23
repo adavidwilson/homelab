@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+pull=0
+resume=0
+force=""
+for arg in "$@"; do
+  case "$arg" in
+    --pull-github) pull=1 ;;
+    --resume) resume=1 ;;
+    --force-plan) force="--force-plan" ;;
+    *) echo "usage: homelab-reconcile [--pull-github] [--resume] [--force-plan]" >&2; exit 2 ;;
+  esac
+done
+if [ "$resume" = 1 ]; then
+  systemctl enable --now homelab-reconcile.timer homelab-github-sync.timer
+fi
+if [ "$pull" = 1 ]; then
+  /usr/local/lib/homelab-ops/github_sync.py
+fi
+if [ "$resume" = 1 ] && [ "$pull" = 0 ] && [ "$#" = 1 ]; then
+  exit 0
+fi
+# Advance the working tree to origin/main before loading repo code so that a
+# commit changing scripts/reconcile.py is interpreted by its own scoping logic.
+if [ -d /srv/homelab/.git ]; then
+  git -C /srv/homelab fetch --quiet origin main || true
+  if [ -z "$(git -C /srv/homelab status --porcelain)" ]; then
+    git -C /srv/homelab merge --ff-only origin/main >/dev/null 2>&1 || true
+  fi
+fi
+exec /usr/bin/python3 /srv/homelab/scripts/reconcile.py --once ${force}

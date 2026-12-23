@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+lines="${1:-200}"
+case "$lines" in
+  ''|*[!0-9]*) echo "usage: homelab-logs [LINE_COUNT]" >&2; exit 2 ;;
+esac
+echo "== reconcile service journal (last $lines) =="
+journalctl -u homelab-reconcile.service -u homelab-github-sync.service -n "$lines" --no-pager 2>&1 || true
+echo "== /var/log/homelab/reconcile.log (last $lines) =="
+tail -n "$lines" /var/log/homelab/reconcile.log 2>/dev/null || true
+echo "== /var/lib/homelab/ops.log (last $lines) =="
+tail -n "$lines" /var/lib/homelab/ops.log 2>/dev/null || true

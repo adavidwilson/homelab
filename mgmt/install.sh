@@ -1,0 +1,120 @@
+#!/bin/bash
+set -euo pipefail
+
+# Install the root-owned management-guest change-loop setup from this repo.
+# Run as root on mgmt by hand (or from bootstrap). Never run from reconcile.
+
+BUNDLE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FILES="$BUNDLE/files"
+PUBKEY=""
+
+usage() {
+  echo "usage: install.sh [--deploy-pubkey FILE]" >&2
+  exit 2
+}
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --deploy-pubkey)
+      [ "$#" -ge 2 ] || usage
+      PUBKEY="$2"
+      shift 2
+      ;;
+    -h|--help) usage ;;
+    *) usage ;;
+  esac
+done
+
+[ "$(id -u)" = 0 ] || { echo "must run as root" >&2; exit 1; }
+for f in lib.py homelab_snapshot.py homelab_rollback.py github_sync.py \
+         homelab-status homelab-logs homelab-reconcile homelab-github-sync \
+         homelab-snapshot homelab-rollback \
+         homelab-reconcile.service homelab-reconcile.timer \
+         homelab-github-sync.service homelab-github-sync.timer sudoers \
+         00-homelab-deploy.conf deploy.gitconfig; do
+  [ -f "$FILES/$f" ] || { echo "missing bundle file $f" >&2; exit 1; }
+done
+
+export DEBIAN_FRONTEND=noninteractive
+if ! dpkg -s openssh-server sudo >/dev/null 2>&1; then
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends openssh-server sudo
+fi
+
+# Deploy user + its own group
+getent group deploy >/dev/null || groupadd deploy
+if ! id -u deploy >/dev/null 2>&1; then
+  useradd -m -s /bin/bash -g deploy deploy
+else
+  usermod -g deploy deploy
+fi
+install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+chown deploy:deploy /home/deploy /home/deploy/.ssh
+if [ -n "$PUBKEY" ]; then
+  key="$(tr -d '\r\n' < "$PUBKEY")"
+  case "$key" in
+    ssh-*|ecdsa-*|sk-*) ;;
+    *) echo "invalid SSH public key: $PUBKEY" >&2; exit 1 ;;
+  esac
+  printf 'from="10.10.0.40",restrict %s\n' "$key" \
+    > /home/deploy/.ssh/authorized_keys
+  chown deploy:deploy /home/deploy/.ssh/authorized_keys
+  chmod 600 /home/deploy/.ssh/authorized_keys
+elif [ ! -s /home/deploy/.ssh/authorized_keys ]; then
+  echo "no existing /home/deploy/.ssh/authorized_keys; pass --deploy-pubkey FILE" >&2
+  exit 1
+fi
+install -m 0644 -o deploy -g deploy "$FILES/deploy.gitconfig" /home/deploy/.gitconfig
+
+# Allow deploy to push to mgmt's local bare repo
+if [ -d /srv/git/homelab.git ]; then
+  git -C /srv/git/homelab.git config core.sharedRepository group
+  chgrp -R deploy /srv/git/homelab.git
+  chmod -R g+rwX /srv/git/homelab.git
+  find /srv/git/homelab.git -type d -exec chmod g+s {} +
+fi
+
+# SSH server configuration: deploy-only, from Hermes only
+install -d -m 755 /etc/ssh/sshd_config.d
+install -m 0644 -o root -g root "$FILES/00-homelab-deploy.conf" \
+  /etc/ssh/sshd_config.d/00-homelab-deploy.conf
+systemctl enable ssh >/dev/null
+if systemctl is-active --quiet ssh; then
+  systemctl reload ssh
+else
+  systemctl start ssh
+fi
+
+# Firewall: admit only the Hermes VM (10.10.0.40) to sshd
+if ! grep -qF '10.10.0.40 tcp dport 22' /etc/nftables.conf; then
+  python3 - <<'PY'
+from pathlib import Path
+p = Path('/etc/nftables.conf')
+s = p.read_text()
+line = '        ip saddr 10.10.0.40 tcp dport 22 accept comment "hermes deploy ssh"\n'
+marker = '    }\n\n    chain output'
+if marker not in s:
+    raise SystemExit('unexpected /etc/nftables.conf layout; refusing to edit')
+p.write_text(s.replace(marker, line + marker, 1))
+PY
+fi
+nft -f /etc/nftables.conf
+systemctl enable nftables >/dev/null 2>&1 || true
+
+# Root-owned helpers and wrappers
+install -d -m 0755 -o root -g root /usr/local/lib/homelab-ops
+install -m 0644 -o root -g root "$FILES/lib.py" /usr/local/lib/homelab-ops/lib.py
+for py in homelab_snapshot.py homelab_rollback.py github_sync.py; do
+  install -m 0755 -o root -g root "$FILES/$py" "/usr/local/lib/homelab-ops/$py"
+done
+for w in homelab-status homelab-logs homelab-reconcile homelab-github-sync homelab-snapshot homelab-rollback; do
+  install -m 0755 -o root -g root "$FILES/$w" "/usr/local/sbin/$w"
+done
+install -m 0440 -o root -g root "$FILES/sudoers" /etc/sudoers.d/homelab-deploy
+visudo -cf /etc/sudoers.d/homelab-deploy >/dev/null
+for unit in homelab-reconcile.service homelab-reconcile.timer homelab-github-sync.service homelab-github-sync.timer; do
+  install -m 0644 -o root -g root "$FILES/$unit" "/etc/systemd/system/$unit"
+done
+systemctl daemon-reload
+systemctl enable --now homelab-reconcile.timer homelab-github-sync.timer
+
+echo "mgmt setup installed from $BUNDLE"

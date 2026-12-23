@@ -63,6 +63,12 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(scope["shared_all"])
         self.assertEqual(scope["targets"], set())
 
+    def test_mgmt_setup_bundle_is_manual_mgmt(self):
+        scope = self.run_scope(["mgmt/files/lib.py"])
+        self.assertTrue(scope["manual_mgmt"])
+        self.assertFalse(scope["shared_all"])
+        self.assertEqual(scope["targets"], set())
+
     def test_base_role_shared_all_targets_all_service_guests(self):
         scope = self.run_scope(["ansible/roles/base/tasks/main.yml"])
         self.assertTrue(scope["shared_all"])

@@ -1,0 +1,11 @@
+[Unit]
+Description=Sync mgmt homelab repo from public GitHub main
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-github-sync --quiet
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=300

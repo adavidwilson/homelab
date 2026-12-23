@@ -84,6 +84,13 @@ The root-owned helpers live under `/usr/local/lib/homelab-ops/` and
 reconciliation. The unprivileged `deploy` SSH user may only push to the bare
 repo and run those helpers through `sudo`.
 
+The management setup bundle in `mgmt/` is the repo source for the deploy user,
+SSH configuration, firewall rule, sudoers, wrappers, snapshot/rollback helpers
+and GitHub sync units. It is installed only by hand as root or by bootstrap
+(`mgmt/install.sh`), never by reconciliation; commits touching `mgmt/` stop at
+`needs_manual_mgmt` until a root-only per-commit approval is recorded. The
+per-install deploy public key is not committed.
+
 ## Monitoring stack
 
 - The `monitoring` guest (`10.10.0.20`) runs Prometheus, Grafana, and Loki

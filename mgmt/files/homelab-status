@@ -1,0 +1,64 @@
+#!/bin/bash
+set -u
+echo "== date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "== hostname: $(hostname)"
+for t in homelab-reconcile.timer homelab-github-sync.timer; do
+  printf '== %s: active=%s enabled=%s\n' "$t" "$(systemctl is-active "$t" 2>&1)" "$(systemctl is-enabled "$t" 2>&1)"
+done
+systemctl list-timers --all --no-pager 2>/dev/null | grep -E 'NEXT|homelab' || true
+echo "== repo /srv/homelab"
+git -C /srv/homelab status --short --branch 2>&1 | sed 's/^/  /'
+git -C /srv/homelab log --oneline -5 2>&1 | sed 's/^/  /'
+echo "== refs"
+echo "  HEAD:         $(git -C /srv/homelab rev-parse --verify HEAD 2>&1)"
+echo "  origin/main:  $(git -C /srv/homelab rev-parse --verify origin/main 2>&1)"
+echo "  bare main:    $(git -C /srv/git/homelab.git rev-parse --verify refs/heads/main 2>&1)"
+echo "  github/main:  $(git -C /srv/git/homelab.git rev-parse --verify refs/remotes/github/main 2>&1)"
+echo "== runtime files (metadata only)"
+for p in /srv/homelab/site.env /srv/homelab/secrets /srv/homelab/out /srv/homelab/tofu/terraform.tfstate /srv/homelab/tofu/.terraform.lock.hcl /srv/homelab/tofu/.terraform /var/lib/homelab /var/lib/homelab/reconcile-status.json; do
+  if [ -e "$p" ]; then
+    stat -c '  %A %U:%G %s %y %n' "$p"
+  else
+    echo "  MISSING $p"
+  fi
+done
+echo "== applied commit"
+if [ -f /var/lib/homelab/applied-commit ]; then
+  cat /var/lib/homelab/applied-commit
+else
+  echo "  (none)"
+fi
+echo "== baseline record"
+if [ -f /var/lib/homelab/baseline.json ]; then
+  sed 's/^/  /' /var/lib/homelab/baseline.json
+else
+  echo "  (none)"
+fi
+echo "== rollback changes"
+if [ -d /var/lib/homelab/changes ]; then
+  for m in /var/lib/homelab/changes/*/manifest.json; do
+    [ -f "$m" ] || continue
+    python3 - "$m" <<'PY' 2>/dev/null || echo "  (unreadable $m)"
+import json, sys
+d=json.load(open(sys.argv[1]))
+print(f"  {d.get('id')}: status={d.get('status')} baseline={str(d.get('baseline_commit'))[:12]} change={str(d.get('change_commit'))[:12]} created={d.get('created_instances')} modified={d.get('modified_guests')}")
+PY
+  done
+else
+  echo "  (none)"
+fi
+echo "== tofu state"
+if [ -f /srv/homelab/tofu/terraform.tfstate ]; then
+  sha256sum /srv/homelab/tofu/terraform.tfstate | sed 's/^/  /'
+  /usr/local/bin/tofu -chdir=/srv/homelab/tofu state list 2>&1 | sed 's/^/  /'
+else
+  echo "  MISSING state"
+fi
+echo "== incus guests"
+incus list --format csv -c ns 2>&1 | sed 's/^/  /'
+echo "== reconcile status"
+if [ -f /var/lib/homelab/reconcile-status.json ]; then
+  sed 's/^/  /' /var/lib/homelab/reconcile-status.json
+else
+  echo "  (none)"
+fi

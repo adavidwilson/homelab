@@ -146,6 +146,15 @@ def firewall_rules_for(name, guest, cfg):
                 "comment": "Incus server logging to Loki",
             },
         ]
+    elif role == "management":
+        rules.append(
+            {
+                "proto": "tcp",
+                "port": 22,
+                "source": "10.10.0.40",
+                "comment": "hermes deploy ssh",
+            }
+        )
     elif role == "hermes":
         rules += [
             {

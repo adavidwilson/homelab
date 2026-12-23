@@ -106,6 +106,13 @@ def write_applied_commit(commit):
     tmp.replace(APPLIED_COMMIT)
 
 
+def clear_applied_commit():
+    try:
+        APPLIED_COMMIT.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def write_status(state, **extra):
     extra.setdefault("applied_commit", read_applied_commit())
     data = {
@@ -762,6 +769,22 @@ def main():
                 message="management role changes require the separate hand-run mgmt step; nothing applied",
             )
             return 0
+
+        # Clear the applied record before any mutation. If Tofu or Ansible
+        # fails partway, reverting the repo to the old applied commit cannot
+        # look like a no-op healthy state; the next run must reconcile again.
+        try:
+            clear_applied_commit()
+        except Exception as exc:  # noqa: BLE001
+            write_status(
+                "error",
+                step="record-applied",
+                commit=commit,
+                applied_commit=applied,
+                message=str(exc),
+            )
+            return 1
+        applied = None
 
         if actions:
             write_status(

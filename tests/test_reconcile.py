@@ -553,8 +553,8 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(status["state"], "error")
         self.assertEqual(status["step"], "apply")
-        self.assertEqual(reconcile.read_applied_commit(), applied)
-        self.assertFalse(status["applied_commit"] == commit)
+        self.assertIsNone(reconcile.read_applied_commit())
+        self.assertIsNone(status["applied_commit"])
 
     def test_ansible_failure_reports_error_without_recording_applied(self):
         applied = "a" * 40
@@ -578,7 +578,8 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(status["state"], "error")
         self.assertEqual(status["step"], "ansible")
-        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertIsNone(reconcile.read_applied_commit())
+        self.assertIsNone(status["applied_commit"])
 
     def test_health_failure_records_error_after_applied(self):
         applied = "a" * 40

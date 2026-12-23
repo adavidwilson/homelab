@@ -17,9 +17,12 @@ on its own timer.
   that is a fast-forward; it never moves `main` backwards or through a
   divergence.
 - `/var/lib/homelab/applied-commit` records the last commit for which both
-  OpenTofu apply and the scoped Ansible play succeeded. A commit is not
-  considered applied just because the OpenTofu plan is empty; role- or
-  catalog-only changes still run Ansible for the affected guests.
+  OpenTofu apply and the scoped Ansible play succeeded. The record is cleared
+  immediately before applying, so a partial Tofu/Ansible failure cannot leave
+  an older baseline looking applied or healthy; it is rewritten only after
+  both succeed. A commit is not considered applied just because the OpenTofu
+  plan is empty; role- or catalog-only changes still run Ansible for the
+  affected guests.
 - Ansible is limited to guests affected by the commit. Shared Ansible inputs
   (`ansible.cfg`, requirements, the `base` role, or unknown files) fall back
   to all service guests. `scripts/render_config.py` and

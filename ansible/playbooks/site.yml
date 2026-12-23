@@ -1,6 +1,6 @@
 ---
 - name: Ensure Python and base prerequisites in Incus guests (no SSH required)
-  hosts: all
+  hosts: "all:!role_management"
   gather_facts: false
   tasks:
     - name: Bootstrap python3 in guest over Incus exec

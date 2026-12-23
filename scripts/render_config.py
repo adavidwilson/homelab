@@ -326,6 +326,7 @@ def main():
         "lab_domain": lab_domain,
         "tofu_version": versions.get("tofu_version", "1.13.12"),
         "tofu_sha256": versions.get("tofu_sha256", ""),
+        "hermes_agent_commit": versions.get("hermes_agent_commit", ""),
         "hermes_ssh_public_key": hermes_pubkey,
         "homelab_network": "homelab0",
         "management_name": "mgmt",

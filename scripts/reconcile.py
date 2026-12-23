@@ -2,33 +2,65 @@
 """Scheduled Git reconciliation for the homelab management guest.
 
 Flow:
-  1. Fetch the configured branch from origin (local bare repo or Gitea later).
+  1. Fetch the configured branch from origin (local bare repo).
   2. Fast-forward the working tree if there are changes (never discard local state).
   3. Validate configuration (render_config.py, tofu validate, ansible syntax).
   4. Generate an OpenTofu plan and classify changes.
   5. Refuse destructive plans (delete/replace) unless explicitly approved.
-  6. Apply safe plans, run Ansible, run health checks.
+  6. Apply safe plans, run Ansible only for what changed, run health checks.
   7. Record status in /var/lib/homelab/reconcile-status.json and the journal.
 
-A failed Git fetch, invalid plan or failed deployment never destroys the
-running homelab: destructive changes are never applied automatically.
+The last fully applied commit is tracked in /var/lib/homelab/applied-commit.
+A commit is only recorded as applied after OpenTofu apply and Ansible both
+succeed, even when the plan is empty (for example a role-only change). Health
+status is reported separately and never masks a failed or incomplete apply.
 """
 
 import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:  # pragma: no cover - management guest has python3-yaml
+    yaml = None
+
 REPO = Path("/srv/homelab")
-LOCK = Path("/var/lib/homelab/reconcile.lock")
-STATUS = Path("/var/lib/homelab/reconcile-status.json")
+STATE_DIR = Path("/var/lib/homelab")
+APPLIED_COMMIT = STATE_DIR / "applied-commit"
+LOCK = STATE_DIR / "reconcile.lock"
+STATUS = STATE_DIR / "reconcile-status.json"
 LOG = Path("/var/log/homelab/reconcile.log")
 BRANCH = "main"
 SAFE_ACTIONS = {"no-op", "create", "update", "read"}
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+GUEST_ADDR_RE = re.compile(r'^incus_instance\.guest\["([^"]+)"\]$')
+
+KNOWN_NO_ANSIBLE_FILES = {
+    ".gitattributes",
+    ".gitignore",
+    ".markdownlint.json",
+    ".yamllint",
+    "LICENSE",
+    "NOTICE",
+    "Makefile",
+    "README.md",
+    "site.env.example",
+    "upstream.lock",
+    "versions.lock",
+}
+SHARED_ANSIBLE_FILES = {
+    "ansible/ansible.cfg",
+    "ansible/requirements.yml",
+    "ansible/playbooks/site.yml",
+    "scripts/render_config.py",
+}
 
 
 def log(msg):
@@ -55,7 +87,28 @@ def run(cmd, cwd=REPO, timeout=1800, capture=True):
     return p.stdout if capture else ""
 
 
+def read_applied_commit():
+    try:
+        value = APPLIED_COMMIT.read_text().strip()
+    except OSError:
+        return None
+    if SHA_RE.match(value):
+        return value
+    return None
+
+
+def write_applied_commit(commit):
+    if not SHA_RE.match(commit or ""):
+        raise RuntimeError(f"refusing to record invalid applied commit: {commit!r}")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = APPLIED_COMMIT.with_suffix(".tmp")
+    tmp.write_text(commit + "\n")
+    os.chmod(tmp, 0o644)
+    tmp.replace(APPLIED_COMMIT)
+
+
 def write_status(state, **extra):
+    extra.setdefault("applied_commit", read_applied_commit())
     data = {
         "state": state,
         "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -84,6 +137,20 @@ def classify_plan(plan_json):
     return actions, destructive
 
 
+def plan_guest_actions(plan_json):
+    plan = json.loads(plan_json)
+    result = []
+    for rc in plan.get("resource_changes", []) or []:
+        m = GUEST_ADDR_RE.match(rc.get("address") or "")
+        if not m:
+            continue
+        acts = (rc.get("change") or {}).get("actions") or []
+        if acts == ["no-op"] or not acts:
+            continue
+        result.append({"name": m.group(1), "actions": acts})
+    return result
+
+
 def git_sync():
     run(["git", "fetch", "origin", BRANCH], timeout=180)
     local = run(["git", "rev-parse", "HEAD"]).strip()
@@ -99,9 +166,163 @@ def git_sync():
     return remote, True
 
 
-def write_health_status(commit, changed=False, changes=None):
+def _load_config_text(text):
+    if yaml is None:
+        raise RuntimeError("PyYAML is required for change classification")
+    return yaml.safe_load(text) or {}
+
+
+def _config_at(commit):
+    return _load_config_text(run(["git", "show", f"{commit}:config/homelab.yaml"]))
+
+
+def compute_change_scope(base, head):
+    """Classify changed files into Ansible targets and catalog effects.
+
+    Specific role/catalog changes target only the affected guests; shared
+    Ansible inputs fall back to all service guests. management is never part
+    of site.yml and is reported as requiring a hand-run step.
+    """
+    scope = {
+        "shared_all": False,
+        "targets": set(),
+        "manual_mgmt": False,
+        "catalog_changed": False,
+        "created_from_catalog": set(),
+        "modified_from_catalog": set(),
+        "removed_from_catalog": set(),
+        "notes": [],
+    }
+    if not base:
+        scope["shared_all"] = True
+        scope["notes"].append("no recorded applied commit; running all service guests")
+        return scope
     try:
-        out = run(["python3", "scripts/health_checks.py"], timeout=300)
+        files = [
+            line.strip()
+            for line in run(["git", "diff", "--name-only", base, head]).splitlines()
+            if line.strip()
+        ]
+    except Exception as exc:  # noqa: BLE001
+        scope["shared_all"] = True
+        scope["notes"].append(f"cannot diff {base}..{head}: {exc}")
+        return scope
+
+    roles = set()
+    for f in files:
+        if f.startswith("ansible/roles/"):
+            parts = f.split("/")
+            if len(parts) >= 3:
+                role = parts[2]
+                if role == "management":
+                    scope["manual_mgmt"] = True
+                elif role == "base":
+                    scope["shared_all"] = True
+                else:
+                    roles.add(role)
+        elif f in SHARED_ANSIBLE_FILES:
+            scope["shared_all"] = True
+        elif f.startswith("ansible/playbooks/"):
+            # Only site.yml is reconciled; bootstrap/finalize are operator-run.
+            continue
+        elif f == "config/homelab.yaml":
+            scope["catalog_changed"] = True
+        elif f.startswith("tofu/"):
+            continue
+        elif f.startswith(
+            (
+                "scripts/",
+                "docs/",
+                "seed/",
+                "test/",
+                "tests/",
+                "patches/",
+                "applications/",
+                "LICENSES/",
+            )
+        ) or f in KNOWN_NO_ANSIBLE_FILES:
+            continue
+        else:
+            scope["shared_all"] = True
+
+    base_cfg = head_cfg = None
+    if scope["catalog_changed"] or roles or scope["shared_all"]:
+        try:
+            base_cfg = _config_at(base)
+            head_cfg = _config_at(head)
+        except Exception as exc:  # noqa: BLE001
+            scope["shared_all"] = True
+            scope["notes"].append(f"cannot parse config catalog: {exc}")
+            return scope
+
+    if head_cfg is not None:
+        base_guests = (base_cfg or {}).get("guests") or {}
+        head_guests = head_cfg.get("guests") or {}
+        for name, guest in head_guests.items():
+            if name not in base_guests:
+                scope["created_from_catalog"].add(name)
+            elif guest != base_guests[name]:
+                scope["modified_from_catalog"].add(name)
+        for name in base_guests:
+            if name not in head_guests:
+                scope["removed_from_catalog"].add(name)
+
+        if scope["catalog_changed"]:
+            for name in scope["created_from_catalog"] | scope["modified_from_catalog"]:
+                if (head_guests.get(name) or {}).get("role") != "management":
+                    scope["targets"].add(name)
+            if (base_cfg or {}).get("http_services") != head_cfg.get("http_services"):
+                for name, guest in head_guests.items():
+                    if (guest or {}).get("role") == "caddy":
+                        scope["targets"].add(name)
+            if (base_cfg or {}).get("dns_records") != head_cfg.get("dns_records"):
+                for name, guest in head_guests.items():
+                    if (guest or {}).get("role") == "dns":
+                        scope["targets"].add(name)
+            for key in set((base_cfg or {}).keys()) | set(head_cfg.keys()):
+                if key in ("guests", "http_services", "dns_records", "lab_domain"):
+                    continue
+                if (base_cfg or {}).get(key) != head_cfg.get(key):
+                    scope["shared_all"] = True
+                    scope["notes"].append(f"unknown catalog key changed: {key}")
+            if (base_cfg or {}).get("lab_domain") != head_cfg.get("lab_domain"):
+                scope["shared_all"] = True
+
+        role_to_guests = {}
+        for name, guest in head_guests.items():
+            role = (guest or {}).get("role")
+            if role and role != "management":
+                role_to_guests.setdefault(role, set()).add(name)
+        for role in roles:
+            scope["targets"] |= role_to_guests.get(role, set())
+
+        if scope["shared_all"]:
+            scope["targets"] = {
+                name
+                for name, guest in head_guests.items()
+                if (guest or {}).get("role") != "management"
+            }
+    elif scope["shared_all"]:
+        scope["targets"] = None  # unknown catalog: let Ansible run its own plays
+
+    return scope
+
+
+def change_summary(scope):
+    return {
+        "shared_all": bool(scope.get("shared_all")),
+        "targets": sorted(scope["targets"]) if scope.get("targets") is not None else "all",
+        "manual_mgmt": bool(scope.get("manual_mgmt")),
+        "created": sorted(scope.get("created_from_catalog") or []),
+        "modified": sorted(scope.get("modified_from_catalog") or []),
+        "removed": sorted(scope.get("removed_from_catalog") or []),
+        "notes": list(scope.get("notes") or []),
+    }
+
+
+def write_health_status(commit, changed=False, changes=None, applied_commit=None):
+    try:
+        out = run(["/usr/bin/python3", "scripts/health_checks.py"], timeout=300)
         health = json.loads(out)
         healthy = all(v == "pass" for v in health.values() if isinstance(v, str))
         write_status(
@@ -110,11 +331,20 @@ def write_health_status(commit, changed=False, changes=None):
             commit=commit,
             changed=changed,
             changes=changes or [],
+            applied_commit=applied_commit or commit,
             health=health,
         )
         return 0 if healthy else 1
     except Exception as exc:  # noqa: BLE001 - record any failure and keep running
-        write_status("error", step="health", commit=commit, message=str(exc))
+        write_status(
+            "error",
+            step="health",
+            commit=commit,
+            applied_commit=applied_commit,
+            changed=changed,
+            changes=changes or [],
+            message=str(exc),
+        )
         return 1
 
 
@@ -137,14 +367,17 @@ def main():
         return 0
 
     try:
+        applied = read_applied_commit()
         try:
             commit, changed = git_sync()
-        except Exception as exc:  # noqa: BLE001 - record any failure and keep running
-            write_status("error", step="git-fetch", message=str(exc))
+        except Exception as exc:  # noqa: BLE001
+            write_status(
+                "error", step="git-fetch", applied_commit=applied, message=str(exc)
+            )
             return 1
 
-        if not changed and not args.force_plan:
-            # Still validate configuration and run health checks; no apply needed.
+        needs_apply = args.force_plan or commit != applied
+        if not needs_apply:
             try:
                 run(
                     [
@@ -159,12 +392,22 @@ def main():
                     ],
                     timeout=120,
                 )
-            except Exception as exc:  # noqa: BLE001 - record any failure and keep running
-                write_status("error", step="validate", commit=commit, message=str(exc))
+            except Exception as exc:  # noqa: BLE001
+                write_status(
+                    "error",
+                    step="validate",
+                    commit=commit,
+                    applied_commit=applied,
+                    message=str(exc),
+                )
                 return 1
-            return write_health_status(commit, changed=False, changes=[])
+            return write_health_status(
+                commit, changed=False, changes=[], applied_commit=applied
+            )
 
-        write_status("running", step="validate", commit=commit)
+        write_status(
+            "running", step="validate", commit=commit, applied_commit=applied
+        )
         try:
             run(
                 [
@@ -191,11 +434,17 @@ def main():
                 cwd=REPO / "ansible",
                 timeout=300,
             )
-        except Exception as exc:  # noqa: BLE001 - record any failure and keep running
-            write_status("error", step="validate", commit=commit, message=str(exc))
+        except Exception as exc:  # noqa: BLE001
+            write_status(
+                "error",
+                step="validate",
+                commit=commit,
+                applied_commit=applied,
+                message=str(exc),
+            )
             return 1
 
-        write_status("running", step="plan", commit=commit)
+        write_status("running", step="plan", commit=commit, applied_commit=applied)
         planfile = Path("/var/lib/homelab/reconcile.tfplan")
         try:
             run(
@@ -215,8 +464,20 @@ def main():
                 ["tofu", "-chdir=tofu", "show", "-json", str(planfile)], timeout=300
             )
             actions, destructive = classify_plan(plan_json)
-        except Exception as exc:  # noqa: BLE001 - record any failure and keep running
-            write_status("error", step="plan", commit=commit, message=str(exc))
+            guest_actions = plan_guest_actions(plan_json)
+            scope = compute_change_scope(applied, commit)
+            for item in guest_actions:
+                if any(a in ("create", "update") for a in item["actions"]):
+                    if scope.get("targets") is not None:
+                        scope["targets"].add(item["name"])
+        except Exception as exc:  # noqa: BLE001
+            write_status(
+                "error",
+                step="plan",
+                commit=commit,
+                applied_commit=applied,
+                message=str(exc),
+            )
             return 1
 
         if destructive:
@@ -224,84 +485,128 @@ def main():
                 "needs_approval",
                 step="plan",
                 commit=commit,
+                applied_commit=applied,
                 destructive=destructive,
                 changes=actions,
+                scope=change_summary(scope),
                 message="destructive OpenTofu changes require explicit approval; nothing applied",
             )
             return 0
 
-        if not actions:
-            return write_health_status(commit, changed=changed, changes=[])
-
-        write_status("running", step="apply", commit=commit, changes=actions)
-        try:
-            # Back up state before applying changes.
-            state_src = REPO / "tofu" / "terraform.tfstate"
-            if state_src.exists():
-                backup = (
-                    REPO
-                    / ".."
-                    / "var"
-                    / "lib"
-                    / "homelab"
-                    / "state-backups"
-                    / (
-                        "terraform.tfstate."
-                        + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-                    )
-                )
-                backup.parent.mkdir(parents=True, exist_ok=True)
-                backup.write_bytes(state_src.read_bytes())
-                os.chmod(backup, 0o600)
-            run(
-                [
-                    "tofu",
-                    "-chdir=tofu",
-                    "apply",
-                    "-input=false",
-                    "-no-color",
-                    "-auto-approve",
-                    str(planfile),
-                ],
-                timeout=1800,
-            )
-        except Exception as exc:  # noqa: BLE001 - record any failure and keep running
-            write_status("error", step="apply", commit=commit, message=str(exc))
-            return 1
-
-        write_status("running", step="ansible", commit=commit)
-        try:
-            run(
-                [
-                    "ansible-playbook",
-                    "-i",
-                    "/srv/homelab/out/render/inventory/hosts.yml",
-                    "playbooks/site.yml",
-                ],
-                cwd=REPO / "ansible",
-                timeout=3600,
-            )
-        except Exception as exc:  # noqa: BLE001 - record any failure and keep running
-            write_status("error", step="ansible", commit=commit, message=str(exc))
-            return 1
-
-        write_status("running", step="health", commit=commit)
-        try:
-            out = run(["python3", "scripts/health_checks.py"], timeout=300)
-            health = json.loads(out)
-            healthy = all(v == "pass" for v in health.values() if isinstance(v, str))
+        if scope.get("manual_mgmt"):
             write_status(
-                "healthy" if healthy else "degraded",
-                step="health",
+                "needs_manual_mgmt",
+                step="ansible",
                 commit=commit,
-                changed=changed,
+                applied_commit=applied,
                 changes=actions,
-                health=health,
+                scope=change_summary(scope),
+                message="management role changes require the separate hand-run mgmt step; nothing applied",
             )
-            return 0 if healthy else 1
-        except Exception as exc:  # noqa: BLE001 - record any failure and keep running
-            write_status("error", step="health", commit=commit, message=str(exc))
+            return 0
+
+        if actions:
+            write_status(
+                "running",
+                step="apply",
+                commit=commit,
+                applied_commit=applied,
+                changes=actions,
+                scope=change_summary(scope),
+            )
+            try:
+                state_src = REPO / "tofu" / "terraform.tfstate"
+                if state_src.exists():
+                    backup = (
+                        STATE_DIR
+                        / "state-backups"
+                        / (
+                            "terraform.tfstate."
+                            + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+                        )
+                    )
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    backup.write_bytes(state_src.read_bytes())
+                    os.chmod(backup, 0o600)
+                run(
+                    [
+                        "tofu",
+                        "-chdir=tofu",
+                        "apply",
+                        "-input=false",
+                        "-no-color",
+                        "-auto-approve",
+                        str(planfile),
+                    ],
+                    timeout=1800,
+                )
+            except Exception as exc:  # noqa: BLE001
+                write_status(
+                    "error",
+                    step="apply",
+                    commit=commit,
+                    applied_commit=applied,
+                    message=str(exc),
+                )
+                return 1
+
+        targets = scope.get("targets")
+        run_ansible = bool(scope.get("shared_all")) or bool(targets) or bool(actions)
+        if run_ansible:
+            write_status(
+                "running",
+                step="ansible",
+                commit=commit,
+                applied_commit=applied,
+                changes=actions,
+                scope=change_summary(scope),
+            )
+            cmd = [
+                "ansible-playbook",
+                "-i",
+                "/srv/homelab/out/render/inventory/hosts.yml",
+                "playbooks/site.yml",
+            ]
+            if not scope.get("shared_all") and targets:
+                cmd += ["--limit", ",".join(sorted(targets))]
+            try:
+                run(cmd, cwd=REPO / "ansible", timeout=3600)
+            except Exception as exc:  # noqa: BLE001
+                write_status(
+                    "error",
+                    step="ansible",
+                    commit=commit,
+                    applied_commit=applied,
+                    message=str(exc),
+                )
+                return 1
+
+        try:
+            write_applied_commit(commit)
+        except Exception as exc:  # noqa: BLE001
+            write_status(
+                "error",
+                step="record-applied",
+                commit=commit,
+                applied_commit=applied,
+                message=str(exc),
+            )
             return 1
+
+        write_status(
+            "running",
+            step="health",
+            commit=commit,
+            applied_commit=commit,
+            changes=actions,
+            scope=change_summary(scope),
+        )
+        return write_health_status(
+            commit,
+            changed=changed,
+            changes=actions,
+            applied_commit=commit,
+        )
     finally:
         try:
             fcntl.flock(lockf, fcntl.LOCK_UN)

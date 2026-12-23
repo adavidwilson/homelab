@@ -17,7 +17,26 @@ def sh(cmd, timeout=60):
     return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
 
 
+def load_site_env():
+    env = {}
+    path = Path("/srv/homelab/site.env")
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return env
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
 def load_lab_domain():
+    site_domain = load_site_env().get("LAB_DOMAIN")
+    if site_domain:
+        return str(site_domain)
     try:
         import yaml
 

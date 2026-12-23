@@ -155,8 +155,18 @@
 - name: Install Hermes Agent checkout
   ansible.builtin.shell: |
     set -euo pipefail
+    pinned="{{ hermes_agent_commit }}"
+    if [ -z "$pinned" ]; then
+      echo "hermes_agent_commit is required" >&2
+      exit 1
+    fi
     if [ ! -d /opt/hermes-agent/.git ]; then
-      git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /opt/hermes-agent
+      git clone --filter=blob:none https://github.com/NousResearch/hermes-agent.git /opt/hermes-agent
+    fi
+    if git -C /opt/hermes-agent cat-file -e "${pinned}^{commit}" 2>/dev/null; then
+      git -C /opt/hermes-agent checkout --quiet --detach "$pinned"
+    else
+      echo "warning: pinned Hermes Agent commit $pinned not present in /opt checkout; install.sh --commit will pin the app checkout" >&2
     fi
     chown -R hermes:hermes /opt/hermes-agent
   args:
@@ -172,7 +182,7 @@
     for attempt in 1 2 3; do
       # Full feature set: the installer adds the packaged Chromium
       # (browser_exec / headed browser) and cua-driver (computer_use).
-      install_args='--non-interactive --install-gateway-service'
+      install_args='--non-interactive --install-gateway-service --commit {{ hermes_agent_commit }}'
       install_cmd="cd /opt/hermes-agent && HERMES_WEB_BUILD_LIGHT=1 ./scripts/install.sh $install_args"
       if su -s /bin/bash hermes -c "$install_cmd"; then
         install -o hermes -g hermes -m 0600 /dev/null /home/hermes/.hermes/.homelab-installed

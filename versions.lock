@@ -20,6 +20,9 @@ CADDY_BUILDER_IMAGE=docker.io/library/caddy:2.11.9-builder
 CADDY_RUNTIME_IMAGE=docker.io/library/caddy:2.11.9
 CADDY_DNS_DESEC_VERSION=v1.1.1
 
+# Pinned Hermes Agent commit passed to install.sh --commit
+HERMES_AGENT_COMMIT=a6a705983d77be85fa50121eb5f7768f4f6c321d
+
 # Builder tools used by the existing Wi-Fi image build
 MKOSI_VERSION=27.1
 GO_VERSION=1.27.5

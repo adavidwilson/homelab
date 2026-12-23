@@ -113,6 +113,35 @@ def clear_applied_commit():
         pass
 
 
+def approval_file(kind, commit):
+    if kind not in ("manual-mgmt", "destructive"):
+        raise ValueError(f"unknown approval kind: {kind}")
+    if not SHA_RE.match(commit or ""):
+        return None
+    return STATE_DIR / "approvals" / kind / f"{commit}.approved"
+
+
+def has_approval(kind, commit):
+    path = approval_file(kind, commit)
+    if path is None:
+        return False
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return False
+    return bool(lines) and lines[0].strip() == commit
+
+
+def consume_approval(kind, commit):
+    path = approval_file(kind, commit)
+    if path is None:
+        return
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def write_status(state, **extra):
     extra.setdefault("applied_commit", read_applied_commit())
     data = {
@@ -745,30 +774,38 @@ def main():
             )
             return 1
 
+        approved_destructive = False
+        approved_manual_mgmt = False
         if destructive:
-            write_status(
-                "needs_approval",
-                step="plan",
-                commit=commit,
-                applied_commit=applied,
-                destructive=destructive,
-                changes=actions,
-                scope=change_summary(scope),
-                message="destructive OpenTofu changes require explicit approval; nothing applied",
-            )
-            return 0
+            if has_approval("destructive", commit):
+                approved_destructive = True
+            else:
+                write_status(
+                    "needs_approval",
+                    step="plan",
+                    commit=commit,
+                    applied_commit=applied,
+                    destructive=destructive,
+                    changes=actions,
+                    scope=change_summary(scope),
+                    message="destructive OpenTofu changes require explicit approval; nothing applied",
+                )
+                return 0
 
         if scope.get("manual_mgmt"):
-            write_status(
-                "needs_manual_mgmt",
-                step="ansible",
-                commit=commit,
-                applied_commit=applied,
-                changes=actions,
-                scope=change_summary(scope),
-                message="management role changes require the separate hand-run mgmt step; nothing applied",
-            )
-            return 0
+            if has_approval("manual-mgmt", commit):
+                approved_manual_mgmt = True
+            else:
+                write_status(
+                    "needs_manual_mgmt",
+                    step="ansible",
+                    commit=commit,
+                    applied_commit=applied,
+                    changes=actions,
+                    scope=change_summary(scope),
+                    message="management role changes require the separate hand-run mgmt step; nothing applied",
+                )
+                return 0
 
         # Clear the applied record before any mutation. If Tofu or Ansible
         # fails partway, reverting the repo to the old applied commit cannot
@@ -862,6 +899,10 @@ def main():
                 )
                 return 1
 
+        if approved_destructive:
+            consume_approval("destructive", commit)
+        if approved_manual_mgmt:
+            consume_approval("manual-mgmt", commit)
         try:
             write_applied_commit(commit)
         except Exception as exc:  # noqa: BLE001

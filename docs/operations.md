@@ -36,6 +36,24 @@ on its own timer.
 - Management-role changes are reported as `needs_manual_mgmt`; they need the
   separate hand-run management step and are not applied by `site.yml`.
 
+## Per-commit approvals (root only)
+
+After completing a manual management step, or after reviewing a destructive
+plan, the operator records an approval for that exact commit by running as
+root on `mgmt` (not through `deploy`; the command is not in sudoers and the
+Hermes VM must not be able to run it):
+
+```fish
+incus exec -T atlas:mgmt -- python3 /srv/homelab/scripts/homelab_approve.py manual-mgmt <commit>
+incus exec -T atlas:mgmt -- python3 /srv/homelab/scripts/homelab_approve.py destructive <commit>
+```
+
+Approval files live under `/var/lib/homelab/approvals/<kind>/<commit>.approved`
+(mode `0600`, root-owned). Reconciliation accepts only a record whose filename
+and first line match the current candidate commit, consumes it after a
+successful apply, and never grants a blanket approval. Revoke an unused
+approval with the same command plus `--revoke`.
+
 ## Change and rollback loop
 
 1. Record a baseline (commit, authoritative Tofu state hash, guest list and

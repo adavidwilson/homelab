@@ -276,6 +276,12 @@ class StateMachineTests(unittest.TestCase):
             setattr(reconcile, name, value)
         self.td.cleanup()
 
+    def approve(self, kind, commit, content=None):
+        path = reconcile.STATE_DIR / "approvals" / kind / f"{commit}.approved"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content if content is not None else commit + "\n")
+        return path
+
     def run_main(
         self,
         *,
@@ -533,6 +539,113 @@ class StateMachineTests(unittest.TestCase):
             )
         )
 
+    def test_destructive_approval_for_commit_allows_apply_and_is_consumed(self):
+        applied = "a" * 40
+        commit = "b" * 40
+        approval = self.approve("destructive", commit)
+        plan = {
+            "resource_changes": [
+                {
+                    "address": 'incus_instance.guest["test-app"]',
+                    "change": {"actions": ["delete", "create"]},
+                }
+            ]
+        }
+        rc, status, calls = self.run_main(
+            applied=applied, commit=commit, plan=plan
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "healthy")
+        self.assertEqual(reconcile.read_applied_commit(), commit)
+        self.assertFalse(approval.exists())
+        self.assertTrue(any("tofu" in c and "apply" in c for c in calls))
+
+    def test_destructive_approval_for_other_commit_does_not_apply(self):
+        applied = "a" * 40
+        commit = "b" * 40
+        self.approve("destructive", "c" * 40)
+        plan = {
+            "resource_changes": [
+                {
+                    "address": 'incus_instance.guest["test-app"]',
+                    "change": {"actions": ["delete"]},
+                }
+            ]
+        }
+        rc, status, calls = self.run_main(
+            applied=applied, commit=commit, plan=plan
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "needs_approval")
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+        self.assertFalse(any("tofu" in c and "apply" in c for c in calls))
+
+    def test_manual_mgmt_approval_allows_scoped_apply_and_is_consumed(self):
+        applied = "a" * 40
+        commit = "b" * 40
+        approval = self.approve("manual-mgmt", commit)
+        scope = {
+            "shared_all": False,
+            "targets": {"monitoring"},
+            "manual_mgmt": True,
+            "catalog_changed": False,
+            "created_from_catalog": set(),
+            "modified_from_catalog": set(),
+            "removed_from_catalog": set(),
+            "notes": [],
+        }
+        rc, status, calls = self.run_main(
+            applied=applied, commit=commit, scope=scope
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "healthy")
+        self.assertEqual(reconcile.read_applied_commit(), commit)
+        self.assertFalse(approval.exists())
+        site_calls = [
+            c
+            for c in calls
+            if "ansible-playbook" in c
+            and "--syntax-check" not in c
+            and "playbooks/site.yml" in " ".join(c)
+        ]
+        self.assertEqual(len(site_calls), 1)
+        self.assertEqual(site_calls[0][site_calls[0].index("--limit") + 1], "monitoring")
+
+    def test_manual_mgmt_approval_requires_matching_kind(self):
+        applied = "a" * 40
+        commit = "b" * 40
+        self.approve("destructive", commit)
+        scope = {
+            "shared_all": False,
+            "targets": set(),
+            "manual_mgmt": True,
+            "catalog_changed": False,
+            "created_from_catalog": set(),
+            "modified_from_catalog": set(),
+            "removed_from_catalog": set(),
+            "notes": [],
+        }
+        rc, status, _ = self.run_main(applied=applied, commit=commit, scope=scope)
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "needs_manual_mgmt")
+        self.assertEqual(reconcile.read_applied_commit(), applied)
+
+    def test_approval_file_must_match_commit_content(self):
+        applied = "a" * 40
+        commit = "b" * 40
+        self.approve("destructive", commit, content="wrong\n")
+        plan = {
+            "resource_changes": [
+                {
+                    "address": 'incus_instance.guest["test-app"]',
+                    "change": {"actions": ["delete"]},
+                }
+            ]
+        }
+        rc, status, _ = self.run_main(applied=applied, commit=commit, plan=plan)
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["state"], "needs_approval")
+
     def test_apply_failure_reports_error_without_recording_applied(self):
         applied = "a" * 40
         commit = "b" * 40
@@ -594,6 +707,43 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(status["state"], "error")
         self.assertEqual(status["step"], "health")
         self.assertEqual(reconcile.read_applied_commit(), commit)
+
+
+class ApprovalCommandTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location(
+            "homelab_approve", ROOT / "scripts" / "homelab_approve.py"
+        )
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def test_record_and_revoke_approval(self):
+        commit = "d" * 40
+        path = self.mod.record_approval("destructive", commit, self.tmp)
+        self.assertTrue(path.exists())
+        self.assertEqual(path.read_text().splitlines()[0], commit)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(path.parent).st_mode & 0o777, 0o700)
+        self.mod.revoke_approval("destructive", commit, self.tmp)
+        self.assertFalse(path.exists())
+
+    def test_rejects_invalid_kind_and_commit(self):
+        with self.assertRaises(ValueError):
+            self.mod.approval_file("bogus", "d" * 40, self.tmp)
+        with self.assertRaises(ValueError):
+            self.mod.approval_file("destructive", "not-a-sha", self.tmp)
+
+    def test_main_requires_root(self):
+        with mock.patch.object(self.mod.os, "geteuid", return_value=1000), mock.patch(
+            "sys.stderr"
+        ):
+            rc = self.mod.main(["destructive", "d" * 40])
+        self.assertEqual(rc, 1)
 
 
 if __name__ == "__main__":

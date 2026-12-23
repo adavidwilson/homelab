@@ -122,6 +122,7 @@ def main():
                     [
                         "fetch",
                         "--quiet",
+                        "--upload-pack=/usr/local/lib/homelab-ops/git-upload-pack-deploy",
                         "origin",
                         f"{ref}:refs/remotes/origin/{ref.split('/')[-1]}",
                     ],

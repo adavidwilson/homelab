@@ -12,8 +12,8 @@ git -c core.hooksPath=/dev/null -C /srv/homelab log --oneline -5 2>&1 | sed 's/^
 echo "== refs"
 echo "  HEAD:         $(git -c core.hooksPath=/dev/null -C /srv/homelab rev-parse --verify HEAD 2>&1)"
 echo "  origin/main:  $(git -c core.hooksPath=/dev/null -C /srv/homelab rev-parse --verify origin/main 2>&1)"
-echo "  bare main:    $(git -c core.hooksPath=/dev/null -C /srv/git/homelab.git rev-parse --verify refs/heads/main 2>&1)"
-echo "  github/main:  $(git -c core.hooksPath=/dev/null -C /srv/git/homelab.git rev-parse --verify refs/remotes/github/main 2>&1)"
+echo "  bare main:    $(sudo -u deploy -- env HOME=/home/deploy git -c core.hooksPath=/dev/null -c safe.directory=/srv/git/homelab.git -C /srv/git/homelab.git rev-parse --verify refs/heads/main 2>&1)"
+echo "  github/main:  $(sudo -u deploy -- env HOME=/home/deploy git -c core.hooksPath=/dev/null -c safe.directory=/srv/git/homelab.git -C /srv/git/homelab.git rev-parse --verify refs/remotes/github/main 2>&1)"
 echo "== runtime files (metadata only)"
 for p in /srv/homelab/site.env /srv/homelab/secrets /srv/homelab/out /srv/homelab/tofu/terraform.tfstate /srv/homelab/tofu/.terraform.lock.hcl /srv/homelab/tofu/.terraform /var/lib/homelab /var/lib/homelab/reconcile-status.json; do
   if [ -e "$p" ]; then

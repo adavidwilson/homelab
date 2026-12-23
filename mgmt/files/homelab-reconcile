@@ -25,7 +25,8 @@ fi
 # Advance the working tree to origin/main before loading repo code so that a
 # commit changing scripts/reconcile.py is interpreted by its own scoping logic.
 if [ -d /srv/homelab/.git ]; then
-  git -c core.hooksPath=/dev/null -C /srv/homelab fetch --quiet origin main || true
+  git -c core.hooksPath=/dev/null -C /srv/homelab fetch --quiet \
+    --upload-pack=/usr/local/lib/homelab-ops/git-upload-pack-deploy origin main || true
   if [ -z "$(git -c core.hooksPath=/dev/null -C /srv/homelab status --porcelain)" ]; then
     git -c core.hooksPath=/dev/null -C /srv/homelab merge --ff-only origin/main >/dev/null 2>&1 || true
   fi

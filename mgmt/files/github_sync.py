@@ -31,6 +31,7 @@ def main():
                 "fetch",
                 "--quiet",
                 "--no-tags",
+                "--no-write-fetch-head",
                 GITHUB_URL,
                 "+refs/heads/main:refs/remotes/github/main",
             ],

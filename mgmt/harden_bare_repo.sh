@@ -16,6 +16,29 @@ DEPLOY_GROUP="${HOMELAB_REPO_DEPLOY_GROUP:-deploy}"
   exit 1
 }
 
+# Refuse a commondir (it would redirect config/hooks outside our protected
+# files) or any other unexpected top-level entry before running anything.
+if [ -e "$BARE/commondir" ] || [ -L "$BARE/commondir" ]; then
+  echo "refusing: unexpected commondir in $BARE" >&2
+  exit 1
+fi
+allowed=" HEAD config description hooks info objects refs packed-refs branches FETCH_HEAD "
+for entry in "$BARE"/* "$BARE"/.[!.]* "$BARE"/..?*; do
+  [ -e "$entry" ] || [ -L "$entry" ] || continue
+  name="${entry##*/}"
+  if [ -L "$entry" ]; then
+    echo "refusing: unexpected symlink $entry" >&2
+    exit 1
+  fi
+  case "$allowed" in
+    *" $name "*) ;;
+    *) echo "refusing: unexpected entry in bare repo: $name" >&2; exit 1 ;;
+  esac
+done
+for required in HEAD config hooks; do
+  [ -e "$BARE/$required" ] || { echo "refusing: missing $BARE/$required" >&2; exit 1; }
+done
+
 if [ -d "$BARE/hooks" ]; then
   active="$(find "$BARE/hooks" -maxdepth 1 -type f ! -name '*.sample' -print 2>/dev/null || true)"
   if [ -n "$active" ]; then
@@ -24,15 +47,19 @@ if [ -d "$BARE/hooks" ]; then
   fi
 fi
 
-git -c core.hooksPath=/dev/null -C "$BARE" config core.sharedRepository group
-git -c core.hooksPath=/dev/null -C "$BARE" config core.hooksPath /dev/null
+# Edit only the config file directly; never run git against the repo while it
+# may still be deploy-writable (this also bypasses any commondir tricks).
+git config --file "$BARE/config" core.sharedRepository group
+git config --file "$BARE/config" core.hooksPath /dev/null
 # Git 2.47 receive-pack runs auto-maintenance after push; as deploy that
 # would try to lock packed-refs in the repo root. Keep pushes loose-ref only.
-git -c core.hooksPath=/dev/null -C "$BARE" config receive.autogc false
-git -c core.hooksPath=/dev/null -C "$BARE" config maintenance.auto false
-git -c core.hooksPath=/dev/null -C "$BARE" config gc.auto 0
+git config --file "$BARE/config" receive.autogc false
+git config --file "$BARE/config" maintenance.auto false
+git config --file "$BARE/config" gc.auto 0
 # The loop uses main; avoid a stale default-branch HEAD (e.g. master).
-git -c core.hooksPath=/dev/null -C "$BARE" symbolic-ref HEAD refs/heads/main
+printf 'ref: refs/heads/main\n' > "$BARE/HEAD"
+
+mkdir -p "$BARE/refs/remotes"
 
 # Start from root-owned read-only everywhere...
 chown -R "$OWNER:$ROOT_GROUP" "$BARE"
@@ -44,8 +71,8 @@ find "$BARE" -type f -exec chmod 0644 {} +
 chown "$OWNER:$DEPLOY_GROUP" "$BARE"
 chmod 1775 "$BARE"
 
-# ...then grant deploy group write only where git push needs it.
-for path in "$BARE/objects" "$BARE/refs/heads"; do
+# ...then grant deploy group write only where push/fetch need it.
+for path in "$BARE/objects" "$BARE/refs/heads" "$BARE/refs/remotes"; do
   [ -d "$path" ] || continue
   chgrp -R "$DEPLOY_GROUP" "$path"
   chmod -R g+rwX "$path"

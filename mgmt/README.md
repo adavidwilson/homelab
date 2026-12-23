@@ -30,10 +30,14 @@ key here, and places the private key at
 `/home/hermes/.ssh/mgmt_deploy_ed25519` on the Hermes VM.
 
 `harden_bare_repo.sh` lets the `deploy` group push to `/srv/git/homelab.git`
-(write access only to `objects/` and `refs/heads/`) while keeping `config` and
-`hooks/` root-owned, non-group-writable, and setting `core.hooksPath=/dev/null`.
-Root git commands in the wrappers/helpers also pass
-`-c core.hooksPath=/dev/null`.
+(write access only to `objects/`, `refs/heads/`, and `refs/remotes/`) while
+keeping `config` and `hooks/` root-owned, non-group-writable, and setting
+`core.hooksPath=/dev/null`. It refuses a `commondir` or other unexpected
+top-level entries before changing anything, and edits `config` directly with
+`git config --file` so root never runs git against the deploy-writable repo.
+Root git commands on the bare repo run as `deploy`; root fetches from the
+working repo use the `git-upload-pack-deploy` wrapper so `upload-pack` also
+runs as `deploy`.
 
 ## Install
 

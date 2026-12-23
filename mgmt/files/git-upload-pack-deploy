@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+repo="${1:?usage: git-upload-pack-deploy REPO}"
+exec sudo -u deploy -- env HOME=/home/deploy \
+  git -c core.hooksPath=/dev/null -c "safe.directory=$repo" \
+  upload-pack "$@"

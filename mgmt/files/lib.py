@@ -13,6 +13,7 @@ from pathlib import Path
 
 REPO = Path("/srv/homelab")
 BARE = Path("/srv/git/homelab.git")
+DEPLOY_USER = "deploy"
 STATE = Path("/var/lib/homelab")
 CHANGES = STATE / "changes"
 APPLIED = STATE / "applied-commit"
@@ -88,7 +89,31 @@ def run_bytes(cmd, timeout=1800, input_bytes=None):
     return p.stdout
 
 
+def bare_git(args, check=True):
+    return run(
+        [
+            "sudo",
+            "-u",
+            DEPLOY_USER,
+            "--",
+            "env",
+            "HOME=/home/deploy",
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            f"safe.directory={BARE}",
+            "-C",
+            str(BARE),
+        ]
+        + list(args),
+        check=check,
+    )
+
+
 def git(args, cwd=REPO, check=True):
+    if Path(cwd) == Path(BARE):
+        return bare_git(args, check=check)
     return run(
         ["git", "-c", "core.hooksPath=/dev/null", "-C", str(cwd)] + list(args),
         check=check,

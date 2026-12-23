@@ -89,7 +89,10 @@ def run_bytes(cmd, timeout=1800, input_bytes=None):
 
 
 def git(args, cwd=REPO, check=True):
-    return run(["git", "-C", str(cwd)] + list(args), check=check)
+    return run(
+        ["git", "-c", "core.hooksPath=/dev/null", "-C", str(cwd)] + list(args),
+        check=check,
+    )
 
 
 def git_out(args, cwd=REPO):
@@ -159,7 +162,9 @@ def _render_commit_outputs(commit):
 
     tmp = Path(tempfile.mkdtemp(prefix="scope-render-"))
     try:
-        archive = run_bytes(["git", "-C", str(REPO), "archive", commit])
+        archive = run_bytes(
+            ["git", "-c", "core.hooksPath=/dev/null", "-C", str(REPO), "archive", commit]
+        )
         run_bytes(["tar", "-x", "-C", str(tmp)], input_bytes=archive)
         site_env = REPO / "site.env"
         if not site_env.exists():
@@ -526,7 +531,9 @@ def plan_commit(commit, state_path=None):
     (STATE / "tmp").mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="plan-", dir=str(STATE / "tmp")))
     try:
-        archive = run_bytes(["git", "-C", str(REPO), "archive", commit])
+        archive = run_bytes(
+            ["git", "-c", "core.hooksPath=/dev/null", "-C", str(REPO), "archive", commit]
+        )
         run_bytes(["tar", "-x", "-C", str(tmp)], input_bytes=archive)
         site_env = REPO / "site.env"
         if not site_env.exists():

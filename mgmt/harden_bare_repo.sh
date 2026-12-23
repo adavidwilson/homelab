@@ -1,0 +1,52 @@
+#!/bin/bash
+set -euo pipefail
+
+# Harden a bare repo so group deploy can push but cannot modify config/hooks.
+# Root git commands on the repo ignore hooks via core.hooksPath=/dev/null.
+
+BARE="${1:?usage: harden_bare_repo.sh BARE_REPO}"
+OWNER="${HOMELAB_REPO_OWNER:-root}"
+ROOT_GROUP="${HOMELAB_REPO_ROOT_GROUP:-root}"
+DEPLOY_GROUP="${HOMELAB_REPO_DEPLOY_GROUP:-deploy}"
+
+[ -d "$BARE" ] || { echo "not a bare repo: $BARE" >&2; exit 1; }
+[ -d "$BARE/objects" ] && [ -d "$BARE/refs/heads" ] || {
+  echo "unexpected bare repo layout: $BARE" >&2
+  exit 1
+}
+
+if [ -d "$BARE/hooks" ]; then
+  active="$(find "$BARE/hooks" -maxdepth 1 -type f ! -name '*.sample' -print 2>/dev/null || true)"
+  if [ -n "$active" ]; then
+    echo "WARNING: active hook files present (disabled via core.hooksPath=/dev/null):" >&2
+    printf '%s\n' "$active" >&2
+  fi
+fi
+
+git -c core.hooksPath=/dev/null -C "$BARE" config core.sharedRepository group
+git -c core.hooksPath=/dev/null -C "$BARE" config core.hooksPath /dev/null
+
+# Start from root-owned read-only everywhere...
+chown -R "$OWNER:$ROOT_GROUP" "$BARE"
+find "$BARE" -type d -exec chmod 0755 {} +
+find "$BARE" -type f -exec chmod 0644 {} +
+
+# ...then grant deploy group write only where git push needs it.
+for path in "$BARE/objects" "$BARE/refs/heads"; do
+  [ -d "$path" ] || continue
+  chgrp -R "$DEPLOY_GROUP" "$path"
+  chmod -R g+rwX "$path"
+  find "$path" -type d -exec chmod g+s {} +
+done
+
+# Explicitly keep config and hooks root-owned and read-only to deploy.
+chown -R "$OWNER:$ROOT_GROUP" "$BARE/hooks" "$BARE/config" 2>/dev/null || true
+chmod 0755 "$BARE/hooks" 2>/dev/null || true
+find "$BARE/hooks" -type f -exec chmod 0644 {} + 2>/dev/null || true
+chmod 0644 "$BARE/config"
+if [ -f "$BARE/HEAD" ]; then
+  chown "$OWNER:$ROOT_GROUP" "$BARE/HEAD"
+  chmod 0644 "$BARE/HEAD"
+fi
+
+echo "hardened bare repo $BARE (owner=$OWNER root_group=$ROOT_GROUP deploy_group=$DEPLOY_GROUP)"

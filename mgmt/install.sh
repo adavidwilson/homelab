@@ -7,9 +7,10 @@ set -euo pipefail
 BUNDLE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FILES="$BUNDLE/files"
 PUBKEY=""
+START_TIMERS=1
 
 usage() {
-  echo "usage: install.sh [--deploy-pubkey FILE]" >&2
+  echo "usage: install.sh [--deploy-pubkey FILE] [--no-start]" >&2
   exit 2
 }
 while [ "$#" -gt 0 ]; do
@@ -18,6 +19,10 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || usage
       PUBKEY="$2"
       shift 2
+      ;;
+    --no-start)
+      START_TIMERS=0
+      shift
       ;;
     -h|--help) usage ;;
     *) usage ;;
@@ -33,6 +38,7 @@ for f in lib.py homelab_snapshot.py homelab_rollback.py github_sync.py \
          00-homelab-deploy.conf deploy.gitconfig; do
   [ -f "$FILES/$f" ] || { echo "missing bundle file $f" >&2; exit 1; }
 done
+[ -x "$BUNDLE/harden_bare_repo.sh" ] || { echo "missing harden_bare_repo.sh" >&2; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
 if ! dpkg -s openssh-server sudo >/dev/null 2>&1; then
@@ -65,12 +71,9 @@ elif [ ! -s /home/deploy/.ssh/authorized_keys ]; then
 fi
 install -m 0644 -o deploy -g deploy "$FILES/deploy.gitconfig" /home/deploy/.gitconfig
 
-# Allow deploy to push to mgmt's local bare repo
+# Allow deploy to push to mgmt's local bare repo without writing config/hooks
 if [ -d /srv/git/homelab.git ]; then
-  git -C /srv/git/homelab.git config core.sharedRepository group
-  chgrp -R deploy /srv/git/homelab.git
-  chmod -R g+rwX /srv/git/homelab.git
-  find /srv/git/homelab.git -type d -exec chmod g+s {} +
+  "$BUNDLE/harden_bare_repo.sh" /srv/git/homelab.git
 fi
 
 # SSH server configuration: deploy-only, from Hermes only
@@ -115,6 +118,9 @@ for unit in homelab-reconcile.service homelab-reconcile.timer homelab-github-syn
   install -m 0644 -o root -g root "$FILES/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable --now homelab-reconcile.timer homelab-github-sync.timer
+systemctl enable homelab-reconcile.timer homelab-github-sync.timer
+if [ "$START_TIMERS" = 1 ]; then
+  systemctl start homelab-reconcile.timer homelab-github-sync.timer
+fi
 
 echo "mgmt setup installed from $BUNDLE"

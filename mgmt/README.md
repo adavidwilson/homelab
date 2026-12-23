@@ -25,6 +25,15 @@ reconciliation never installs or updates these files itself.
 The per-install deploy SSH public key is not committed (no per-install
 material in this public repo). Pass `--deploy-pubkey FILE` on a fresh install;
 if `/home/deploy/.ssh/authorized_keys` already exists it is preserved.
+`bootstrap.sh` generates `out/bootstrap/deploy_ed25519`, installs the public
+key here, and places the private key at
+`/home/hermes/.ssh/mgmt_deploy_ed25519` on the Hermes VM.
+
+`harden_bare_repo.sh` lets the `deploy` group push to `/srv/git/homelab.git`
+(write access only to `objects/` and `refs/heads/`) while keeping `config` and
+`hooks/` root-owned, non-group-writable, and setting `core.hooksPath=/dev/null`.
+Root git commands in the wrappers/helpers also pass
+`-c core.hooksPath=/dev/null`.
 
 ## Install
 
@@ -40,6 +49,9 @@ On a fresh management guest where the deploy key is not yet installed:
 ```fish
 incus exec -T atlas:mgmt -- /srv/homelab/mgmt/install.sh --deploy-pubkey /path/to/mgmt_deploy_ed25519.pub
 ```
+
+Bootstrap passes `--no-start` so timers are enabled but not started until
+`bootstrap-finalize.yml` starts both reconcile and GitHub-sync timers.
 
 Changes under `mgmt/` are classified as manual-management changes by
 `scripts/reconcile.py`: reconciliation stops at `needs_manual_mgmt` until the

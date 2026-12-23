@@ -25,7 +25,6 @@
     - prometheus
     - grafana
     - loki
-    - alloy
 
 - name: Create monitoring directories
   ansible.builtin.file:
@@ -40,8 +39,6 @@
     - { path: /var/lib/prometheus, owner: prometheus, group: prometheus, mode: "0750" }
     - { path: /etc/loki, owner: root, group: root, mode: "0755" }
     - { path: /var/lib/loki, owner: loki, group: loki, mode: "0750" }
-    - { path: /etc/alloy, owner: root, group: root, mode: "0755" }
-    - { path: /var/lib/alloy, owner: alloy, group: alloy, mode: "0750" }
     - { path: /etc/grafana, owner: root, group: root, mode: "0755" }
     - { path: /etc/grafana/provisioning, owner: root, group: root, mode: "0755" }
     - { path: /etc/grafana/provisioning/datasources, owner: root, group: root, mode: "0755" }
@@ -54,7 +51,6 @@
     - { path: "/opt/prometheus-{{ prometheus_version }}", owner: root, group: root, mode: "0755" }
     - { path: "/opt/grafana-{{ grafana_version }}", owner: root, group: root, mode: "0755" }
     - { path: "/opt/loki-{{ loki_version }}", owner: root, group: root, mode: "0755" }
-    - { path: "/opt/alloy-{{ alloy_version }}", owner: root, group: root, mode: "0755" }
 
 - name: Download Prometheus release
   ansible.builtin.get_url:
@@ -92,27 +88,31 @@
   delay: 5
   until: loki_download is succeeded
 
-- name: Download Alloy release
+- name: Stop and remove retired Alloy service
   ansible.builtin.shell: |
     set -euo pipefail
-    dest=/var/cache/homelab-monitoring/alloy-linux-amd64.zip
-    want="{{ alloy_sha256 }}"
-    if [ -f "$dest" ] && [ "$(sha256sum "$dest" | awk '{print $1}')" = "$want" ]; then
-      echo present
-      exit 0
-    fi
-    tmp="${dest}.part"
-    rm -f "$tmp"
-    curl -4 -fL --retry 6 --retry-delay 2 --retry-all-errors \
-      --connect-timeout 15 --speed-limit 10240 --speed-time 30 --max-time 900 \
-      -o "$tmp" "https://github.com/grafana/alloy/releases/download/v{{ alloy_version }}/alloy-linux-amd64.zip"
-    printf '%s  %s\n' "$want" "$tmp" | sha256sum -c -
-    mv -f "$tmp" "$dest"
-    echo fetched
+    systemctl disable --now alloy.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/alloy.service
+    systemctl daemon-reload
   args:
     executable: /bin/bash
-  register: alloy_download
-  changed_when: "'fetched' in alloy_download.stdout"
+  changed_when: false
+
+- name: Remove retired Alloy files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/alloy
+    - /var/lib/alloy
+    - /opt/alloy-1.23.0
+    - /var/cache/homelab-monitoring/alloy-linux-amd64.zip
+
+- name: Remove retired Alloy user
+  ansible.builtin.user:
+    name: alloy
+    state: absent
+    remove: true
 
 - name: Extract Prometheus
   ansible.builtin.unarchive:
@@ -145,19 +145,6 @@
 - name: Make Loki binary executable
   ansible.builtin.file:
     path: "/opt/loki-{{ loki_version }}/loki-linux-amd64"
-    mode: "0755"
-
-- name: Extract Alloy
-  ansible.builtin.unarchive:
-    src: "/var/cache/homelab-monitoring/alloy-linux-amd64.zip"
-    dest: "/opt/alloy-{{ alloy_version }}"
-    remote_src: true
-    creates: "/opt/alloy-{{ alloy_version }}/alloy-linux-amd64"
-  register: alloy_extract
-
-- name: Make Alloy binary executable
-  ansible.builtin.file:
-    path: "/opt/alloy-{{ alloy_version }}/alloy-linux-amd64"
     mode: "0755"
 
 - name: Install Incus host certificate for Prometheus TLS verification
@@ -240,31 +227,6 @@
     name: loki
     enabled: true
     state: "{{ 'restarted' if (loki_unit.changed or loki_config.changed or loki_extract.changed) else 'started' }}"
-    daemon_reload: true
-
-- name: Install Alloy configuration
-  ansible.builtin.template:
-    src: alloy-config.alloy.j2
-    dest: /etc/alloy/config.alloy
-    owner: root
-    group: alloy
-    mode: "0640"
-  register: alloy_config
-
-- name: Install Alloy systemd unit
-  ansible.builtin.template:
-    src: alloy.service.j2
-    dest: /etc/systemd/system/alloy.service
-    owner: root
-    group: root
-    mode: "0644"
-  register: alloy_unit
-
-- name: Enable and start Alloy
-  ansible.builtin.systemd_service:
-    name: alloy
-    enabled: true
-    state: "{{ 'restarted' if (alloy_unit.changed or alloy_config.changed or alloy_extract.changed) else 'started' }}"
     daemon_reload: true
 
 - name: Ensure Grafana admin password exists
@@ -368,8 +330,7 @@
       p=$(curl -fsS --max-time 2 http://127.0.0.1:9090/-/ready 2>/dev/null || true)
       l=$(curl -fsS --max-time 2 http://127.0.0.1:3100/ready 2>/dev/null || true)
       g=$(curl -fsS --max-time 2 http://127.0.0.1:3000/api/health 2>/dev/null || true)
-      a=$(curl -fsS --max-time 2 http://127.0.0.1:12345/-/ready 2>/dev/null || true)
-      if [ -n "$p" ] && [ "$l" = "ready" ] && echo "$g" | grep -q '"database": *"ok"' && [ -n "$a" ]; then
+      if [ -n "$p" ] && [ "$l" = "ready" ] && echo "$g" | grep -q '"database": *"ok"'; then
         exit 0
       fi
       sleep 1

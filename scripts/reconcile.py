@@ -248,7 +248,15 @@ def _semantic_render_scope(base, head, scope, base_cfg, head_cfg):
     for key in set(gb) - set(gh):
         if key in per_guest_keys:
             continue
-        # Removed rendered global key: be conservative.
+        # Removed rendered global key: ignore it only if no remaining role or
+        # playbook references it; otherwise existing guests may be affected.
+        ref = subprocess.run(
+            ["git", "grep", "-q", "-F", key, head, "--", "ansible/roles", "ansible/playbooks"],
+            cwd=str(REPO),
+            check=False,
+        )
+        if ref.returncode != 0:
+            continue
         scope["shared_all"] = True
         scope["notes"].append(f"rendered global config key removed: {key}")
         return

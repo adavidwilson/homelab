@@ -75,18 +75,20 @@ repo and run those helpers through `sudo`.
 - Host-side settings are outside the rollback helpers and must be applied
   and undone manually with the documented commands: setting
   `core.metrics_address=10.10.0.1:8444` and trusting the guest's metrics
-  certificate; the log phase also sets IncusOS `/os/1.0/system/logging`
-  syslog forwarding to the Alloy collector on `10.10.0.20:1514` (TCP,
-  RFC5424), which forwards into Loki with 14-day retention.
+  certificate; Incus server logs are sent directly to Loki through Incus's
+  native `logging.loki01.*` server configuration (`http://10.10.0.20:3100`,
+  `target.instance=incus`, types `lifecycle,logging`). Loki listens on
+  `10.10.0.20:3100` but the guest firewall admits only the host
+  (`10.10.0.1`); no Alloy or syslog collector is used.
 - Before rolling back a change that had host-side monitoring settings
   applied, undo those host settings first; the rollback helper only manages
   repo/Tofu/guest state.
 - Grafana is exposed through Caddy at `grafana.<lab_domain>` on the existing
-  wildcard certificate; Prometheus and Loki are loopback-only and have no
-  Caddy route. The Grafana admin password is generated inside the guest at
+  wildcard certificate; Prometheus and Loki are not exposed through Caddy.
+  The Grafana admin password is generated inside the guest at
   `/etc/grafana/admin-password` (root-only). The provisioned dashboard is the
   official Incus dashboard (ID 19727 revision 15, datasource-bound); its Loki
-  panels are bound to the IncusOS syslog stream (`{job="incusos-syslog"}`).
+  panels use Incus's native `app="incus"` / `type` / `instance="$job"` labels.
 
 ## Least privilege
 

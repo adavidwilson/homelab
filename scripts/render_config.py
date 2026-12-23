@@ -141,9 +141,9 @@ def firewall_rules_for(name, guest, cfg):
             },
             {
                 "proto": "tcp",
-                "port": 1514,
+                "port": 3100,
                 "source": "10.10.0.1/32",
-                "comment": "IncusOS host syslog to Alloy",
+                "comment": "Incus server logging to Loki",
             },
         ]
     elif role == "hermes":
@@ -348,8 +348,6 @@ def main():
         "grafana_sha256": versions.get("grafana_sha256", ""),
         "loki_version": versions.get("loki_version", ""),
         "loki_sha256": versions.get("loki_sha256", ""),
-        "alloy_version": versions.get("alloy_version", ""),
-        "alloy_sha256": versions.get("alloy_sha256", ""),
         "hermes_ssh_public_key": hermes_pubkey,
         "homelab_network": "homelab0",
         "management_name": "mgmt",

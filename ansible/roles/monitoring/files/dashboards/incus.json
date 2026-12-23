@@ -3632,7 +3632,7 @@
             "uid": "loki"
           },
           "editorMode": "builder",
-          "expr": "{job=\"incusos-syslog\"}",
+          "expr": "{app=\"incus\", type=\"lifecycle\", instance=\"$job\"}",
           "queryType": "range",
           "refId": "A"
         }
@@ -3669,7 +3669,7 @@
             "uid": "loki"
           },
           "editorMode": "builder",
-          "expr": "{job=\"incusos-syslog\"}",
+          "expr": "{app=\"incus\", type=\"logging\", instance=\"$job\"}",
           "queryType": "range",
           "refId": "A"
         }

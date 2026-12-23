@@ -353,6 +353,5 @@ bring-up on 2026-12-22 (single-USB install, custom Secure Boot keys, TPM LUKS,
 real Wi-Fi association, Tailscale, operator bootstrap, production Let's
 Encrypt ACME, healthy reconciliation and tailnet webapp/SSH/VNC checks). Before
 treating it as a fully production-hardened appliance, finish the remaining
-items above: store the encryption recovery key, revoke the seed's Tailscale
-auth key and destroy the USB, exercise scheduled update/rollback,
-add guest backups, and test WPA3 if used.
+items above: destroy the single-USB install media, exercise scheduled
+update/rollback, add guest backups, and test WPA3 if used.

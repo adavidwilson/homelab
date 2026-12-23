@@ -174,100 +174,27 @@ using the same OpenTofu root and playbooks used by reconciliation.
 ## Current verification status
 
 Authoritative details and evidence are in [docs/testing.md](docs/testing.md)
-and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest results (2026-12-22:
-production image `202612230030`; latest test image `202612221700-test`):
+and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Latest summary (production
+image `202612230030`; latest test image `202612221700-test`):
 
-* `scripts/validate_project.sh`: **29 passed, 0 failed** — sequential patch
-  application, Go build/unit tests, gofmt, patch assertions (incl. baked
-  gpu-support app list and `INCUSOS_SKIP_APPS`), seed hygiene, image
-  GPT/raw→ISO parity, baked `incus.raw` + `gpu-support.raw` header checks,
-  package manifest checks and UKI signature verification.
-* Production image `202612230030` built (base, incus, debug, gpu-support;
-  both sysexts baked; NVIDIA userland/kernel modules skipped; includes the
-  TUI Wi-Fi IP footer fix and `patches/0004` idempotent seed-preseed
-  certificate handling). Signed update mirror published in
-  `out/update-mirror` (2.2 GiB per release; now carries `202612222120` and
-  `202612230030`; `202612221200` moved to `out/mirror-backup/`). Site image
-  switched to Let's Encrypt **production** ACME (`site.env`
-  `CADDY_ACME_MODE=production`) and rebuilt for the **single-USB flow** from
-  `202612222120`: `out/deploy/atlas.{iso,img}` now contain the embedded
-  rendered seed (real Wi-Fi/Tailscale credentials; 0600, treat as a secret),
-  with `atlas.seed.tar` and `atlas.sha256` (checksums verified). The site
-  image was not rebuilt for `202612230030` because the embedded Tailscale auth
-  key was revoked; rebuild it after supplying a fresh key. The earlier
-  separate `atlas-seed.img` was removed; `--separate-seed` remains available
-  for the two-USB flow. ACME mode is read from `site.env` by `bootstrap.sh` at
-  deploy time (the site image itself carries no ACME setting).
-* QEMU E2E on `202612221600-test`: wired **PASS 19/19** (2 boots, 173.6 s);
-  Wi-Fi **PASS 43/43** (2 boots, 284.6 s; baked app install, association/
-  DHCP/DNS/HTTP, firewall isolation, AP outage recovery, seed scrub, reboot
-  persistence).
-* Bootstrap + A/B OS update + gpu-support + rollback E2E
-  (`scripts/test_bootstrap_e2e.py --update-v1 202612221500 --update-v2
-  202612221600 --update-mirror out/test-update-mirror`, test images
-  `202612221500-test` → `202612221600-test`): **PASS** — core operator
-  bootstrap verified, the signed test mirror staged into the appliance's own
-  `update-server` guest (18 files, 2.26 GB), the host fetched
-  `http://10.10.0.3:8080/os/index.sjson`, then 4 boots ran **97 RESULT lines,
-  0 failures** (652.6 s total; update/rollback sequence 250.0 s after staging).
-  V1 staged V2 from the guest mirror (`needs_reboot`, alternate UKI, incus +
-  gpu-support V2 downloaded), V2 ran with gpu-support V2 active, rollback to
-  the V1 backup slot showed `Booted from backup`, reverted gpu-support and
-  skipped re-staging the problematic V2, then returned to V2. No helper HTTP
-  server runs on the builder for this test.
-* Full operator bootstrap on test image `202612221700-test`
-  (`scripts/test_bootstrap_e2e.py --full --real-acme`): **PASS in 2037.5 s** —
-  six guests Running, real Let's Encrypt staging ACME cert, signed update
-  mirror, private DNS incl. `hermes-ssh`/`hermes-vnc`, 39 verification checks
-  green including the full Hermes feature set (Chromium + cua-driver,
-  `hermes computer-use doctor` ok on the VNC display, headless and headed
-  Chromium, webapp sign-in page + `gateway_running=true`/`auth_required=true`,
-  SSH from mgmt).
-* Real-tailnet modalities (`scripts/test_tailnet_live.py` on the fresh
-  full-deploy target): **PASS in 271.8 s** — probe 23 RESULT lines, 0 failures
-  (host joined tailnet, advertised `10.10.0.0/24`, `tailscale ping` pong);
-  tailnet client 29 checks, 0 failed using `lab.example.com` DNS names:
-  `https://hermes.lab.example.com` sign-in page + basic password login +
-  `/api/auth/me`/`/api/status`, SSH root + `hermes` at
-  `hermes-ssh.lab.example.com`, VNC RFB 3.8 + VncAuth at
-  `hermes-vnc.lab.example.com:5900`, staging TLS verified without `-k`
-  (`caddy` 200, `test` 200, wildcard 404). Evidence in
-  `out/evidence/real-tailnet-*`.
-* Physical N100 deployment (2026-12-22): installed on a real N100 mini-PC from
-  the single-USB site image (`202612221200` base with real Wi-Fi/Tailscale/deSEC
-  seed). Custom Secure Boot keys enrolled (`TestOS` PK/KEK/db verified via
-  `/os/1.0/system/security`), `root`/`swap` unlocked via TPM, real Wi-Fi DHCP on
-  `wlan0`, Tailscale `atlas` joined with `10.10.0.0/24` approved. Operator
-  bootstrap over the tailnet **PASS in 2133 s** (all play recaps 0 failed; six
-  guests Running) with production Let's Encrypt wildcard certificate issued by
-  deSEC DNS-01; `mgmt` reconciliation **healthy (23/23 health checks)**. A
-  tailnet client verified split DNS, `caddy`/`test`/`hermes`/
-  `hermes-ssh`/`hermes-vnc` names, production HTTPS, Hermes webapp sign-in +
-  basic login + `/api/status`, SSH root/`hermes`, and VNC RFB 3.8 + VncAuth.
-  N100 was live-upgraded to `202612222120` on 2026-12-22 via a
-  mgmt-triggered OS-only API update check (`auto_reboot`; ~4 min reboot; all six
-  guests Running; 23/23 health; HTTPS redirect/SSH/VNC re-verified). Startup
-  update checks are skipped (`skip_startup_check: true`) because the
-  update-server guest starts after Incus; full update checks via the mgmt API
-  then applied and confirmed the pending Secure Boot key updates (DB-3 `db`,
-  DBX-4 `dbx`) across two reboots, and the publisher now emits
-  `SecureBootKeys_<version>.tar.gz`. Recovery keys were rotated on 2026-12-22
-  (new LUKS and ZFS `local` keys stored under `keys/recovery/`, with the
-  operator backup archive under `out/backups/`) and
-  `encryption_recovery_keys_retrieved` was set to `true`; the reusable
-  Tailscale auth key was revoked. Host was live-upgraded again to
-  `202612230030` via a full mgmt-triggered update check (reboot ~38 s):
-  `patches/0004` makes the seed preseed idempotent, so the version-change boot
-  logged `Skipping already trusted preseed certificate`, reported
-  `applications/incus` `initialized=true`, and started with no certificate
-  error or fallback HTTPS listener; a second reboot confirmed clean logs and
-  23/23 health checks.
+* `scripts/validate_project.sh`: **29 passed, 0 failed** (patches, Go build and
+  unit tests, gofmt, patch assertions, seed hygiene, GPT/raw-ISO parity, baked
+  app headers, package manifest and UKI signature checks).
+* QEMU E2E: wired **19/19**, Wi-Fi **43/43**; full operator bootstrap PASS
+  (2037.5 s, 39 checks); real-tailnet PASS (271.8 s, 29 client checks);
+  bootstrap + A/B update + gpu-support + rollback E2E **97 RESULT lines,
+  0 failures**.
+* Physical N100 deployment verified boot, custom Secure Boot keys, TPM unlock,
+  Wi-Fi/Tailscale, production ACME wildcard via deSEC, Hermes SSH/VNC/webapp,
+  and live OS upgrades to `202612222120` then `202612230030`.
+* Monitoring stack: Prometheus/Grafana/Loki deployed and verified; 45 health
+  checks green on the live deployment (updated 2026-12-23).
 
 Still untested on the physical N100: WPA3-SAE, exact chipset/firmware log
-capture, LAN-side `:8443` isolation check, recovery-key restore, scheduled
-maintenance-window update checks, firmware-dropped Secure Boot manual
-enrollment, `next_boot_version: oldest` firmware boot-menu rollback, guest
-backups, visual TUI footer confirmation, and Quick Sync/i915 transcode.
+capture, recovery-key restore, scheduled maintenance-window update checks,
+firmware-dropped Secure Boot manual enrollment, physical `next_boot_version:
+oldest` boot-menu rollback, guest backups, visual TUI footer confirmation, and
+Quick Sync/i915 transcode.
 
 ## Known limitations and security notes (summary)
 

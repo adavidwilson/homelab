@@ -15,9 +15,10 @@ IncusOS is an A/B transactional appliance OS:
   provider (`provider.yaml`) controls `server_url` and `update_ca`. IncusOS
   verifies the index, downloads, verifies hashes, stages into the inactive
   slot, and switches `NextRelease`; on reboot systemd-boot selects the new
-  version; a failed boot/incomplete boot count triggers automatic rollback to
-  the previous slot. Applications (`incus.raw` etc.) live on the root/state
-  storage and are installed/updated from the same provider using manifests.
+  version. Rollback is manual (see below): a failed boot does not automatically
+  revert to the previous slot. Applications (`incus.raw` etc.) live on the
+  root/state storage and are installed/updated from the same provider using
+  manifests.
 * Update policy (`update.yaml`): `channel`, `check_frequency`,
   `auto_reboot`, `maintenance_windows`, `skip_startup_check`. Host service and
   app data under persistent paths (`/var/lib/incus`, `/var/lib/iwd`,
@@ -194,10 +195,11 @@ this iteration; documented as remaining work.
 
 ## Recovery and rollback instructions
 
-* Boot the previous slot: at systemd-boot menu choose the other IncusOS image
-  or use upstream recovery (`doc/reference/recovery.md`); the bootloader
-  counts failed boots and falls back automatically if `NextRelease` doesn't
-  confirm.
+* Boot the previous slot: at systemd-boot menu choose the other IncusOS image,
+  or over the API when the system still boots use
+  `POST /1.0/system/:reboot` with `{"next_boot_version":"oldest"}` (or use
+  upstream recovery, `doc/reference/recovery.md`). The bootloader does not
+  automatically fall back; see the rollback section above.
 * LUKS recovery key: auto-generated on first boot; retrieve from the IncusOS
   console before relying on TPM-only unlock. If a firmware/BIOS change alters
   PCRs, boot with the recovery key and IncusOS re-binds after the next

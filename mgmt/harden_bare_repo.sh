@@ -25,6 +25,13 @@ fi
 
 git -c core.hooksPath=/dev/null -C "$BARE" config core.sharedRepository group
 git -c core.hooksPath=/dev/null -C "$BARE" config core.hooksPath /dev/null
+# Git 2.47 receive-pack runs auto-maintenance after push; as deploy that
+# would try to lock packed-refs in the repo root. Keep pushes loose-ref only.
+git -c core.hooksPath=/dev/null -C "$BARE" config receive.autogc false
+git -c core.hooksPath=/dev/null -C "$BARE" config maintenance.auto false
+git -c core.hooksPath=/dev/null -C "$BARE" config gc.auto 0
+# The loop uses main; avoid a stale default-branch HEAD (e.g. master).
+git -c core.hooksPath=/dev/null -C "$BARE" symbolic-ref HEAD refs/heads/main
 
 # Start from root-owned read-only everywhere...
 chown -R "$OWNER:$ROOT_GROUP" "$BARE"

@@ -59,6 +59,25 @@ class HardenBareRepoTests(unittest.TestCase):
             check=True,
         ).stdout.strip()
         self.assertEqual(shared, "group")
+        for key, value in (
+            ("receive.autogc", "false"),
+            ("maintenance.auto", "false"),
+            ("gc.auto", "0"),
+        ):
+            got = subprocess.run(
+                ["git", "-C", str(self.bare), "config", key],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            self.assertEqual(got, value, key)
+        head = subprocess.run(
+            ["git", "-C", str(self.bare), "symbolic-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.assertEqual(head, "refs/heads/main")
         for path in (self.bare / "config", self.bare / "hooks"):
             self.assertEqual(os.stat(path).st_mode & 0o022, 0, path)
         for path in (self.bare / "hooks").iterdir():

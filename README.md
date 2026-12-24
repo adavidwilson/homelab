@@ -170,7 +170,7 @@ status is not tracked in this repository — query `homelab-status` /
 `/var/lib/homelab/reconcile-status.json` and `health_checks.py` on `mgmt`.
 
 - **Host-side validation (`./bin/mise run test`, 2026-12-24):** 28 passed,
-  0 failed on this checkout; 107 Python unit tests. The four patches apply and
+  0 failed on this checkout; 110 Python unit tests. The four patches apply and
   the Go build/tests, gofmt, patch assertions, GPT raw/ISO checks, baked-app
   header checks, production manifest checks and UKI signature verification
   pass. Seed hygiene was skipped because this checkout has no `secrets/`.
@@ -181,20 +181,23 @@ status is not tracked in this repository — query `homelab-status` /
   real-tailnet **23 probe results / 29 client checks** with 0 failures.
 - **Physical N100 (2026-12-22):** validated boot, custom Secure Boot keys,
   TPM unlock, WPA2-class Wi-Fi/Tailscale, production ACME via deSEC, operator
-  bootstrap, Hermes SSH/VNC/webapp and live OS upgrades. See
-  `docs/hardware.md` for remaining hardware checks.
+  bootstrap (six guests at the time, predating the `monitoring` guest), Hermes
+  SSH/VNC/webapp and live OS upgrades. See `docs/hardware.md` for remaining
+  hardware checks.
 - **Monitoring:** the `monitoring` guest (Prometheus/Grafana/Loki), its
   metrics/logging host settings, Caddy Grafana route and health checks are in
-  the catalog and implementation; live status is reported by the management
-  health checks.
+  the catalog and implementation; unit tests cover the wiring, but no recorded
+  QEMU or N100 run verifies the current seven-guest catalog end-to-end. Live
+  status is reported by the management health checks (not recorded here).
 
 Still unverified or unautomated: WPA3-SAE on the physical AP, exact chipset/
 firmware log capture, LAN-side `:8443` isolation from a separate host,
 recovery-key restore, scheduled maintenance-window update checks, firmware-
 dropped Secure Boot manual enrollment, physical `next_boot_version: oldest`
 rollback, guest backups, visual TUI footer confirmation, Quick Sync/i915
-transcode, and E2E runs against the latest built images. See
-`docs/hardware.md`.
+transcode, a recorded seven-guest integration test (including `monitoring`),
+and E2E runs against the latest built images. See `docs/hardware.md` and
+`docs/testing.md`.
 
 ## Known limitations and security notes
 

@@ -48,7 +48,7 @@ re-tested.
 - `--e2e` additionally runs the QEMU wired and Wi-Fi tests below.
 
 **Latest run (2026-12-24, production image `202612241815`, test image
-`202612241740-test` on the checkout): 28 passed, 0 failed; 107 Python unit
+`202612241740-test` on the checkout): 28 passed, 0 failed; 110 Python unit
 tests.** Seed hygiene was reported `SKIP` because this checkout has no
 `secrets/` directory (it adds one check when secrets/keys are initialized); all
 other checks passed, including four patches, Go build/tests, GPT checks,
@@ -247,9 +247,18 @@ workdir): PASS in 271.8 s**, real-tailnet probe section **23 RESULT lines,
 0 failures**, client **29 checks, 0 failed** (including Hermes SSH/VNC/webapp
 modalities and Caddy staging cert). See `docs/history.md` for the dated details.
 
-## 4. What tests establish and what still needs hardware
+## 4. Monitoring guest coverage
 
-Established in QEMU: patched image builds and boots with Secure Boot enabled
+The `monitoring` guest (`10.10.0.20`, 2 CPU / 2 GiB / 30 GiB, Prometheus/Grafana/Loki) is in the current catalog and is exercised at different levels:
+
+- **QEMU install/Wi-Fi probe (`scripts/test_e2e.py`):** does not exercise the monitoring guest. It validates the host image, baked apps, `incusbr0` and an Alpine container on that default bridge; it does not deploy the service catalog.
+- **QEMU operator bootstrap (`scripts/test_bootstrap_e2e.py`):** the current catalog includes `monitoring` with `deploy_test: true`, and the harness runs catalog-driven `health_checks.py` and reconciliation, which check the monitoring guest and its services when deployed. However, the harness's explicit expected-guest set still names the earlier guests, and the last recorded bootstrap, full-deployment and tailnet runs (2026-12-22) predate the monitoring guest. No retained execution evidence proves the current seven-guest catalog passed a full QEMU integration run.
+- **Host unit tests (no QEMU):** `tests/test_reconcile.py` covers monitoring-targeted Ansible scoping, catalog edits and monitoring version bumps; `tests/test_project.py` checks the monitoring role's shared host-certificate path; `tests/test_health_checks.py` covers catalog guest coverage; `tests/test_documentation.py` checks the catalog/documentation consistency. These validate wiring, not a running monitoring service.
+- **Live deployment:** `scripts/health_checks.py` on `mgmt` checks the monitoring guest, Prometheus/Grafana/Loki readiness, datasources, dashboard, TLS files, retention, listeners, host API blocking, Prometheus target health and Incus logs in Loki. No live result is recorded in this repository; query `homelab-status` / health checks before claiming live verification.
+
+## 5. What tests establish and what still needs hardware
+
+Established in QEMU (in the recorded runs): patched image builds and boots with Secure Boot enabled
 after auto-enrollment; TPM 2.0 sealing/unsealing across reboots; unattended
 install from USB to NVMe; seed merge/scrub; iwd association against a WPA2 AP
 (and optional WPA3-SAE mode in the simulator); networkd DHCP/DNS/routes over
@@ -260,13 +269,18 @@ A/B staging, gpu-support activation and backup-slot rollback through the
 appliance's own update-server guest; operator bootstrap and reconciliation;
 real-tailnet join and split-DNS/HTTPS/Hermes modalities via a disposable client.
 
+The recorded bootstrap/full-deployment and tailnet runs exercised the earlier
+six-guest configuration (without `monitoring`); no recorded QEMU run verifies
+the current seven-guest catalog end-to-end. See the monitoring coverage section
+above.
+
 Not established by QEMU: the actual N100 Wi-Fi chipset/firmware and regulatory
 behaviour, WPA3-SAE support of that NIC, firmware Secure Boot key enrollment on
 that BIOS, physical TPM 2.0/Intel PTT sealing and recovery-key restore,
 Quick Sync/i915 transcode, performance/power and USB removal timing. See
 `docs/hardware.md` and `docs/history.md`.
 
-## 5. Following long-running jobs
+## 6. Following long-running jobs
 
 ```bash
 tail -f out/logs/mkosi-build-<version>.log

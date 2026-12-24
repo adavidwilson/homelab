@@ -110,6 +110,8 @@ guests; the current catalog adds the `monitoring` guest (`10.10.0.20`).
 
 Still to verify on the physical N100:
 
+- the current seven-guest configuration including the `monitoring` guest (the
+  recorded bring-up used six guests);
 - WPA3-SAE association on the real AP;
 - exact Wi-Fi chipset/firmware load (`lspci -nnk`/`dmesg` capture);
 - LAN-side `:8443` isolation from a separate LAN host;

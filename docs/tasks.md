@@ -48,6 +48,12 @@ Preflight host, boot and provision ephemeral Debian 13 builder VM
 
 Destroy the builder VM (refuses unsynced durable state; --force overrides)
 
+## `builder:host:setup`
+
+- **Usage:** `builder:host:setup`
+
+Generate/verify a dedicated least-privilege builder-host SSH user (prints root setup steps)
+
 ## `builder:ssh`
 
 - **Usage:** `builder:ssh`

@@ -213,6 +213,12 @@ raw_args = true
 run = "python3 scripts/dev/dispatch.py rollback"
 
 # --- client tier: ephemeral builder lifecycle ------------------------------
+[tasks."builder:host:setup"]
+description = "Generate/verify a dedicated least-privilege builder-host SSH user (prints root setup steps)"
+tags = ["builder"]
+raw_args = true
+run = "python3 scripts/dev/host_setup.py"
+
 [tasks."builder:create"]
 description = "Preflight host, boot and provision ephemeral Debian 13 builder VM"
 tags = ["builder"]

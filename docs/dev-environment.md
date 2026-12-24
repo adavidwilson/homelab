@@ -82,7 +82,34 @@ needs the `kvm` supplementary group, its own home directory, and key-only
 SSH with forwarding restricted to the loopback builder hostfwd ports
 (2322-2325). It must not be in `wheel`/sudo or container groups.
 
-On the Arch desktop (fish; Intel CPU example — use `kvm_amd` on AMD):
+#### Automated setup/audit
+
+`./bin/mise run builder:host:setup -- --host <alias>` generates/reuses the
+client key (`~/.ssh/<alias>_ed25519`, mode 0600), resolves the SSH alias,
+audits an existing account, and when privileged changes are still required
+writes and prints a self-contained root script with the actual public key,
+package installation, user/kvm setup, key cleanup from other accounts, and
+sshd `Match` restrictions. Run that script on the host with sudo, then rerun
+the task to verify:
+
+```bash
+./bin/mise run builder:host:setup -- --host desktop --write-ssh-config
+# copy/run the printed script on the host with sudo, then:
+./bin/mise run builder:host:setup -- --host desktop
+```
+
+`--write-ssh-config` creates or updates the local `~/.ssh/config` `Host`
+block to use the dedicated account and key; without it the task only prints
+the recommended block. The generated script is stored under
+`~/.local/state/homelab/host-setup-<target>.sh` (0600) and includes the public
+key only. The task's audit checks the login user, least-privilege group set
+(primary + `kvm` only), no passwordless sudo, writable `/dev/kvm`, QEMU
+binaries, nested virtualization, and the sshd `Match` restrictions.
+
+#### Manual reference
+
+The same setup can be done by hand (fish; Intel CPU example — use `kvm_amd`
+on AMD):
 
 ```fish
 # Packages (qemu-full creates/uses the kvm group) and dedicated account.
@@ -392,6 +419,7 @@ generate the signing chain). Secrets are never baked into the container image
 | `scripts/dev/doctor.py` | Capability probing and remediation report |
 | `scripts/dev/dispatch.py` | Environment selection and task execution |
 | `scripts/dev/builder.py` | Builder VM lifecycle, sync and destroy gate |
+| `scripts/dev/host_setup.py` | Dedicated least-privilege builder-host SSH user audit and root setup script generator |
 | `scripts/dev/fatseed.py` | Pure-Python cloud-init NoCloud FAT12/VFAT seed builder |
 | `scripts/dev/secrets_check.py` | Secret/key/`site.env` validator |
 | `scripts/dev/env_build.py` | Dev container image build |

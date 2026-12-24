@@ -162,6 +162,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         print()
+        if host_target != "local":
+            print(
+                "Builder host account setup/audit: "
+                f"`bin/mise run builder:host:setup -- --host {host_target}`"
+            )
         if not vm_ready and host.ok:
             print(
                 f"Next step: create the builder with `bin/mise run builder:create --host {host_target}`"

@@ -61,6 +61,7 @@ Use `./bin/mise run <task> --help` for task-specific arguments and examples,
 
 | Task | Description |
 |---|---|
+| `builder:host:setup [--host local\|user@host] [options]` | Generate/reuse the client SSH key, optionally write `~/.ssh/config`, audit a dedicated least-privilege builder-host account, and print/write the root setup script for the privileged host steps. Options: `--user NAME`, `--key PATH`, `--permit-ports LIST`, `--alias NAME`, `--write-ssh-config`. |
 | `builder:create [--host local\|user@host] [options]` | Preflight, generate per-builder SSH key, boot Debian 13 cloud VM (`--cpus 8 --memory-gb 24 --disk-gb 200`), wait for SSH, provision pinned builder toolchain. Options: `--ssh-port N` (0 = auto), `--wait-timeout S`, `--authorize-key FILE` (repeatable), `--authorize-pubkey STRING` (repeatable), `--authorize-host-keys`. |
 | `builder:status` | Show host/port/resources, VM pid, guest SSH, toolchain profile/hash, durable file counts and sync state. |
 | `builder:ssh [-- command...]` | Interactive shell in the builder, or run one command. |

@@ -22,6 +22,7 @@ import builder
 import capabilities
 import dispatch
 import fatseed
+import host_setup
 import secrets_check
 import task_defs
 from host import Host
@@ -471,6 +472,101 @@ class CapabilitiesTests(unittest.TestCase):
         self.assertIn("kvm_amd", capabilities.nested_fix_command("svm"))
 
 
+class HostSetupTests(unittest.TestCase):
+    def test_parse_ports_and_default_key_path(self):
+        self.assertEqual(host_setup.parse_ports("2322, 2323 2322"), (2322, 2323))
+        with self.assertRaises(host_setup.HostSetupError):
+            host_setup.parse_ports("")
+        with self.assertRaises(host_setup.HostSetupError):
+            host_setup.parse_ports("99999")
+        path = host_setup.default_key_path("desktop")
+        self.assertEqual(path.name, "desktop_ed25519")
+        self.assertEqual(
+            host_setup.default_key_path("local").name, "homelab-builder_ed25519"
+        )
+
+    def test_render_setup_script_is_key_only_and_restricts_sshd(self):
+        pubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA test@example"
+        script = host_setup.render_setup_script(
+            "homelab-builder", pubkey, (2322, 2323), "desktop"
+        )
+        self.assertIn(pubkey, script)
+        self.assertIn("Match User $USER_NAME", script)
+        self.assertIn("PermitOpen $PERMIT_OPEN", script)
+        self.assertIn("127.0.0.1:2322 127.0.0.1:2323", script)
+        self.assertIn("usermod --groups kvm", script)
+        self.assertIn("KEY_BLOB", script)
+        self.assertIn("sshd -t", script)
+        self.assertIn("authorized_keys", script)
+        self.assertNotIn("BEGIN OPENSSH PRIVATE KEY", script)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "setup.sh"
+            path.write_text(script)
+            subprocess.run(["bash", "-n", str(path)], check=True)
+
+    def test_evaluate_audit_passes_and_catches_violations(self):
+        good = {
+            "login_user": "homelab-builder",
+            "primary_group": "homelab-builder",
+            "groups": "homelab-builder kvm",
+            "kvm_exists": "yes",
+            "kvm_rw": "yes",
+            "qemu-system-x86_64": "yes",
+            "qemu-img": "yes",
+            "nested": "1",
+            "sshd_match": "yes",
+            "sshd_restricted": "yes",
+            "sudo_nopasswd": "no",
+        }
+        report = host_setup.evaluate_audit(good, "homelab-builder")
+        self.assertTrue(report.ok)
+
+        bad = dict(good, groups="homelab-builder kvm docker wheel", sudo_nopasswd="yes")
+        report_bad = host_setup.evaluate_audit(bad, "homelab-builder")
+        failed = {c.name for c in report_bad.failed}
+        self.assertIn("least-privilege groups", failed)
+        self.assertIn("no passwordless sudo", failed)
+
+        missing_kvm = dict(good, kvm_rw="no", nested="missing", sshd_restricted="no")
+        failed2 = {
+            c.name
+            for c in host_setup.evaluate_audit(missing_kvm, "homelab-builder").failed
+        }
+        self.assertIn("KVM /dev/kvm writable", failed2)
+        self.assertIn("nested virtualization", failed2)
+        self.assertIn("sshd Match restrictions", failed2)
+
+    def test_update_ssh_config_block_preserves_extra_options(self):
+        old = (
+            "Host desktop\n"
+            "  HostName 192.168.1.156\n"
+            "  User david\n"
+            "  ProxyJump bastion\n"
+            "  IdentityFile ~/.ssh/id_ed25519\n"
+            "\n"
+            "Host mgmt\n"
+            "  HostName 10.10.0.2\n"
+        )
+        block = host_setup.render_ssh_config_block(
+            "desktop",
+            "192.168.1.156",
+            22,
+            "homelab-builder",
+            Path.home() / ".ssh" / "desktop_ed25519",
+        )
+        new_text, changed = host_setup.update_ssh_config_block(old, "desktop", block)
+        self.assertTrue(changed)
+        self.assertIn("User homelab-builder", new_text)
+        self.assertIn("ProxyJump bastion", new_text)
+        self.assertIn("IdentityFile ~/.ssh/desktop_ed25519", new_text)
+        self.assertIn("Host mgmt", new_text)
+        unchanged, changed2 = host_setup.update_ssh_config_block(
+            new_text, "desktop", block
+        )
+        self.assertFalse(changed2)
+        self.assertEqual(unchanged, new_text)
+
+
 class RepoIntegrationTests(unittest.TestCase):
     def test_mise_wrapper_and_config_present(self):
         wrapper = ROOT / "bin" / "mise"
@@ -486,13 +582,14 @@ class RepoIntegrationTests(unittest.TestCase):
             '[tasks."env:build"]',
             '[tasks."docs:tasks"]',
             '[tasks."publish:update"]',
+            '[tasks."builder:host:setup"]',
         ):
             self.assertIn(task, config)
         self.assertIn("raw_args = true", config)
         self.assertFalse((ROOT / "Makefile").exists())
         tasks_doc = (ROOT / "docs" / "tasks.md").read_text()
         self.assertIn("<!-- mise-tasks -->", tasks_doc)
-        for task in ("`doctor`", "`build:image`", "`publish:update`"):
+        for task in ("`doctor`", "`build:image`", "`builder:host:setup`"):
             self.assertIn(task, tasks_doc)
 
     def test_toolchain_pin_files_exist(self):

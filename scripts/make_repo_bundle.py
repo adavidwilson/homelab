@@ -15,7 +15,7 @@ from pathlib import Path
 INCLUDE = [
     ".gitignore",
     "README.md",
-    "Makefile",
+    "mise.toml",
     "LICENSE",
     "LICENSES",
     "NOTICE",

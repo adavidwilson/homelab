@@ -1,4 +1,4 @@
-"""Tests for the Phase 1 developer tooling (scripts/dev)."""
+"""Tests for the developer tooling (scripts/dev)."""
 
 from __future__ import annotations
 
@@ -316,8 +316,12 @@ class TaskDefsDispatchTests(unittest.TestCase):
             "build:image",
             "build:test-image",
             "build:caddy",
+            "build:caddy:clean",
             "dist:site",
+            "publish:update",
             "test:e2e",
+            "test:e2e:bootstrap",
+            "test:e2e:tailnet",
         ):
             self.assertEqual(task_defs.TASKS[name].tier, "heavy", name)
         for name in ("bootstrap", "status", "logs", "snapshot", "rollback"):
@@ -346,6 +350,30 @@ class TaskDefsDispatchTests(unittest.TestCase):
         self.assertIn("--separate-seed", cmd)
         cmd2 = task_defs.command_for("dist:site", ["202612241200"])
         self.assertIn("version=202612241200", cmd2)
+        cmd3 = task_defs.command_for("dist:site", ["202612241200", "--single-usb"])
+        self.assertNotIn("--separate-seed", cmd3)
+        self.assertNotIn("--single-usb", cmd3)
+
+    def test_task_defs_help_and_overview(self):
+        help_text = task_defs.task_help("build:image")
+        self.assertIn("Usage: ./bin/mise run build:image", help_text)
+        self.assertIn("--skip-apps", help_text)
+        self.assertIn("Tier: heavy", help_text)
+        overview = task_defs.task_overview()
+        for name in ("lint", "test:e2e", "bootstrap", "publish:update"):
+            self.assertIn(name, overview)
+
+    def test_dispatch_help_short_circuits_without_environment(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = dispatch.main(["build:image", "--help"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Build production Wi-Fi IncusOS image", buf.getvalue())
+        buf2 = io.StringIO()
+        with redirect_stdout(buf2):
+            rc2 = dispatch.main(["--help"])
+        self.assertEqual(rc2, 0)
+        self.assertIn("usage: ./bin/mise run <task>", buf2.getvalue())
 
     def test_lint_command_covers_existing_scripts_and_frozen_tools(self):
         cmd = task_defs.command_for("lint", [])
@@ -456,8 +484,16 @@ class RepoIntegrationTests(unittest.TestCase):
             '[tasks."builder:create"]',
             '[tasks."secrets:check"]',
             '[tasks."env:build"]',
+            '[tasks."docs:tasks"]',
+            '[tasks."publish:update"]',
         ):
             self.assertIn(task, config)
+        self.assertIn("raw_args = true", config)
+        self.assertFalse((ROOT / "Makefile").exists())
+        tasks_doc = (ROOT / "docs" / "tasks.md").read_text()
+        self.assertIn("<!-- mise-tasks -->", tasks_doc)
+        for task in ("`doctor`", "`build:image`", "`publish:update`"):
+            self.assertIn(task, tasks_doc)
 
     def test_toolchain_pin_files_exist(self):
         tc = ROOT / "env" / "toolchain"

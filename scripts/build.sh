@@ -22,8 +22,8 @@ TEST_IMAGE=0
 OS_VERSION="${OS_VERSION:-}"
 
 usage() {
-  echo "usage: $0 [--version YYYYMMDDHHMM] [--images 'base incus debug gpu-support'] [--skip-apps] [--test] [--clean]" >&2
-  exit 2
+  echo "usage: scripts/build.sh [--version YYYYMMDDHHMM] [--images 'base incus debug gpu-support'] [--skip-apps] [--test] [--clean]" >&2
+  exit "${1:-2}"
 }
 
 while [ $# -gt 0 ]; do
@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
       TEST_IMAGE=1
       shift
       ;;
-    -h | --help) usage ;;
+    -h | --help) usage 0 ;;
     *)
       echo "unknown option: $1" >&2
       usage

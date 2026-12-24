@@ -19,7 +19,7 @@ On the operator machine:
 - a repo checkout with the operator client certificate (`keys/admin-client.crt`
   and protected `keys/admin-client.key`);
 - protected `secrets/desec-token`;
-- `out/artifacts/caddy` (+ `caddy.sha256`) from `make caddy-binary`;
+- `out/artifacts/caddy` (+ `caddy.sha256`) from `./bin/mise run build:caddy`;
 - `out/update-mirror/` signed update artifacts;
 - `site.env` rendered for the deployment.
 

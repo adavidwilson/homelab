@@ -155,5 +155,5 @@
 * Update mirror: `out/update-mirror` (production) / `out/test-update-mirror`
   (test channel). On the appliance the signed mirror is served by the
   `update-server` guest at `http://10.10.0.3:8080/os`; publish a newer
-  version with `python3 scripts/publish_update.py --version <VER> --mirror
+  version with `./bin/mise run publish:update -- --version <VER> --mirror
   out/update-mirror` and re-run the bootstrap/reconcile to restage it.

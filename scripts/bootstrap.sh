@@ -90,7 +90,7 @@ if [ ! -f "$ROOT/keys/admin-client.crt" ] || [ ! -f "$ROOT/keys/admin-client.key
   exit 1
 fi
 if [ ! -x "$CADDY_BIN" ]; then
-  echo "ERROR: missing Caddy binary: $CADDY_BIN (run make caddy-binary)" >&2
+  echo "ERROR: missing Caddy binary: $CADDY_BIN (run ./bin/mise run build:caddy)" >&2
   exit 1
 fi
 if [ ! -s "$CADDY_BIN.sha256" ]; then

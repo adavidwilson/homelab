@@ -88,10 +88,11 @@ scripts, run `shellcheck` and `shfmt -i 2 -ci -d`.
 
 ## Current phase
 
-Phase 1 (bootstrap slice) is implemented and validated end-to-end on the Arch
-desktop: builder flow (create/provision, lint, test, E2E both modes,
-test/production image builds, Caddy build, dist:site base mode, durable sync
-and destroy) plus the light dev container image inside the builder VM via
-nested rootless Podman (image build, lint, test). Phase 2 (full script
-consolidation, task API finalization, Makefile removal, linear landing on
-`main`) must not start until David signs off on Phase 1.
+Phase 1 (bootstrap slice) and Phase 2 (full consolidation) are implemented and
+validated on `repo-ux-refactor`: Makefile and legacy make targets removed,
+canonical mise task API finalized with per-task `--help` and the generated
+`docs/tasks.md` index, new wrappers/options (`build:caddy:clean`,
+`publish:update`, `test:e2e:tailnet`, `dist:site --single-usb`), active docs
+updated, and `lint`/`test` green on the builder and in the light dev
+container. The final rebased linear landing on `main` is pending David's
+approval; do not push `main` until then.

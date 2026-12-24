@@ -1,10 +1,9 @@
 # Developer environment and command API
 
-This document is the Phase 1 quickstart, host contract and environment
-reference for the repository UX refactor. The canonical entry point is
-`./bin/mise` (a committed, checksum-pinned mise wrapper); all repository
-tooling runs inside an ephemeral Debian 13 dev container or builder VM, never
-directly on the host OS.
+This document is the quickstart, host contract and environment reference for
+the repository. The canonical entry point is `./bin/mise` (a committed,
+checksum-pinned mise wrapper); all repository tooling runs inside an ephemeral
+Debian 13 dev container or builder VM, never directly on the host OS.
 
 ## Design in one page
 
@@ -397,9 +396,10 @@ generate the signing chain). Secrets are never baked into the container image
 | `scripts/dev/secrets_check.py` | Secret/key/`site.env` validator |
 | `scripts/dev/env_build.py` | Dev container image build |
 | `scripts/dev/task_defs.py` | Task tier + thin wrapper command definitions |
+| `docs/dev-environment.md`, `docs/commands.md`, `docs/tasks.md` | This quickstart, command reference and generated task index |
 | `tests/test_dev_tooling.py` | Unit tests for the above |
 
-## Known limitations (Phase 1)
+## Known limitations
 
 - No CI workflows, git hooks, offline cache/bundle or secure secret manager
   integration yet (explicitly deferred). All network fetches are centralized
@@ -413,6 +413,12 @@ generate the signing chain). Secrets are never baked into the container image
   image was also validated inside the builder VM via nested rootless Podman:
   image build, `lint` and `test` (23 checks passed, 96 unit tests) all passed.
   Default 8 vCPU / 24 GiB / 200 GiB sizing has not yet been tuned lower.
+- Phase 2 consolidation: the Makefile and legacy make targets are removed;
+  all active entry points are mise tasks with `--help` and a generated
+  `docs/tasks.md` index (`./bin/mise run docs:tasks`); additional build/test
+  wrappers (`build:caddy:clean`, `publish:update`, `test:e2e:tailnet`) and
+  `dist:site --single-usb` cover the former direct-script workflows. The final
+  rebased linear landing on `main` happens only after David's approval.
 - Builder state is client-local. A builder created with `--host local` on the
   desktop is used there; the shared flow is Hermes creating the builder over
   rootless SSH to the desktop's dedicated `homelab-builder` account (with
@@ -433,6 +439,3 @@ generate the signing chain). Secrets are never baked into the container image
 - `dist:site` renders real secrets by default; on a secret-free client use
   `--mode base` for a smoke test, or provide `secrets/`, `keys/` and
   `site.env` on the client that dispatches it.
-- Phase 2 will finalize the canonical task names/help/usage specs, consolidate
-  scripts behind the command API, remove the Makefile, and land the rebased
-  linear series on `main`.

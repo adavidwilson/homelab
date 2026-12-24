@@ -37,7 +37,7 @@ Copy `site.env.example` to `site.env`:
 ### Option A — one-USB site image (simple, secret-bearing)
 
 ```bash
-python3 scripts/make_site.py --mode real --base-version <VER> --out-prefix out/deploy/atlas
+./bin/mise run dist:site -- <VER> --single-usb
 ```
 
 Creates `out/deploy/atlas.iso` and `out/deploy/atlas.img` with the rendered
@@ -52,8 +52,7 @@ and rotate the Wi-Fi PSK if media is lost.
 ### Option B — base image + separate SEED_DATA USB (recommended)
 
 ```bash
-python3 scripts/make_site.py --mode real --base-version <VER> \
-    --out-prefix out/deploy/atlas --separate-seed
+./bin/mise run dist:site -- <VER>
 ```
 
 Creates:
@@ -105,8 +104,8 @@ seed USB after install.
    `services.yaml` enables Tailscale, `tailscaled` joins the tailnet with the
    one-time auth key.
 6. From a machine on the tailnet, run the operator bootstrap
-   (`scripts/bootstrap.sh --host <tailnet-ip>` or `make bootstrap HOST=...`)
-   with the admin client certificate in `keys/admin-client.crt/key`. It creates
+   (`./bin/mise run bootstrap -- --host <tailnet-ip>`) with the admin client
+   certificate in `keys/admin-client.crt/key`. It creates
    `homelab0` and the management guest, initializes it, deploys the service
    guests and hands OpenTofu state to the management guest's reconciliation
    timer (`docs/bootstrap.md`).

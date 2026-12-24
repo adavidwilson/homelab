@@ -41,7 +41,7 @@ from Debian and run the same scripts from `PATH`.
 ## One-command build
 
 ```bash
-bash scripts/build.sh --version 202612211627
+./bin/mise run build:image -- 202612211627
 ```
 
 Steps performed (all under `out/`, never touching `secrets/` except reading):

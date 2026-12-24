@@ -4,6 +4,9 @@ All commands are run through the pinned wrapper as `./bin/mise run <task>`
 (extra arguments are passed through after the task name, optionally after
 `--`). Each task is a thin wrapper over the existing scripts; environments
 and dispatch are described in [dev-environment.md](dev-environment.md).
+Use `./bin/mise run <task> --help` for task-specific arguments and examples,
+`./bin/mise tasks` for the task list, and the generated index in
+[tasks.md](tasks.md) (regenerate with `./bin/mise run docs:tasks`).
 
 ## Client / diagnostics
 
@@ -37,9 +40,12 @@ and dispatch are described in [dev-environment.md](dev-environment.md).
 | `build:image [version]` | `bash scripts/build.sh` (optional `YYYYMMDDHHMM`; otherwise UTC timestamp). Extra flags such as `--skip-apps` pass through. |
 | `build:test-image [version]` | `bash scripts/build.sh --test` (test overlay + probe/AP simulator). |
 | `build:caddy` | `bash scripts/build_caddy.sh` (pinned deSEC-enabled Caddy via rootless Podman inside the builder). |
-| `dist:site [version]` | `python3 scripts/make_site.py --mode real --base-version <version-or-latest> --out-prefix out/deploy/atlas --separate-seed`. Requires `secrets/`, `keys/`, `site.env`; pass `--mode base` for a secret-free smoke test. |
+| `build:caddy:clean` | Remove the local Caddy builder image inside the environment. |
+| `publish:update` | `python3 scripts/publish_update.py` (signed OS/app update mirror; pass `--version`, optional `--no-os`, `--no-secureboot`, `--mirror`, `--channel`). |
+| `dist:site [version]` | Build deployment images (`out/deploy/atlas.{iso,img,seed.img}`). Requires `secrets/`, `keys/`, `site.env` by default; pass `--mode base` for a secret-free smoke test and `--single-usb` to embed the seed instead of a separate `SEED_DATA` image. |
 | `test:e2e` | `bash scripts/validate_project.sh --e2e` (wired + Wi-Fi QEMU tests against the latest test image). |
 | `test:e2e:bootstrap` | `python3 scripts/test_bootstrap_e2e.py` with script arguments passed through (for example `--image out/images/incusos-wifi-<ver>-test.img`). |
+| `test:e2e:tailnet` | `python3 scripts/test_real_tailnet_e2e.py` with script arguments (`--image <test-image>`, optional `--workdir`, `--timeout`). |
 
 ## Operator tier (light container with `~/.ssh` read-only)
 
@@ -71,9 +77,10 @@ and dispatch are described in [dev-environment.md](dev-environment.md).
 | `HOMELAB_REPO_ROOT` | Override repo root used by host-side helpers (mainly for tests). |
 | `SWTPM_BIN` | Optional explicit swtpm binary path for QEMU E2E tests. |
 
-## Legacy targets
+## Task summary
 
-The existing `Makefile` targets (`validate`, `build`, `build-test`, `site`,
-`caddy-binary`, `tofu-validate`, `ansible-lint`, `bootstrap`, `clean-caddy`)
-remain for now and are not modified in Phase 1; canonical development uses the
-mise tasks above. Phase 2 removes the legacy entry points after validation.
+The Makefile and legacy direct-script entry points have been removed; the
+mise tasks above (and the generated [tasks.md](tasks.md)) are the canonical
+interface. Underlying scripts remain implementation details behind the task
+API and the frozen Atlas scripts (`scripts/reconcile.py`,
+`scripts/render_config.py`, `scripts/health_checks.py`) stay untouched.

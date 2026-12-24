@@ -30,7 +30,7 @@ from common import (
     packages_for,
 )
 from env_build import build_image, image_exists, image_tag
-from task_defs import TASKS, command_for
+from task_defs import TASKS, command_for, task_help, task_overview
 
 
 class DispatchError(RuntimeError):
@@ -203,15 +203,29 @@ def run_builder(state: dict, command: str, *, interactive: bool) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] in ("-h", "--help"):
-        print("usage: dispatch.py <task> [args...]")
-        print("tasks: " + ", ".join(sorted(TASKS)))
-        return 0 if argv else 2
+    if not argv:
+        print(task_overview())
+        return 2
+    if argv[0] in ("-h", "--help", "help"):
+        if len(argv) > 1:
+            target = argv[1]
+            if target not in TASKS:
+                eprint(
+                    f"ERROR: unknown task {target!r}; available: {', '.join(sorted(TASKS))}"
+                )
+                return 2
+            print(task_help(target))
+            return 0
+        print(task_overview())
+        return 0
     task = argv[0]
     args = argv[1:]
     if task not in TASKS:
         eprint(f"ERROR: unknown task {task!r}; available: {', '.join(sorted(TASKS))}")
         return 2
+    if any(a in ("-h", "--help") for a in args):
+        print(task_help(task))
+        return 0
     definition = TASKS[task]
     command = command_for(task, args)
     try:

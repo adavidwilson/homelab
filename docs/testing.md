@@ -1,9 +1,12 @@
 # Testing
 
 Three tiers exist; everything except the physical N100 hardware check runs on
-the rootless builder.
+the rootless builder. The canonical entry points are mise tasks
+(`./bin/mise run test`, `test:e2e`, `test:e2e:bootstrap`, `test:e2e:tailnet`,
+etc.); the script names below identify the implementation harnesses invoked by
+those tasks.
 
-## 1. Host-side validation (`scripts/validate_project.sh`)
+## 1. Host-side validation (`./bin/mise run test` / `scripts/validate_project.sh`)
 
 Runs without building an image or needing hardware:
 

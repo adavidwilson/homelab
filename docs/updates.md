@@ -44,7 +44,8 @@ unless one has upstream's production keys. Therefore:
 
 ## Publishing pipeline
 
-`scripts/publish_update.py`:
+Run with `./bin/mise run publish:update -- --version <VER>` (implementation:
+`scripts/publish_update.py`):
 
 1. Runs `generate-manifests` in the build tree (creates per-image
    `*.manifest.json` with package lists, git commit, go modules, initrd modules).

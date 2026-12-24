@@ -91,7 +91,7 @@ native binary as a systemd service inside its container (no nested runtime).
 | `env/toolchain/` | Shared pinned Debian 13 toolchain definition (light container + builder VM) |
 | `env/dev/Containerfile` | Rootless Debian 13 dev container image (lint/format/host tests/operator wrappers) |
 | `scripts/dev/` | Host-side client tooling: `doctor`, task dispatch, builder lifecycle, cloud-init seed, `secrets:check` |
-| `docs/dev-environment.md`, `docs/commands.md` | Fresh-clone quickstart, host prerequisites, builder/secrets docs and command reference |
+| `docs/dev-environment.md`, `docs/commands.md`, `docs/tasks.md` | Fresh-clone quickstart, host prerequisites, builder/secrets docs, command reference and generated task index |
 | `patches/*.patch` | Locally maintained diffs against the pinned upstream commit |
 | `scripts/build.sh` | Clean-checkout, rootless build → raw USB image + GPT ISO |
 | `scripts/build_debs.py` | Builds `initrd-utils`/`microcode-metapackage` debs without debhelper |
@@ -128,12 +128,16 @@ builds there.
 The canonical development workflow uses the pinned mise wrapper
 (`./bin/mise`); repository tooling runs inside a rootless Debian 13 dev
 container or the ephemeral Debian 13 builder VM, never directly on the host
-OS. See [docs/dev-environment.md](docs/dev-environment.md) for host
+OS. Canonical development uses `./bin/mise run <task>` throughout. Use
+`./bin/mise run <task> --help` for task arguments/examples, `./bin/mise tasks`
+for the task list and [docs/tasks.md](docs/tasks.md) for the generated task
+index. See [docs/dev-environment.md](docs/dev-environment.md) for host
 prerequisites and the fresh-clone quickstart, and
 [docs/commands.md](docs/commands.md) for the full command reference.
 
 ```bash
 ./bin/mise run doctor          # capability matrix + exact prerequisite fixes
+./bin/mise run env:build       # build the light dev container image
 ./bin/mise run lint            # shellcheck/shfmt/ruff/yamllint/ansible-lint/tofu/markdownlint
 ./bin/mise run test            # scripts/validate_project.sh (patches, Go tests, seeds)
 ./bin/mise run secrets:check   # validate secrets/keys/site.env presence/format/perms
@@ -148,30 +152,11 @@ prerequisites and the fresh-clone quickstart, and
 ./bin/mise run builder:destroy
 ```
 
-The existing Makefile targets remain during the Phase 1 transition; the
-underlying build and test scripts are unchanged:
-
-```bash
-# 1. Validate patches, Go tests, seed hygiene and image structure
-bash scripts/validate_project.sh
-
-# 2. Build production image (base, incus, debug, gpu-support subimages; rootless)
-bash scripts/build.sh --version 202612211800
-
-# 3. Build test image (adds in-guest probe, hostapd/dnsmasq/iw, hwsim)
-bash scripts/build.sh --test --version 202612212000 --skip-apps
-
-# 4. QEMU install/Wi-Fi E2E
-python3 scripts/make_seed.py --mode test-wifi --out out/seeds/test-wifi.tar
-python3 scripts/test_e2e.py --image out/images/incusos-wifi-<ver>-test.img \
-        --seed out/seeds/test-wifi.tar --mode wifi
-
-# 5. Build the Caddy image and run operator bootstrap against a real host
-make caddy-binary
-make bootstrap HOST=<host-tailnet-ip>
-```
-
-The operator bootstrap is described in [docs/bootstrap.md](docs/bootstrap.md).
+The Makefile has been removed; `./bin/mise run <task>` is the single
+canonical entry point (see [docs/tasks.md](docs/tasks.md) for the generated
+task index and `./bin/mise run <task> --help` for arguments). Underlying
+scripts under `scripts/` remain implementation details. The operator bootstrap
+is described in [docs/bootstrap.md](docs/bootstrap.md).
 It creates `homelab0` and the management guest with OpenTofu, initializes the
 management guest with Ansible, then deploys and configures all service guests
 using the same OpenTofu root and playbooks used by reconciliation.
@@ -184,10 +169,8 @@ using the same OpenTofu root and playbooks used by reconciliation.
    lab domain, update server URL, and ACME mode.
 2. Build the production and Caddy images, and publish the signed update mirror
    (`docs/updates.md`).
-3. `python3 scripts/make_site.py --mode real --base-version <ver>
-   --out-prefix out/deploy/atlas --separate-seed` creates the base image and
-   the separate `SEED_DATA` USB image (or omit `--separate-seed` for the
-   single-USB flow).
+3. `./bin/mise run dist:site -- <ver>` creates the base image and the separate
+   `SEED_DATA` USB image (or pass `--single-usb` for the single-USB flow).
 4. Write the image to a USB stick, enable UEFI boot (and Secure Boot setup
    mode/key enrollment where supported), boot the N100 and wait for install.
    First boot brings up Wi-Fi, Tailscale, and the baked Incus and gpu-support

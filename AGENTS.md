@@ -88,7 +88,10 @@ scripts, run `shellcheck` and `shfmt -i 2 -ci -d`.
 
 ## Current phase
 
-Phase 1 (bootstrap slice) is implemented and awaiting validation on David's
-Arch desktop. Phase 2 (full script consolidation, task API finalization,
-Makefile removal, linear landing on `main`) must not start until the Phase 1
-validation is reported back.
+Phase 1 (bootstrap slice) is implemented; the builder flow was validated
+end-to-end on the Arch desktop (create/provision, lint, test, E2E both modes,
+test/production image builds, Caddy build, dist:site base mode, durable sync
+and destroy). The light container image still needs a first run on a Podman
+host, and Phase 2 (full script consolidation, task API finalization, Makefile
+removal, linear landing on `main`) must not start until David signs off on
+Phase 1.

@@ -158,6 +158,16 @@ if [ "$PROFILE" = builder ]; then
       groupadd --system kvm
     fi
     usermod -aG kvm builder
+    # Rootless Podman/buildah in a non-interactive SSH session must not try to
+    # use the systemd user cgroup manager (no session bus -> crun auth failure).
+    install -d -m 700 -o builder -g builder /home/builder/.config/containers
+    cat >/home/builder/.config/containers/containers.conf <<'CONTAINERS_CONF'
+[engine]
+cgroup_manager = "cgroupfs"
+events_logger = "file"
+CONTAINERS_CONF
+    chown builder:builder /home/builder/.config/containers/containers.conf
+    chmod 0644 /home/builder/.config/containers/containers.conf
     if command -v loginctl >/dev/null 2>&1; then
       loginctl enable-linger builder >/dev/null 2>&1 || true
     fi

@@ -404,13 +404,15 @@ generate the signing chain). Secrets are never baked into the container image
 - No CI workflows, git hooks, offline cache/bundle or secure secret manager
   integration yet (explicitly deferred). All network fetches are centralized
   in image provisioning and `builder:create` so an offline cache seam exists.
-- The builder host has been validated on the Hermes VM only for introspection
-  and fail-fast behaviour; a real KVM builder creation must be validated on
-  David's Arch desktop. Default 8 vCPU / 24 GiB / 200 GiB sizing is not yet
-  tuned by experiment.
-- The light dev container has not been executed on Hermes (Hermes has no
-  Podman installed and no root/KVM); its Containerfile and provisioning script
-  are linted/checked but need a first run on a host with Podman.
+- Phase 1 builder slice validated end-to-end against the Arch desktop through
+  the dedicated `homelab-builder` SSH user: `builder:create`/provisioning with
+  nested KVM, `lint`, `test`, `test:e2e` (wired 19/19, Wi-Fi 43/43),
+  `build:test-image`, `build:image`, `build:caddy`,
+  `dist:site --mode base`, zstd/sparse incremental durable sync with verified
+  image/deploy checksums, and clean `builder:destroy`. The light dev container
+  has not been executed yet (Hermes has no Podman/KVM); build it with
+  `env:build` on a Podman host. Default 8 vCPU / 24 GiB / 200 GiB sizing has
+  not yet been tuned lower.
 - Builder state is client-local. A builder created with `--host local` on the
   desktop is used there; the shared flow is Hermes creating the builder over
   rootless SSH to the desktop's dedicated `homelab-builder` account (with

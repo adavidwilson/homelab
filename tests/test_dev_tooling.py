@@ -1,0 +1,445 @@
+"""Tests for the Phase 1 developer tooling (scripts/dev)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "dev"))
+
+import builder
+import capabilities
+import dispatch
+import fatseed
+import secrets_check
+import task_defs
+from host import Host
+
+
+class FatSeedTests(unittest.TestCase):
+    def test_build_seed_contains_cloud_init_files(self):
+        image = fatseed.build_cloud_init_seed(
+            "#cloud-config\nhostname: builder\n", "instance-id: test-1\n"
+        )
+        self.assertEqual(len(image), fatseed.SECTORS * fatseed.SECTOR)
+        self.assertEqual(image[510:512], b"\x55\xaa")
+        self.assertIn(b"CIDATA", image[43:54])
+        self.assertIn(b"FAT12", image[54:62])
+
+        mcopy = shutil.which("mcopy") or str(Path.home() / ".local/tools/usr/bin/mcopy")
+        mdir = shutil.which("mdir") or str(Path.home() / ".local/tools/usr/bin/mdir")
+        if not (Path(mcopy).exists() and Path(mdir).exists()):
+            self.skipTest("mtools not available to verify the FAT12 image")
+        with tempfile.TemporaryDirectory() as td:
+            img = Path(td) / "seed.img"
+            img.write_bytes(image)
+            listing = subprocess.run(
+                [mdir, "-i", str(img), "::/"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            self.assertIn("CIDATA", listing)
+            self.assertIn("user-data", listing)
+            self.assertIn("meta-data", listing)
+            user_data = subprocess.run(
+                [mcopy, "-i", str(img), "::/user-data", "-"],
+                capture_output=True,
+                check=True,
+            ).stdout
+            self.assertEqual(user_data, b"#cloud-config\nhostname: builder\n")
+            meta = subprocess.run(
+                [mcopy, "-i", str(img), "::/meta-data", "-"],
+                capture_output=True,
+                check=True,
+            ).stdout
+            self.assertEqual(meta, b"instance-id: test-1\n")
+
+
+class SecretsCheckTests(unittest.TestCase):
+    def _make_valid_repo(self, root: Path) -> None:
+        (root / ".gitignore").write_text("secrets/\nkeys/\nout/\nsite.env\n")
+        secrets = root / "secrets"
+        secrets.mkdir(mode=0o700)
+        os.chmod(secrets, 0o700)
+        values = {
+            "wifi-ssid": "TestNetwork",
+            "wifi-password": "a-real-passphrase-1234",
+            "tailscale-authkey": "tskey-auth-kTESTKEY-abcdef123456",
+            "desec-token": "token-abc-123",
+        }
+        for name, value in values.items():
+            path = secrets / name
+            path.write_text(value + "\n")
+            os.chmod(path, 0o600)
+        (root / "site.env").write_text(
+            "SITE_HOSTNAME=atlas\n"
+            "SITE_TIMEZONE=America/New_York\n"
+            "LAB_DOMAIN=lab.adavidwilson.com\n"
+            "UPDATE_SERVER_URL=http://10.10.0.3:8080/os\n"
+            "UPDATE_CHANNEL=custom\n"
+            "CADDY_ACME_MODE=staging\n"
+            "CADDY_ACME_EMAIL=admin@adavidwilson.com\n"
+            "ENABLE_HERMES=true\n"
+        )
+        keys = root / "keys"
+        keys.mkdir(mode=0o700)
+        os.chmod(keys, 0o700)
+        (keys / "admin-client.key").write_text("-----BEGIN EC PRIVATE KEY-----\n")
+        os.chmod(keys / "admin-client.key", 0o600)
+        (keys / "admin-client.crt").write_text("-----BEGIN CERTIFICATE-----\n")
+        (keys / "update-ca.crt").write_text("-----BEGIN CERTIFICATE-----\n")
+        (keys / "mkosi.crt").write_text("-----BEGIN CERTIFICATE-----\n")
+        incused = keys / "incusos"
+        incused.mkdir(mode=0o700)
+        os.chmod(incused, 0o700)
+
+    def test_valid_fixture_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._make_valid_repo(root)
+            results = secrets_check.Checker(root).run()
+            failures = [r for r in results if not r.ok and not r.optional]
+            self.assertEqual(failures, [])
+
+    def test_missing_and_placeholder_are_actionable_and_never_leak(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / ".gitignore").write_text("secrets/\nkeys/\nout/\nsite.env\n")
+            secrets = root / "secrets"
+            secrets.mkdir(mode=0o700)
+            os.chmod(secrets, 0o700)
+            secret_value = "super-secret-value-987654321"
+            (secrets / "wifi-ssid").write_text("placeholder\n")
+            (secrets / "wifi-password").write_text(secret_value + "\n")
+            os.chmod(secrets / "wifi-password", 0o644)
+            results = secrets_check.Checker(root).run()
+            names = {r.name: r for r in results}
+            self.assertFalse(names["secrets/wifi-ssid value"].ok)
+            self.assertIn("placeholder", names["secrets/wifi-ssid value"].detail)
+            self.assertFalse(names["secrets/wifi-password permissions"].ok)
+            self.assertIn(
+                "chmod 600 secrets/wifi-password",
+                names["secrets/wifi-password permissions"].fix,
+            )
+            self.assertFalse(names["site.env"].ok)
+            self.assertFalse(names["keys/admin-client.{key,crt}"].ok)
+            output = json.dumps([r.__dict__ for r in results])
+            self.assertNotIn(secret_value, output)
+
+    def test_cli_output_never_prints_secret_values(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._make_valid_repo(root)
+            secret = "top-secret-value-xyz"
+            (root / "secrets" / "wifi-password").write_text(secret + "\n")
+            with mock.patch.object(secrets_check, "repo_root", return_value=root):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = secrets_check.main([])
+            self.assertEqual(rc, 0)
+            self.assertNotIn(secret, buf.getvalue())
+
+
+class BuilderUnitTests(unittest.TestCase):
+    def test_cloud_init_user_data_is_yaml_with_authorized_keys(self):
+        data = builder._cloud_init_user_data(
+            ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA test@example"]
+        )
+        try:
+            import yaml
+
+            parsed = yaml.safe_load(data)
+        except ImportError:  # pragma: no cover
+            self.skipTest("PyYAML not installed")
+        self.assertEqual(parsed["hostname"], "homelab-builder")
+        user = parsed["users"][0]
+        self.assertEqual(user["name"], "builder")
+        self.assertIn("NOPASSWD:ALL", user["sudo"])
+        self.assertEqual(
+            user["ssh_authorized_keys"],
+            ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA test@example"],
+        )
+        self.assertFalse(parsed["ssh_pwauth"])
+
+    def test_remote_create_script_has_rootless_qemu_contract(self):
+        paths = builder.remote_paths("/home/david")
+        script = builder._remote_create_script(
+            paths,
+            image_url="https://example.invalid/image.qcow2",
+            image_sha512="a" * 128,
+            image_version="20261217-2695",
+            cpus=8,
+            memory_gb=24,
+            disk_gb=200,
+            requested_port=0,
+        )
+        self.assertIn("hostfwd=tcp:127.0.0.1:$PORT-:22", script)
+        self.assertIn("hostfwd", script)
+        self.assertNotIn("0.0.0.0", script)
+        self.assertIn("-machine q35,accel=kvm", script)
+        self.assertIn("-smp 8", script)
+        self.assertIn("-m 24G", script)
+        self.assertIn('qemu-img resize "$DISK" 200G', script)
+        self.assertIn("sha512sum -c -", script)
+        self.assertIn("-daemonize", script)
+        self.assertNotIn("sudo", script)
+
+    def test_parse_connection(self):
+        conn = builder._parse_connection("PORT=2300\nPID=123\nDISK=/x\nSEED=/y\n")
+        self.assertEqual(conn["PORT"], "2300")
+        self.assertEqual(conn["PID"], "123")
+
+    def test_state_roundtrip_permissions(self):
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.dict(os.environ, {"HOMELAB_STATE_DIR": td}),
+        ):
+            state = {
+                "version": 1,
+                "host": "local",
+                "guest_port": 2222,
+                "key_path": "/k",
+            }
+            builder.save_state(state)
+            self.assertEqual(builder.load_state(), state)
+            state_path = Path(td) / "builder" / "state.json"
+            self.assertEqual(stat.S_IMODE(state_path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(state_path.parent.stat().st_mode), 0o700)
+            builder.clear_local_state()
+            self.assertIsNone(builder.load_state())
+
+    def test_guest_ssh_argv_proxyjump_only_for_remote(self):
+        state = {
+            "host": "david@desktop",
+            "guest_port": 2300,
+            "key_path": "/state/id_ed25519",
+            "guest_user": "builder",
+        }
+        argv = builder.guest_ssh_argv(state, ["true"])
+        self.assertIn("-J", argv)
+        self.assertEqual(argv[argv.index("-J") + 1], "david@desktop")
+        self.assertIn("-p", argv)
+        self.assertEqual(argv[argv.index("-p") + 1], "2300")
+        self.assertEqual(argv[-1], "true")
+        local = dict(state, host="local")
+        self.assertNotIn("-J", builder.guest_ssh_argv(local, ["true"]))
+
+    def test_destroy_gate_logic_uses_durable_digest(self):
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.dict(os.environ, {"HOMELAB_STATE_DIR": td}),
+        ):
+            state = {
+                "version": 1,
+                "host": "local",
+                "guest_port": 2300,
+                "key_path": str(Path(td) / "builder" / "id_ed25519"),
+                "guest_user": "builder",
+                "remote_paths": builder.remote_paths(str(Path(td) / "home")),
+                "ready": True,
+                "last_sync": {"digest": "old", "files": 1, "bytes": 10, "at": "x"},
+            }
+            builder.save_state(state)
+            args = mock.Mock(force=False)
+            with mock.patch.object(builder, "Host") as host_cls:
+                host = host_cls.return_value
+                host.run_capture.return_value = "exists"
+                with mock.patch.object(
+                    builder,
+                    "durable_digest",
+                    return_value={"digest": "new", "files": 2, "bytes": 20},
+                ):
+                    rc = builder.destroy(args)
+            self.assertEqual(rc, 1)
+            self.assertTrue((Path(td) / "builder" / "state.json").exists())
+
+
+class TaskDefsDispatchTests(unittest.TestCase):
+    def test_task_tiers(self):
+        for name in (
+            "lint",
+            "lint:shell",
+            "format",
+            "test",
+            "secrets:check",
+            "env:shell",
+            "setup",
+        ):
+            self.assertEqual(task_defs.TASKS[name].tier, "light", name)
+        for name in (
+            "build:image",
+            "build:test-image",
+            "build:caddy",
+            "dist:site",
+            "test:e2e",
+        ):
+            self.assertEqual(task_defs.TASKS[name].tier, "heavy", name)
+        for name in ("bootstrap", "status", "logs", "snapshot", "rollback"):
+            self.assertEqual(task_defs.TASKS[name].tier, "operator", name)
+
+    def test_build_image_command_accepts_version_or_flags(self):
+        self.assertEqual(
+            task_defs.command_for("build:image", []), "bash scripts/build.sh"
+        )
+        self.assertEqual(
+            task_defs.command_for("build:image", ["202612241200"]),
+            "bash scripts/build.sh --version 202612241200",
+        )
+        self.assertEqual(
+            task_defs.command_for("build:image", ["--skip-apps"]),
+            "bash scripts/build.sh --skip-apps",
+        )
+        self.assertEqual(
+            task_defs.command_for("build:test-image", ["202612241200"]),
+            "bash scripts/build.sh --test --version 202612241200",
+        )
+
+    def test_dist_site_discovers_version_when_omitted(self):
+        cmd = task_defs.command_for("dist:site", [])
+        self.assertIn("out/images/incusos-wifi-*.img", cmd)
+        self.assertIn("--separate-seed", cmd)
+        cmd2 = task_defs.command_for("dist:site", ["202612241200"])
+        self.assertIn("version=202612241200", cmd2)
+
+    def test_lint_command_covers_existing_scripts_and_frozen_tools(self):
+        cmd = task_defs.command_for("lint", [])
+        for needle in (
+            "shellcheck",
+            "shfmt",
+            "ruff check",
+            "yamllint",
+            "ansible-lint",
+            "tofu validate",
+            "markdownlint-cli2",
+            "scripts/*.sh",
+            "env/toolchain/*.sh",
+            "mgmt/README.md",
+        ):
+            self.assertIn(needle, cmd)
+
+    def _choose(self, tier, *, state=None, podman=False, reachable=False, target=""):
+        env = {"HOMELAB_TARGET": target} if target else {}
+        with mock.patch.dict(os.environ, env, clear=False):
+            if not target:
+                os.environ.pop("HOMELAB_TARGET", None)
+            with (
+                mock.patch.object(dispatch, "load_state", return_value=state),
+                mock.patch.object(dispatch, "podman_usable", return_value=podman),
+                mock.patch.object(
+                    dispatch, "builder_reachable", return_value=reachable
+                ),
+            ):
+                return dispatch.choose_environment(tier, "task")
+
+    def test_dispatch_prefers_builder_for_light_when_reachable(self):
+        state = {"host": "desktop", "ready": True}
+        env, selected = self._choose("light", state=state, podman=True, reachable=True)
+        self.assertEqual(env, "builder")
+        self.assertEqual(selected, state)
+
+    def test_dispatch_falls_back_to_container(self):
+        state = {"host": "desktop", "ready": True}
+        env, _ = self._choose("light", state=state, podman=True, reachable=False)
+        self.assertEqual(env, "container")
+
+    def test_dispatch_fails_fast_without_environment(self):
+        with self.assertRaises(dispatch.DispatchError) as ctx:
+            self._choose("light", podman=False, reachable=False)
+        message = str(ctx.exception)
+        self.assertIn("builder:create", message)
+        self.assertIn("Podman", message)
+
+    def test_heavy_requires_builder(self):
+        with self.assertRaises(dispatch.DispatchError) as ctx:
+            self._choose("heavy", podman=True)
+        self.assertIn("builder:create", str(ctx.exception))
+        state = {"host": "desktop", "ready": True}
+        env, _ = self._choose("heavy", state=state, reachable=True)
+        self.assertEqual(env, "builder")
+
+    def test_operator_stays_in_container_even_with_builder(self):
+        state = {"host": "desktop", "ready": True}
+        env, _ = self._choose("operator", state=state, podman=True, reachable=True)
+        self.assertEqual(env, "container")
+        with self.assertRaises(dispatch.DispatchError):
+            self._choose("operator", state=state, podman=False, reachable=True)
+
+    def test_target_override_validation(self):
+        with self.assertRaises(dispatch.DispatchError):
+            self._choose("light", podman=True, target="bogus")
+        env, _ = self._choose("light", podman=True, target="container")
+        self.assertEqual(env, "container")
+        with self.assertRaises(dispatch.DispatchError):
+            self._choose("heavy", podman=True, target="container")
+
+
+class CapabilitiesTests(unittest.TestCase):
+    def test_parse_kv(self):
+        facts = capabilities.parse_kv("arch=x86_64\nnested=Y\nqemu_version=QEMU 10\n")
+        self.assertEqual(facts["arch"], "x86_64")
+        self.assertEqual(facts["nested"], "Y")
+
+    def test_local_host_probe_script_runs(self):
+        out = Host("local").run_capture(capabilities.HOST_PROBE_SCRIPT, timeout=30)
+        facts = capabilities.parse_kv(out)
+        self.assertEqual(facts["uname_s"], "Linux")
+        self.assertIn("arch", facts)
+        self.assertIn("kvm_exists", facts)
+        self.assertIn("nested", facts)
+        self.assertIn("cpus", facts)
+
+    def test_remediation_mentions_package_manager(self):
+        apt = capabilities.packages_for("apt")
+        self.assertIn("qemu-system-x86", apt["qemu"])
+        self.assertIn("qemu-full", capabilities.packages_for("pacman")["qemu"])
+        self.assertIn("pacman", capabilities.install_command("pacman", ["qemu-full"]))
+        self.assertIn("nested=1", capabilities.nested_fix_command("vmx"))
+        self.assertIn("kvm_amd", capabilities.nested_fix_command("svm"))
+
+
+class RepoIntegrationTests(unittest.TestCase):
+    def test_mise_wrapper_and_config_present(self):
+        wrapper = ROOT / "bin" / "mise"
+        self.assertTrue(wrapper.is_file())
+        self.assertTrue(os.access(wrapper, os.X_OK))
+        self.assertIn("2026.12.16", wrapper.read_text())
+        config = (ROOT / "mise.toml").read_text()
+        for task in (
+            "[tasks.doctor]",
+            "[tasks.lint]",
+            '[tasks."builder:create"]',
+            '[tasks."secrets:check"]',
+            '[tasks."env:build"]',
+        ):
+            self.assertIn(task, config)
+
+    def test_toolchain_pin_files_exist(self):
+        tc = ROOT / "env" / "toolchain"
+        for name in (
+            "versions.env",
+            "provision-debian.sh",
+            "requirements.lock",
+            "package-lock.json",
+            "ansible-collections.yml",
+            "apt-packages.common.txt",
+            "apt-packages.light.txt",
+            "apt-packages.builder.txt",
+        ):
+            self.assertTrue((tc / name).is_file(), name)
+        self.assertTrue((ROOT / "env" / "dev" / "Containerfile").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

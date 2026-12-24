@@ -27,12 +27,20 @@ OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 OVMF_CODE_SECBOOT = "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"
 OVMF_VARS = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 TOOLS = Path.home() / ".local/tools"
-SWTPM = TOOLS / "usr/bin/swtpm"
+_LOCAL_SWTPM = TOOLS / "usr/bin/swtpm"
+if os.environ.get("SWTPM_BIN"):
+    SWTPM = Path(os.environ["SWTPM_BIN"])
+elif _LOCAL_SWTPM.exists():
+    SWTPM = _LOCAL_SWTPM
+else:
+    SWTPM = Path(shutil.which("swtpm") or str(_LOCAL_SWTPM))
 SWTPM_LIBS = ":".join(
-    [
-        str(TOOLS / "usr/lib/x86_64-linux-gnu"),
-        str(TOOLS / "usr/lib/x86_64-linux-gnu/swtpm"),
-    ]
+    str(p)
+    for p in (
+        TOOLS / "usr/lib/x86_64-linux-gnu",
+        TOOLS / "usr/lib/x86_64-linux-gnu/swtpm",
+    )
+    if p.is_dir()
 )
 
 
@@ -120,7 +128,7 @@ def read_esp_file(image, filename):
 def start_swtpm(workdir):
     if not SWTPM.exists():
         raise SystemExit(
-            f"swtpm not found at {SWTPM}; install swtpm + libtpms0 (see docs/testing.md)"
+            f"swtpm not found at {SWTPM}; install the swtpm package or add swtpm to ~/.local/tools"
         )
     state = workdir / "tpm-state"
     state.mkdir(exist_ok=True)
@@ -128,7 +136,8 @@ def start_swtpm(workdir):
     pid = workdir / "swtpm.pid"
     logf = workdir / "swtpm.log"
     env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = SWTPM_LIBS
+    if SWTPM_LIBS:
+        env["LD_LIBRARY_PATH"] = SWTPM_LIBS
     subprocess.run(
         [
             str(SWTPM),

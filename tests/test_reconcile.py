@@ -70,7 +70,7 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(scope["shared_all"])
         self.assertEqual(scope["targets"], set())
 
-    def test_docs_and_mise_config_are_noop(self):
+    def test_docs_and_dev_only_files_are_noop(self):
         scope = self.run_scope(
             [
                 "README.md",
@@ -78,6 +78,10 @@ class ScopeTests(unittest.TestCase):
                 "docs/architecture.md",
                 "mgmt/README.md",
                 "mise.toml",
+                ".containerignore",
+                "bin/mise",
+                "env/dev/Containerfile",
+                "env/toolchain/versions.env",
             ]
         )
         self.assertFalse(scope["shared_all"])

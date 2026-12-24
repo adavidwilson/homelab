@@ -46,6 +46,7 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 GUEST_ADDR_RE = re.compile(r'^incus_instance\.guest\["([^"]+)"\]$')
 
 KNOWN_NO_ANSIBLE_FILES = {
+    ".containerignore",
     ".gitattributes",
     ".gitignore",
     ".markdownlint.json",
@@ -582,6 +583,8 @@ def compute_change_scope(base, head):
                     "patches/",
                     "applications/",
                     "LICENSES/",
+                    "env/",
+                    "bin/",
                 )
             )
             or f in KNOWN_NO_ANSIBLE_FILES

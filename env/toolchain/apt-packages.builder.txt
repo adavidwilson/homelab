@@ -11,6 +11,7 @@ mtools
 ovmf
 passt
 podman
+python3-requests
 qemu-system-x86
 qemu-utils
 sbsigntool

@@ -330,7 +330,9 @@ ssh -i ~/.ssh/id_ed25519 -p 2322 builder@127.0.0.1
 - Task dispatch pushes the working tree (including local `keys/`, `secrets/`
   and `site.env` when present), runs the task in `/home/builder/homelab`, then
   streams durable outputs back. Durable manifest: `out/` (excluding
-  regenerable `out/cache` and `out/src`) and `keys/`.
+  regenerable `out/cache` and `out/src`) and `keys/`. Sync compares the remote
+  path/size/mtime manifest with local files and transfers only missing or
+  changed paths (a fresh checkout or first sync transfers everything).
 - `builder:destroy` computes a remote manifest digest of `out/` + `keys/` and
   refuses to destroy when it differs from the last synced digest. Run
   `builder:sync` first, or pass `--force` to discard unsynced state. Destroy

@@ -137,7 +137,7 @@ mkdir -p "$OPT/ansible/collections"
   -r "$SCRIPT_DIR/ansible-collections.yml" -p "$OPT/ansible/collections" >/dev/null
 
 cat >/etc/profile.d/homelab-toolchain.sh <<'PROFILE_SH'
-export PATH="/opt/homelab/venv/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
+export PATH="/usr/local/go/bin:/usr/local/bin:$PATH"
 export ANSIBLE_COLLECTIONS_PATH="/opt/homelab/ansible/collections"
 export GOPATH="${GOPATH:-$HOME/.local/gopath}"
 export GOFLAGS="${GOFLAGS:--mod=mod}"

@@ -236,6 +236,38 @@ class BuilderUnitTests(unittest.TestCase):
         local = dict(state, host="local")
         self.assertNotIn("-J", builder.guest_ssh_argv(local, ["true"]))
 
+    def test_guest_ssh_argv_quotes_remote_command(self):
+        state = {
+            "host": "desktop",
+            "guest_port": 2322,
+            "key_path": "/state/id_ed25519",
+            "guest_user": "builder",
+        }
+        argv = builder.guest_ssh_argv(
+            state, ["bash", "-lc", "mkdir -p /home/builder/homelab && tar -xf -"]
+        )
+        self.assertEqual(
+            argv[-1], "bash -lc 'mkdir -p /home/builder/homelab && tar -xf -'"
+        )
+
+    def test_changed_durable_paths_detects_missing_and_modified(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "keys").mkdir()
+            present = root / "keys" / "a.key"
+            present.write_text("abc")
+            st = present.stat()
+            entries = [
+                {"path": "keys/a.key", "size": 3, "mtime": float(int(st.st_mtime))},
+                {"path": "keys/missing.key", "size": 1, "mtime": 1.0},
+                {"path": "keys/a.key", "size": 99, "mtime": float(int(st.st_mtime))},
+            ]
+            changed = builder._changed_durable_paths(root, entries)
+            self.assertEqual(len(changed), 2)
+            self.assertTrue(
+                all(e["path"] == "keys/missing.key" or e["size"] == 99 for e in changed)
+            )
+
     def test_destroy_gate_logic_uses_durable_digest(self):
         with (
             tempfile.TemporaryDirectory() as td,

@@ -10,6 +10,7 @@ or tap devices are needed (QEMU user networking + hostfwd on host loopback).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -136,7 +137,11 @@ def guest_ssh_argv(
     if tty:
         argv.append("-t")
     argv.append(f"{state.get('guest_user', GUEST_USER)}@127.0.0.1")
-    argv.extend(command)
+    if command:
+        # OpenSSH joins remote command arguments with spaces before the remote
+        # shell parses them; join with shell quoting ourselves so commands
+        # containing spaces/quotes/&& survive intact.
+        argv.append(shlex.join(command))
     return argv
 
 
@@ -152,7 +157,7 @@ def guest_run(
     argv = guest_ssh_argv(state, ["bash", "-lc", command], tty=tty)
     proc = subprocess.run(
         argv,
-        capture=not stream,
+        capture_output=not stream,
         check=False,
         timeout=timeout,
     )
@@ -192,79 +197,138 @@ def guest_capture(state: dict, command: str, *, timeout: float | None = 120) -> 
     return (proc.stdout or b"").decode(errors="replace")
 
 
-def durable_digest(state: dict) -> dict[str, object]:
+def durable_manifest(state: dict) -> dict[str, object]:
+    """List durable files on the builder with a digest of path/size/mtime."""
     script = r"""
-cd /home/builder/homelab 2>/dev/null || { echo "none 0 0"; exit 0; }
-TMP="$(mktemp)"
+cd /home/builder/homelab 2>/dev/null || exit 0
 for d in out keys; do
   [ -e "$d" ] || continue
-  find "$d" \( -path out/cache -o -path out/src \) -prune -o -type f -printf '%p %s %T@\n' >>"$TMP"
+  find "$d" \( -path out/cache -o -path out/src \) -prune -o -type f -printf '%p\t%s\t%T@\n'
 done
-if [ ! -s "$TMP" ]; then rm -f "$TMP"; echo "none 0 0"; exit 0; fi
-files="$(wc -l <"$TMP" | tr -d ' ')"
-bytes="$(awk '{s+=$2} END {print s+0}' "$TMP")"
-digest="$(LC_ALL=C sort "$TMP" | sha256sum | cut -d' ' -f1)"
-rm -f "$TMP"
-printf '%s %s %s\n' "$digest" "$files" "$bytes"
 """
     proc = guest_run_script(state, script, timeout=120)
-    line = (proc.stdout or b"").decode(errors="replace").strip().splitlines()[-1]
-    parts = line.split()
-    if len(parts) != 3:
-        raise BuilderError(f"unexpected durable digest output: {line!r}")
-    return {"digest": parts[0], "files": int(parts[1]), "bytes": int(parts[2])}
+    entries: list[dict[str, object]] = []
+    digest_lines: list[str] = []
+    for line in (proc.stdout or b"").decode(errors="replace").splitlines():
+        if not line:
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            raise BuilderError(f"unexpected durable manifest line: {line!r}")
+        path, size_s, mtime_s = parts
+        entries.append({"path": path, "size": int(size_s), "mtime": float(mtime_s)})
+        digest_lines.append(f"{path}\t{size_s}\t{mtime_s}")
+    digest_lines.sort()
+    digest = (
+        hashlib.sha256("\n".join(digest_lines).encode()).hexdigest()
+        if digest_lines
+        else "none"
+    )
+    return {
+        "digest": digest,
+        "files": len(entries),
+        "bytes": sum(int(e["size"]) for e in entries),
+        "entries": entries,
+    }
+
+
+def durable_digest(state: dict) -> dict[str, object]:
+    manifest = durable_manifest(state)
+    return {
+        "digest": manifest["digest"],
+        "files": manifest["files"],
+        "bytes": manifest["bytes"],
+    }
+
+
+def _changed_durable_paths(
+    root: Path, entries: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    changed: list[dict[str, object]] = []
+    for entry in entries:
+        local = root / str(entry["path"])
+        if not local.is_file():
+            changed.append(entry)
+            continue
+        st = local.stat()
+        if st.st_size != int(entry["size"]) or int(st.st_mtime) != int(
+            float(entry["mtime"])
+        ):
+            changed.append(entry)
+    return changed
 
 
 def sync_durable(state: dict, *, quiet: bool = False) -> dict[str, object]:
-    info = durable_digest(state)
+    manifest = durable_manifest(state)
+    entries = list(manifest["entries"])
     root = ROOT
-    if int(info["files"]) > 0:
-        script = r"""
-cd /home/builder/homelab
-set --
-[ -e out ] && set -- "$@" out
-[ -e keys ] && set -- "$@" keys
-[ "$#" -gt 0 ] || exit 0
-tar --exclude='out/cache' --exclude='out/src' -cf - "$@"
-"""
-        argv = guest_ssh_argv(state, ["bash", "-lc", script])
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        assert proc.stdout is not None
-        tar_proc = subprocess.Popen(
-            ["tar", "-C", str(root), "-xf", "-"],
-            stdin=proc.stdout,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        proc.stdout.close()
-        _tar_out, tar_err = tar_proc.communicate()
-        ssh_err = proc.stderr.read() if proc.stderr else b""
-        ssh_rc = proc.wait()
-        if ssh_rc != 0:
-            raise BuilderError(
-                "failed to stream durable outputs from builder: "
-                + ssh_err.decode(errors="replace").strip()[-1000:]
+    transferred: list[dict[str, object]] = []
+    if entries:
+        transferred = _changed_durable_paths(root, entries)
+        if transferred:
+            lines = ["cd /home/builder/homelab", "tar --no-recursion -cf - -- \\"]
+            lines.append(
+                "  " + " \\\n  ".join(shlex.quote(str(e["path"])) for e in transferred)
             )
-        if tar_proc.returncode != 0:
-            raise BuilderError(
-                "failed to extract durable outputs: "
-                + tar_err.decode(errors="replace").strip()[-1000:]
+            script = "\n".join(lines) + "\n"
+            argv = guest_ssh_argv(state, ["bash", "-s"])
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(script.encode())
+            proc.stdin.close()
+            tar_proc = subprocess.Popen(
+                ["tar", "-C", str(root), "-xf", "-"],
+                stdin=proc.stdout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            proc.stdout.close()
+            _tar_out, tar_err = tar_proc.communicate()
+            ssh_err = proc.stderr.read() if proc.stderr else b""
+            ssh_rc = proc.wait()
+            if ssh_rc != 0:
+                raise BuilderError(
+                    "failed to stream durable outputs from builder: "
+                    + ssh_err.decode(errors="replace").strip()[-1000:]
+                )
+            if tar_proc.returncode != 0:
+                raise BuilderError(
+                    "failed to extract durable outputs: "
+                    + tar_err.decode(errors="replace").strip()[-1000:]
+                )
         if not quiet:
-            print(
-                f"synced durable outputs from builder: {info['files']} files, "
-                f"{int(info['bytes']) / 1048576:.1f} MiB (out/, keys/; excludes out/cache, out/src)"
-            )
+            if transferred:
+                delta_bytes = sum(int(e["size"]) for e in transferred)
+                print(
+                    f"synced durable outputs from builder: {len(transferred)} changed of "
+                    f"{manifest['files']} files ({delta_bytes / 1048576:.1f} MiB transferred; "
+                    "out/, keys/; excludes out/cache, out/src)"
+                )
+            else:
+                print(
+                    f"durable outputs already up to date ({manifest['files']} files, "
+                    f"{int(manifest['bytes']) / 1048576:.1f} MiB)"
+                )
     elif not quiet:
         print("builder has no durable outputs yet (out/, keys/)")
     state["last_sync"] = {
-        "digest": info["digest"],
-        "files": info["files"],
-        "bytes": info["bytes"],
+        "digest": manifest["digest"],
+        "files": manifest["files"],
+        "bytes": manifest["bytes"],
         "at": _now(),
     }
     save_state(state)
-    return info
+    return {
+        "digest": manifest["digest"],
+        "files": manifest["files"],
+        "bytes": manifest["bytes"],
+        "transferred": len(transferred),
+    }
 
 
 def push_repo(state: dict) -> None:
@@ -577,7 +641,7 @@ def _provision_guest(state: dict) -> None:
         "shellcheck --version | awk '/version:/ {print \"shellcheck \" $2}' && "
         "shfmt --version && ruff --version && yamllint --version && "
         "ansible-lint --version | head -n1 && markdownlint-cli2 --version && "
-        "mkosi --version && "
+        "python3 -c 'import requests, yaml' && mkosi --version && "
         "(sudo -n modprobe kvm_intel 2>/dev/null || sudo -n modprobe kvm_amd 2>/dev/null || true) && "
         "test -r /dev/kvm && test -w /dev/kvm && echo nested-kvm-ok",
         timeout=180,
@@ -973,6 +1037,8 @@ echo "== removed $STATE_DIR"
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(
         prog="builder",
         description="Manage the ephemeral Debian 13 builder VM",

@@ -5,8 +5,9 @@ upstream [IncusOS](https://github.com/lxc/incus-os) with Wi-Fi support, plus an
 OpenTofu/Ansible service stack on an Intel N100 mini-PC.
 
 **Status:** reference/experimental. Host-side checks and QEMU E2E cover the
-image and bootstrap flow ([docs/testing.md](docs/testing.md)). Live status is
-queried on `mgmt`, not tracked in this repository.
+image and bootstrap flow ([docs/testing.md](docs/testing.md)). Monitoring and
+the seven-guest catalog have no recorded end-to-end QEMU or N100 run. Live
+status is queried on `mgmt`, not tracked in this repository.
 
 ## Quick start
 
@@ -15,16 +16,27 @@ git clone https://github.com/adavidwilson/homelab.git ~/homelab
 cd ~/homelab
 ./bin/mise run doctor
 ./bin/mise run env:build
+cp site.env.example site.env
+# create secrets/{wifi-ssid,wifi-password,tailscale-authkey,desec-token}
+# (secrets/ 0700, files 0600), then edit site.env
+./bin/mise run secrets:admin-cert
 ./bin/mise run lint
 ./bin/mise run test
-./bin/mise run build:test-image
+./bin/mise run builder:create --host <kvm-host>
+./bin/mise run build:test-image -- <VER>
 ./bin/mise run test:e2e
-./bin/mise run build:image
-./bin/mise run dist:site
+./bin/mise run build:image -- <VER>
+./bin/mise run secrets:check
+./bin/mise run build:caddy
+./bin/mise run publish:update -- --version <VER>
+./bin/mise run dist:site -- <VER>
+dd if=out/deploy/atlas.img of=/dev/sdX bs=4M status=progress conv=fsync
+dd if=out/deploy/atlas-seed.img of=/dev/sdY bs=4M status=progress conv=fsync
+# boot /dev/sdX with /dev/sdY attached, complete the install, then:
 ./bin/mise run bootstrap -- --host <tailnet-ip>
 ```
 
-Heavy tasks need a builder VM (`builder:create`); see
+Heavy tasks need the builder VM (`builder:create`); see
 [docs/development.md](docs/development.md) for host prerequisites, builder
 setup and the full command reference. `./bin/mise run <task> --help` lists each
 task's options; `config/homelab.yaml` is the authoritative service catalog.

@@ -70,6 +70,22 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(scope["shared_all"])
         self.assertEqual(scope["targets"], set())
 
+    def test_docs_and_mise_config_are_noop(self):
+        scope = self.run_scope(
+            [
+                "README.md",
+                "AGENTS.md",
+                "docs/architecture.md",
+                "mgmt/README.md",
+                "mise.toml",
+            ]
+        )
+        self.assertFalse(scope["shared_all"])
+        self.assertEqual(scope["targets"], set())
+        self.assertFalse(scope["manual_mgmt"])
+        self.assertFalse(scope["catalog_changed"])
+        self.assertEqual(scope["notes"], [])
+
     def test_base_role_shared_all_targets_all_service_guests(self):
         scope = self.run_scope(["ansible/roles/base/tasks/main.yml"])
         self.assertTrue(scope["shared_all"])

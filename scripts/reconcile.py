@@ -539,6 +539,10 @@ def compute_change_scope(base, head):
     site_changed = False
     versions_changed = False
     for f in files:
+        if f.endswith(".md") or f == "mise.toml":
+            # Documentation and the developer task config are no-ops for guests
+            # (mise.toml is bundled for mgmt but no mgmt tooling reads it).
+            continue
         if f.startswith("ansible/roles/"):
             parts = f.split("/")
             if len(parts) >= 3:

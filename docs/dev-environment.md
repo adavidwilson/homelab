@@ -67,12 +67,95 @@ A builder host is any Linux x86_64 machine reachable over rootless SSH
 No bridge, tap, root QEMU or extra host packages are required: QEMU runs as
 the regular user with user-mode networking and an SSH hostfwd bound to
 `127.0.0.1`. Access from another client goes through the host SSH server as a
-ProxyJump (`ssh -J <host>`); the host's sshd must allow TCP forwarding
-(the OpenSSH default).
+ProxyJump (`ssh -J <host>`); the host's sshd must allow TCP forwarding to the
+guest hostfwd port. Use a **dedicated least-privilege account** for this (see
+below) rather than the operator's normal desktop login.
 
 `./bin/mise run doctor` checks all of this and prints the exact package
 install, `usermod -aG kvm`, and nested-virtualization commands for the
 detected package manager (`apt`, `pacman`, `dnf`, `zypper`).
+
+### Dedicated least-privilege builder host user (recommended)
+
+Create a dedicated local account (`homelab-builder`) that Hermes can use to
+launch QEMU, without access to the operator's normal login. The account only
+needs the `kvm` supplementary group, its own home directory, and key-only
+SSH with forwarding restricted to the loopback builder hostfwd ports
+(2322-2325). It must not be in `wheel`/sudo or container groups.
+
+On the Arch desktop (fish; Intel CPU example — use `kvm_amd` on AMD):
+
+```fish
+# Packages (qemu-full creates/uses the kvm group) and dedicated account.
+sudo pacman -S --needed --noconfirm qemu-full openssh curl tar python
+if not getent group kvm >/dev/null 2>&1
+    sudo groupadd --system kvm
+end
+sudo useradd --create-home --user-group --shell /bin/bash --groups kvm homelab-builder
+sudo chmod 700 /home/homelab-builder
+
+# Authorize ONLY Hermes's dedicated key for the builder account.
+sudo install -d -m 700 -o homelab-builder -g homelab-builder /home/homelab-builder/.ssh
+echo 'ssh-ed25519 AAAA... hermes@homelab-builder' | sudo tee /home/homelab-builder/.ssh/authorized_keys >/dev/null
+sudo chown homelab-builder:homelab-builder /home/homelab-builder/.ssh/authorized_keys
+sudo chmod 600 /home/homelab-builder/.ssh/authorized_keys
+
+# If the Hermes key was previously added to your normal user, remove it.
+set -l hermes_key 'ssh-ed25519 AAAA... hermes@homelab-builder'
+if test -f ~/.ssh/authorized_keys
+    grep -vF -- "$hermes_key" ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp
+    mv ~/.ssh/authorized_keys.tmp ~/.ssh/authorized_keys
+    chmod 600 ~/.ssh/authorized_keys
+end
+
+# Restrict the builder account's sshd session (append once to sshd_config).
+if not grep -q 'Match User homelab-builder' /etc/ssh/sshd_config
+    begin
+        echo ''
+        echo 'Match all'
+        echo 'Match User homelab-builder'
+        echo '    AuthenticationMethods publickey'
+        echo '    PubkeyAuthentication yes'
+        echo '    PasswordAuthentication no'
+        echo '    KbdInteractiveAuthentication no'
+        echo '    AllowAgentForwarding no'
+        echo '    AllowTcpForwarding local'
+        echo '    PermitOpen 127.0.0.1:2322 127.0.0.1:2323 127.0.0.1:2324 127.0.0.1:2325'
+        echo '    PermitListen none'
+        echo '    GatewayPorts no'
+        echo '    X11Forwarding no'
+        echo '    PermitTTY no'
+        echo '    PermitTunnel no'
+        echo '    AllowStreamLocalForwarding no'
+    end | sudo tee -a /etc/ssh/sshd_config >/dev/null
+end
+sudo sshd -t
+sudo systemctl reload sshd
+```
+
+Verify the account is least-privilege and can reach KVM:
+
+```fish
+id homelab-builder
+sudo -l -U homelab-builder          # must say sudo is not allowed
+sudo -u homelab-builder test -w /dev/kvm
+and echo KVM_OK
+sudo sshd -T -C user=homelab-builder | grep -E '^(allowtcpforwarding|permitopen|permittty|allowagentforwarding|x11forwarding|permittunnel|allowstreamlocalforwarding|permitlisten|authenticationmethods|passwordauthentication)'
+```
+
+Optionally tighten the operator account's home so the builder account cannot
+read world-readable files there (ensure it does not break local services):
+
+```fish
+ls -ld /home/$USER
+sudo chmod 700 /home/$USER
+```
+
+The account still has an ordinary unprivileged shell on the builder host
+(required to run `qemu`, `qemu-img`, `curl` and the VM management scripts),
+but has no root/sudo, no access to the operator's SSH keys, and forwarding
+is limited to the builder guest hostfwd ports on desktop loopback. Root only
+exists inside the ephemeral builder VM.
 
 ## Fresh-clone quickstart
 
@@ -125,50 +208,67 @@ rootless SSH to the desktop so both users share one builder state.
 ### On the Hermes VM (client; cannot run KVM locally)
 
 Hermes has no `/dev/kvm` and only ~4.7 GiB RAM, so it acts as a client. It
-needs rootless SSH access to the desktop (a dedicated key is generated at
+needs rootless SSH access to the desktop's dedicated `homelab-builder` user
+(create it with the section above; a dedicated key is generated at
 `~/.ssh/desktop_ed25519`; share only the `.pub` half):
 
 ```bash
-# On Hermes: print the public key to authorize on the desktop.
+# On Hermes: print the public key to authorize for homelab-builder on the desktop.
 cat ~/.ssh/desktop_ed25519.pub
-
-# On the desktop (fish): append the printed key, then test from Hermes.
-mkdir -p ~/.ssh
-chmod 700 ~/.ssh
-echo 'ssh-ed25519 AAAA... hermes@homelab-builder' >> ~/.ssh/authorized_keys
-chmod 600 ~/.ssh/authorized_keys
 ```
 
-Configure a `desktop` SSH alias on Hermes (replace the host/user values):
+Authorize it only in `/home/homelab-builder/.ssh/authorized_keys` (not in your
+normal user's `authorized_keys`; remove it there if previously added), then
+point the Hermes `desktop` alias at the dedicated account:
 
 ```bash
-cat >> ~/.ssh/config <<'EOF'
-Host desktop
-  HostName <desktop-lan-ip-or-hostname>
-  User <desktop-username>
+# On Hermes (bash): replace DESKTOP_IP and run.
+DESKTOP_IP=192.168.1.XXX
+python3 - "$DESKTOP_IP" <<'PY'
+import pathlib, re, sys
+ip = sys.argv[1]
+cfg = pathlib.Path.home() / ".ssh" / "config"
+text = cfg.read_text() if cfg.exists() else ""
+block = f"""Host desktop
+  HostName {ip}
+  User homelab-builder
   IdentityFile ~/.ssh/desktop_ed25519
   IdentitiesOnly yes
   StrictHostKeyChecking accept-new
-EOF
-chmod 600 ~/.ssh/config
-ssh desktop true
+"""
+pattern = re.compile(r"(?ms)^Host desktop\n(?:(?!^Host\s).*\n?)*")
+text = pattern.sub(block, text) if pattern.search(text) else (text.rstrip() + "\n\n" + block)
+cfg.parent.mkdir(mode=0o700, exist_ok=True)
+cfg.write_text(text)
+cfg.chmod(0o600)
+PY
+ssh desktop 'id -un; id -nG'   # must show homelab-builder, not your normal user
 ```
 
-Then check capabilities, create the builder, and verify:
+Then check capabilities, create the builder, and verify. Pass `--ssh-port
+2322` (or 2323-2325) so it matches the sshd `PermitOpen` restriction:
 
 ```bash
 cd ~/homelab   # repo checkout on branch repo-ux-refactor
 ./bin/mise run doctor --host desktop
-./bin/mise run builder:create --host desktop --authorize-host-keys
+./bin/mise run builder:create --host desktop --ssh-port 2322
 ./bin/mise run builder:status
 ```
 
-`--authorize-host-keys` also adds the desktop user's default SSH public keys
-(`~/.ssh/id_ed25519.pub`, `id_ecdsa.pub`, `id_rsa.pub`) to the builder so the
-desktop can connect directly from its own key. `builder:create` generates a
-per-builder client key under `~/.local/state/homelab/builder/` (0600), boots
-the Debian 13 VM from `env/toolchain/versions.env`, waits for SSH, provisions
-the pinned builder toolchain, and prints the direct SSH and shell commands.
+If you want to connect directly from the desktop to the builder guest, copy
+your desktop public key to Hermes and pass it explicitly (the dedicated
+`homelab-builder` account normally has no `~/.ssh/id_*.pub` keys, so
+`--authorize-host-keys` would find nothing):
+
+```bash
+# On Hermes: paste your desktop public key line into /tmp/david_desktop.pub first.
+./bin/mise run builder:create --host desktop --ssh-port 2322 --authorize-key /tmp/david_desktop.pub
+```
+
+`builder:create` generates a per-builder client key under
+`~/.local/state/homelab/builder/` (0600), boots the Debian 13 VM from
+`env/toolchain/versions.env`, waits for SSH, provisions the pinned builder
+toolchain, and prints the direct SSH and shell commands.
 
 Run tasks on the builder (auto-dispatched: builder-first when reachable):
 
@@ -200,12 +300,12 @@ Durable outputs are pulled back automatically after every builder task;
 
 ### Desktop using the builder created from Hermes
 
-After `builder:create --host desktop --authorize-host-keys`, run
-`./bin/mise run builder:status` on Hermes to read the guest hostfwd port, then
-from the desktop:
+After `builder:create --host desktop --ssh-port 2322` (with your desktop key
+passed via `--authorize-key`), run `./bin/mise run builder:status` on Hermes
+to read the guest hostfwd port, then from the desktop:
 
 ```fish
-ssh -i ~/.ssh/id_ed25519 -p <port> builder@127.0.0.1
+ssh -i ~/.ssh/id_ed25519 -p 2322 builder@127.0.0.1
 ```
 
 ## Builder lifecycle
@@ -304,9 +404,11 @@ generate the signing chain). Secrets are never baked into the container image
   are linted/checked but need a first run on a host with Podman.
 - Builder state is client-local. A builder created with `--host local` on the
   desktop is used there; the shared flow is Hermes creating the builder over
-  rootless SSH to the desktop (with `--authorize-host-keys` for desktop
-  access). State export/import is not implemented; Incus is not a builder
-  backend yet.
+  rootless SSH to the desktop's dedicated `homelab-builder` account (with
+  `--ssh-port 2322` matching the sshd `PermitOpen` restriction; pass
+  `--authorize-key` explicitly for desktop guest access because the dedicated
+  account normally has no default public keys). State export/import is not
+  implemented; Incus is not a builder backend yet.
 - `builder:destroy` tracks durable state under `out/` and `keys/` only.
   Provided inputs (`secrets/`, `site.env`) are read-only inputs and are not
   pulled back from the builder; edit them on the client.

@@ -148,7 +148,8 @@ if [ ! -s "$BOOT/mgmt-client.key" ] || [ ! -s "$BOOT/mgmt-client.crt" ]; then
   chmod 0600 "$BOOT/mgmt-client.key"
   chmod 0644 "$BOOT/mgmt-client.crt"
 fi
-if ! INCUS_CONF="$CONF" incus config trust list --format csv 2>/dev/null | grep -q 'homelab-management'; then
+trust_csv="$(INCUS_CONF="$CONF" incus config trust list --format csv 2>/dev/null || true)"
+if ! grep -q 'homelab-management' <<<"$trust_csv"; then
   INCUS_CONF="$CONF" incus config trust add-certificate "$BOOT/mgmt-client.crt" --name homelab-management >/dev/null
 fi
 
@@ -235,7 +236,7 @@ if grep -q '^ENABLE_HERMES=' "$SITE_ENV"; then
   hermes_enabled="$(sed -n 's/^ENABLE_HERMES=//p' "$SITE_ENV" | tail -n 1 | tr -d '"\r' | tr '[:upper:]' '[:lower:]')"
 fi
 case "$hermes_enabled" in
-  false|0|no|off) hermes_enabled=0 ;;
+  false | 0 | no | off) hermes_enabled=0 ;;
 esac
 echo "== installing deploy SSH key on Hermes VM"
 if [ "$hermes_enabled" = 1 ]; then

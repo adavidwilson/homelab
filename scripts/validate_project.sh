@@ -144,7 +144,7 @@ if git -C "$MIRROR" worktree add --detach "$SRC" "$UPSTREAM_COMMIT" >/dev/null 2
     else
       fail "INCUSOS_SKIP_APPS filter missing"
     fi
-    if python3 - "$SRC/incus-osd/cmd/incus-osd/main.go" "$SRC/incus-osd/internal/seed/wifi.go" <<'PYCHECK'; then
+    if python3 - "$SRC/incus-osd/cmd/incus-osd/main.go" "$SRC/incus-osd/internal/seed/wifi.go" <<'PYCHECK'
 import sys
 from pathlib import Path
 main = Path(sys.argv[1]).read_text()
@@ -154,6 +154,7 @@ assert main.index("seed.ScrubServicesSeed(ctx)") < main.index("// Run services s
 wifi = seed[seed.index("func ScrubWifiSeed"):seed.index("func ScrubServicesSeed")]
 assert "stripServiceSecrets" not in wifi, "ScrubWifiSeed must not strip the Tailscale auth key before services seed is applied"
 PYCHECK
+    then
       pass "Tailscale auth key scrubbed only after services seed is applied"
     else
       fail "services seed scrub ordering/location regression"
@@ -170,7 +171,7 @@ if [ -d "$ROOT/secrets" ] && [ -f "$ROOT/keys/admin-client.crt" ] && [ -f "$ROOT
   for mode in base test-wired test-wifi; do
     python3 "$ROOT/scripts/make_seed.py" --mode "$mode" --out "$TMP/$mode.tar" >/dev/null || fail "render $mode seed"
   done
-  if python3 - "$ROOT" "$TMP" <<'PY'; then
+  if python3 - "$ROOT" "$TMP" <<'PY'
 import sys, tarfile
 from pathlib import Path
 root, tmp = Path(sys.argv[1]), Path(sys.argv[2])
@@ -204,6 +205,7 @@ if problems:
     print("\n".join(problems)); sys.exit(1)
 sys.exit(0)
 PY
+  then
     pass "base/test seeds contain no real secrets or site-specific files"
   else
     fail "seed hygiene"
@@ -223,7 +225,7 @@ PROD_IMG=$(latest_file "$ROOT/out/images" -name 'incusos-wifi-*.img' ! -name '*-
 PROD_ISO=$(latest_file "$ROOT/out/images" -name 'incusos-wifi-*.iso' ! -name '*-test.iso')
 TEST_IMG=$(latest_file "$ROOT/out/images" -name 'incusos-wifi-*-test.img')
 if [ -n "$PROD_IMG" ] && [ -n "$PROD_ISO" ]; then
-  if python3 - "$PROD_IMG" "$PROD_ISO" <<'PY'; then
+  if python3 - "$PROD_IMG" "$PROD_ISO" <<'PY'
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent.parent.parent / "scripts"))
@@ -239,6 +241,7 @@ assert any(n == "seed-data" for n, _ in names1), "no seed-data partition"
 assert g1.disk_guid == g2.disk_guid, "disk GUID differs between raw and ISO"
 print(f"raw/iso partitions verified: {[n for n, _ in names1]}")
 PY
+  then
     pass "raw + ISO GPT valid, same partition labels/offsets/GUIDs"
   else
     fail "raw/ISO GPT verification"
@@ -246,7 +249,7 @@ PY
 
   # Public base image seed tar area must be empty; the baked Incus app header
   # must be present after it with no credentials in the seed area.
-  if python3 - "$ROOT" "$PROD_IMG" <<'PY'; then
+  if python3 - "$ROOT" "$PROD_IMG" <<'PY'
 import json, struct, sys
 from pathlib import Path
 root, img = Path(sys.argv[1]), Path(sys.argv[2])
@@ -272,6 +275,7 @@ for name, meta in header["files"].items():
     assert meta["offset"] + meta["size"] <= size, f"{name}: exceeds seed-data partition"
 sys.exit(0)
 PY
+  then
     pass "public base image seed tar area empty; baked Incus + gpu-support app header present"
   else
     fail "public base image seed partition layout check"

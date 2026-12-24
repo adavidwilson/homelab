@@ -24,22 +24,28 @@ while [ "$#" -gt 0 ]; do
       START_TIMERS=0
       shift
       ;;
-    -h|--help) usage ;;
+    -h | --help) usage ;;
     *) usage ;;
   esac
 done
 
-[ "$(id -u)" = 0 ] || { echo "must run as root" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || {
+  echo "must run as root" >&2; exit 1
+}
 for f in lib.py homelab_snapshot.py homelab_rollback.py github_sync.py \
-         git-upload-pack-deploy \
-         homelab-status homelab-logs homelab-reconcile homelab-github-sync \
-         homelab-snapshot homelab-rollback \
-         homelab-reconcile.service homelab-reconcile.timer \
-         homelab-github-sync.service homelab-github-sync.timer sudoers \
-         00-homelab-deploy.conf deploy.gitconfig; do
-  [ -f "$FILES/$f" ] || { echo "missing bundle file $f" >&2; exit 1; }
+  git-upload-pack-deploy \
+  homelab-status homelab-logs homelab-reconcile homelab-github-sync \
+  homelab-snapshot homelab-rollback \
+  homelab-reconcile.service homelab-reconcile.timer \
+  homelab-github-sync.service homelab-github-sync.timer sudoers \
+  00-homelab-deploy.conf deploy.gitconfig; do
+  [ -f "$FILES/$f" ] || {
+    echo "missing bundle file $f" >&2; exit 1
+  }
 done
-[ -x "$BUNDLE/harden_bare_repo.sh" ] || { echo "missing harden_bare_repo.sh" >&2; exit 1; }
+[ -x "$BUNDLE/harden_bare_repo.sh" ] || {
+  echo "missing harden_bare_repo.sh" >&2; exit 1
+}
 
 export DEBIAN_FRONTEND=noninteractive
 if ! dpkg -s openssh-server sudo >/dev/null 2>&1; then
@@ -57,13 +63,15 @@ fi
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 chown deploy:deploy /home/deploy /home/deploy/.ssh
 if [ -n "$PUBKEY" ]; then
-  key="$(tr -d '\r\n' < "$PUBKEY")"
+  key="$(tr -d '\r\n' <"$PUBKEY")"
   case "$key" in
-    ssh-*|ecdsa-*|sk-*) ;;
-    *) echo "invalid SSH public key: $PUBKEY" >&2; exit 1 ;;
+    ssh-* | ecdsa-* | sk-*) ;;
+    *)
+      echo "invalid SSH public key: $PUBKEY" >&2; exit 1
+      ;;
   esac
   printf 'from="10.10.0.40",restrict %s\n' "$key" \
-    > /home/deploy/.ssh/authorized_keys
+    >/home/deploy/.ssh/authorized_keys
   chown deploy:deploy /home/deploy/.ssh/authorized_keys
   chmod 600 /home/deploy/.ssh/authorized_keys
 elif [ ! -s /home/deploy/.ssh/authorized_keys ]; then

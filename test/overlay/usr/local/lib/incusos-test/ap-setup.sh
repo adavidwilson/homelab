@@ -23,7 +23,8 @@ fi
 
 # Test Wi-Fi seeds have no wifi.yaml after first-boot credential scrubbing, so use
 # the dedicated wifi_test marker in probe.yaml to decide whether to bring up the AP.
-if ! tar -xOf "$SEED_DEV" probe.yaml 2>/dev/null | grep -q '^wifi_test: *true'; then
+PROBE_YAML="$(tar -xOf "$SEED_DEV" probe.yaml 2>/dev/null || true)"
+if ! grep -q '^wifi_test: *true' <<<"$PROBE_YAML"; then
   echo "not a Wi-Fi test seed; test AP not started"
   exit 0
 fi
@@ -31,7 +32,7 @@ fi
 SSID="incusos-test"
 PSK="incusos-test-psk"
 AP_SAE=0
-if tar -xOf "$SEED_DEV" probe.yaml 2>/dev/null | grep -q '^ap_sae: *true'; then
+if grep -q '^ap_sae: *true' <<<"$PROBE_YAML"; then
   AP_SAE=1
 fi
 
@@ -138,7 +139,7 @@ echo "test AP started on $APIF (ssid=$SSID, sae=$AP_SAE, uplink=${UPLINK:-none})
 # TEST-ONLY: when the bootstrap test seed requests it, simulate tailnet ingress
 # with a veth named _tailscale0 (the real IncusOS tailscaled tun name) so QEMU
 # hostfwd traffic arrives on the same interface name the real Tailscale tunnel uses.
-if tar -xOf "$SEED_DEV" probe.yaml 2>/dev/null | grep -q '^tailnet_test: *true'; then
+if grep -q '^tailnet_test: *true' <<<"$PROBE_YAML"; then
   ip link add _tailscale0 type veth peer name tlpeer
   ip link set tlpeer netns aptest
   ip link set dev _tailscale0 up

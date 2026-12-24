@@ -201,16 +201,16 @@ install -m 0755 "$SRC/incus-osd/incus-osd" "$SRC/mkosi.images/base/mkosi.extra/u
 echo "== building helper .debs (rootless dpkg-deb)"
 cp "$SRC/incus-osd/initrd-utils" "$SRC/mkosi.packages/initrd-utils/initrd-utils"
 rm -rf "$SRC/mkosi.packages/initrd-utils/repart.d"
-cp -r "$SRC/mkosi.images/base/mkosi.extra/usr/lib/repart.d" "$SRC/mkosi.packages/initrd-utils/"
+cp -R "$SRC/mkosi.images/base/mkosi.extra/usr/lib/repart.d" "$SRC/mkosi.packages/initrd-utils/"
 python3 "$ROOT/scripts/build_debs.py" "$SRC" "$SRC/mkosi.packages"
 
 if [ "$SKIP_APPS" = 0 ]; then
   echo "== building application artifacts for images: $IMAGES (skipping: $APP_SKIP_LIST)"
   (cd "$SRC/app-build" && INCUSOS_IMAGES="$IMAGES" INCUSOS_SKIP_APPS="$APP_SKIP_LIST" python3 build-applications.py) \
     >"$LOGS/app-build.log" 2>&1 || {
-    tail -40 "$LOGS/app-build.log" >&2
-    exit 1
-  }
+      tail -40 "$LOGS/app-build.log" >&2
+      exit 1
+    }
 else
   echo "== skipping application artifact build (--skip-apps)"
 fi

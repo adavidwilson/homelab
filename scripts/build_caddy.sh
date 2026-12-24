@@ -24,10 +24,10 @@ podman build --format docker \
   -f "$ROOT/applications/caddy/Containerfile" \
   "$ROOT/applications/caddy" \
   >"$ROOT/out/logs/caddy-build.log" 2>&1 || {
-  echo "ERROR: Caddy build failed; last log lines:" >&2
-  tail -40 "$ROOT/out/logs/caddy-build.log" >&2
-  exit 1
-}
+    echo "ERROR: Caddy build failed; last log lines:" >&2
+    tail -40 "$ROOT/out/logs/caddy-build.log" >&2
+    exit 1
+  }
 
 echo "== extracting native Caddy binary"
 CID="$(podman create "$IMAGE" /bin/true)"
@@ -36,7 +36,8 @@ podman cp "$CID:/usr/bin/caddy" "$TMP_BIN"
 podman rm -f "$CID" >/dev/null
 
 chmod 0755 "$TMP_BIN"
-if ! "$TMP_BIN" list-modules | grep -qx 'dns.providers.desec'; then
+caddy_modules="$("$TMP_BIN" list-modules)"
+if ! grep -qx 'dns.providers.desec' <<<"$caddy_modules"; then
   echo "ERROR: dns.providers.desec module missing from built Caddy binary" >&2
   rm -f "$TMP_BIN"
   exit 1

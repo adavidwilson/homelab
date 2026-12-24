@@ -10,7 +10,9 @@ ROOT_GROUP="${HOMELAB_REPO_ROOT_GROUP:-root}"
 DEPLOY_USER="${HOMELAB_REPO_DEPLOY_USER:-deploy}"
 DEPLOY_GROUP="${HOMELAB_REPO_DEPLOY_GROUP:-deploy}"
 
-[ -d "$BARE" ] || { echo "not a bare repo: $BARE" >&2; exit 1; }
+[ -d "$BARE" ] || {
+  echo "not a bare repo: $BARE" >&2; exit 1
+}
 [ -d "$BARE/objects" ] && [ -d "$BARE/refs/heads" ] || {
   echo "unexpected bare repo layout: $BARE" >&2
   exit 1
@@ -32,11 +34,15 @@ for entry in "$BARE"/* "$BARE"/.[!.]* "$BARE"/..?*; do
   fi
   case "$allowed" in
     *" $name "*) ;;
-    *) echo "refusing: unexpected entry in bare repo: $name" >&2; exit 1 ;;
+    *)
+      echo "refusing: unexpected entry in bare repo: $name" >&2; exit 1
+      ;;
   esac
 done
 for required in HEAD config hooks; do
-  [ -e "$BARE/$required" ] || { echo "refusing: missing $BARE/$required" >&2; exit 1; }
+  [ -e "$BARE/$required" ] || {
+    echo "refusing: missing $BARE/$required" >&2; exit 1
+  }
 done
 
 if [ -d "$BARE/hooks" ]; then
@@ -62,7 +68,7 @@ git config --file "$BARE/config" gc.auto 0
 # root-owned temporary file and rename instead.
 head_tmp="$(mktemp "$BARE/.HEAD.harden.XXXXXX")"
 trap 'rm -f "$head_tmp"' EXIT
-printf 'ref: refs/heads/main\n' > "$head_tmp"
+printf 'ref: refs/heads/main\n' >"$head_tmp"
 chmod 0644 "$head_tmp"
 mv -f "$head_tmp" "$BARE/HEAD"
 trap - EXIT

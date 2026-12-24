@@ -1,6 +1,5 @@
 # Pinned versions for reproducible builds and deployments.
-# Upstream IncusOS revision is pinned in upstream.lock as well.
-UPSTREAM_COMMIT=464517a425e5e06992f4aa8e7ba1a450e34d06ef
+# Upstream IncusOS revision is pinned in upstream.lock.
 
 # OpenTofu (installed inside the management guest)
 TOFU_VERSION=1.13.12

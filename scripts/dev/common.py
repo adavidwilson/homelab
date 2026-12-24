@@ -16,8 +16,20 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "mgmt" / "files"))
+import opslib
+
 TOOLCHAIN_DIR = ROOT / "env" / "toolchain"
 CONTAINERFILE = ROOT / "env" / "dev" / "Containerfile"
+
+
+NESTED_READ_SHELL = r"""nested=""
+for f in /sys/module/kvm_intel/parameters/nested /sys/module/kvm_amd/parameters/nested; do
+  if [ -r "$f" ]; then nested="$(cat "$f" 2>/dev/null || true)"; break; fi
+done"""
+NESTED_PROBE_SHELL = (
+    NESTED_READ_SHELL + "\nprintf 'nested=%s\\n' \"${nested:-missing}\""
+)
 
 
 def state_base_dir() -> Path:
@@ -53,17 +65,13 @@ def toolchain_hash() -> str:
 
 
 def load_versions_env() -> dict[str, str]:
-    values: dict[str, str] = {}
-    path = TOOLCHAIN_DIR / "versions.env"
-    if not path.is_file():
-        return values
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
+    values = opslib.read_env_file(ROOT / "versions.lock")
+    values.update(opslib.read_env_file(TOOLCHAIN_DIR / "versions.env"))
     return values
+
+
+def truth(value: object) -> bool:
+    return str(value or "").lower() in ("yes", "true", "1", "y")
 
 
 def run(

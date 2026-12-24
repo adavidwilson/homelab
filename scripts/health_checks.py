@@ -10,6 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "mgmt" / "files"))
+import opslib
+
 HERMES_HOST_KEY_FILE = "/var/lib/homelab/hermes_ssh_host_key.pub"
 
 
@@ -21,19 +25,7 @@ def sh(cmd, timeout=60):
 
 
 def load_site_env():
-    env = {}
-    path = Path("/srv/homelab/site.env")
-    try:
-        lines = path.read_text().splitlines()
-    except OSError:
-        return env
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip().strip('"').strip("'")
-    return env
+    return opslib.read_env_file("/srv/homelab/site.env")
 
 
 def load_lab_domain():
@@ -44,9 +36,9 @@ def load_lab_domain():
         import yaml
 
         cfg = yaml.safe_load(Path("/srv/homelab/config/homelab.yaml").read_text())
-        return str(cfg.get("lab_domain", "lab.example.com"))
+        return str(cfg.get("lab_domain", opslib.SITE_DEFAULTS["LAB_DOMAIN"]))
     except Exception:  # noqa: BLE001 - health check falls back to the site domain
-        return "lab.example.com"
+        return opslib.SITE_DEFAULTS["LAB_DOMAIN"]
 
 
 def load_dns_records():
@@ -54,35 +46,56 @@ def load_dns_records():
         import yaml
 
         cfg = yaml.safe_load(Path("/srv/homelab/config/homelab.yaml").read_text())
-        return [
-            (str(r["name"]), str(r["ip"]))
-            for r in (cfg.get("dns_records") or [])
-            if r.get("name") and r.get("ip")
-        ]
+        guests = cfg.get("guests") or {}
+        records = []
+        for rec in cfg.get("dns_records") or []:
+            ip = rec.get("ip") or (
+                (guests.get(rec.get("guest")) or {}).get("ipv4")
+                if rec.get("guest")
+                else None
+            )
+            if rec.get("name") and ip:
+                records.append((str(rec["name"]), str(ip)))
+        return records
     except Exception:  # noqa: BLE001 - optional extra records
         return []
 
 
-def load_catalog_guests():
-    fallback = [
-        "mgmt",
-        "update-server",
-        "caddy",
-        "dns",
-        "test-app",
-        "monitoring",
-        "hermes",
+def load_catalog():
+    candidates = [
+        Path("/srv/homelab/config/homelab.yaml"),
+        Path(__file__).resolve().parent.parent / "config" / "homelab.yaml",
     ]
-    try:
-        import yaml
+    for path in candidates:
+        if not path.exists():
+            continue
+        try:
+            import yaml
 
-        cfg = yaml.safe_load(Path("/srv/homelab/config/homelab.yaml").read_text())
-        guests = cfg.get("guests") or {}
-        if isinstance(guests, dict) and guests:
-            return [str(name) for name in guests]
-    except Exception:  # noqa: BLE001
-        return fallback
-    return fallback
+            return yaml.safe_load(path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            return {}
+    return {}
+
+
+def catalog_guest_ip(role_or_name: str) -> str:
+    guests = load_catalog().get("guests") or {}
+    guest = guests.get(role_or_name)
+    if not isinstance(guest, dict):
+        guest = next(
+            (
+                g
+                for g in guests.values()
+                if isinstance(g, dict) and g.get("role") == role_or_name
+            ),
+            {},
+        )
+    return str(guest.get("ipv4") or "")
+
+
+def load_catalog_guests():
+    guests = load_catalog().get("guests") or {}
+    return [str(name) for name in guests] if isinstance(guests, dict) else []
 
 
 def catalog_guest_checks(states, catalog=None):
@@ -94,9 +107,10 @@ def catalog_guest_checks(states, catalog=None):
 
 
 def fetch_hermes_host_key():
-    rc, out, _ = sh(
-        ["ssh-keyscan", "-T", "5", "-t", "ed25519", "10.10.0.40"], timeout=15
-    )
+    hermes_ip = catalog_guest_ip("hermes")
+    if not hermes_ip:
+        return None
+    rc, out, _ = sh(["ssh-keyscan", "-T", "5", "-t", "ed25519", hermes_ip], timeout=15)
     if rc != 0:
         return None
     for line in out.splitlines():
@@ -510,7 +524,9 @@ def main():
                 ]
             )
             result[check_name] = (
-                "pass" if rc == 0 and "10.10.0.10" in out.split() else "fail"
+                "pass"
+                if rc == 0 and catalog_guest_ip("caddy") in out.split()
+                else "fail"
             )
         for rec_name, rec_ip in load_dns_records():
             rc, out, _ = sh(
@@ -594,7 +610,7 @@ def main():
                 "-fsS",
                 "--max-time",
                 "5",
-                "http://10.10.0.60:8080/",
+                f"http://{catalog_guest_ip('test-app')}:8080/",
             ]
         )
         result["test_app_via_caddy"] = (
@@ -698,7 +714,7 @@ def main():
                 "HostKeyAlgorithms=ssh-ed25519",
                 "-o",
                 "LogLevel=ERROR",
-                "root@10.10.0.40",
+                f"root@{catalog_guest_ip('hermes')}",
                 remote,
             ]
         )

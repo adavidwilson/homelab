@@ -1,11 +1,15 @@
 # Build carrier for the pinned custom Caddy binary with the deSEC DNS-01 provider.
-# Versions are pinned in versions.lock; no deSEC token is passed at build time.
-FROM docker.io/library/caddy:2.11.9-builder AS builder
+# Image and module versions are passed from versions.lock by build_caddy.sh.
+ARG CADDY_BUILDER_IMAGE
+FROM ${CADDY_BUILDER_IMAGE} AS builder
 
-RUN xcaddy build v2.11.9 \
-      --with github.com/caddy-dns/desec@v1.1.1
+ARG CADDY_VERSION
+ARG CADDY_DNS_DESEC_VERSION
+RUN xcaddy build v${CADDY_VERSION} \
+      --with github.com/caddy-dns/desec@${CADDY_DNS_DESEC_VERSION}
 
-FROM docker.io/library/caddy:2.11.9
+ARG CADDY_RUNTIME_IMAGE
+FROM ${CADDY_RUNTIME_IMAGE}
 
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 

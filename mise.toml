@@ -42,7 +42,7 @@ raw_args = true
 run = "python3 scripts/dev/env_build.py"
 
 [tasks."env:shell"]
-description = "Open a shell in the light dev environment (builder-first, or container)"
+description = "Interactive shell in the light dev environment (builder-first, or container)"
 tags = ["env"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py env:shell"
@@ -67,7 +67,7 @@ raw_args = true
 run = "python3 scripts/dev/dispatch.py lint:python"
 
 [tasks."lint:yaml"]
-description = "yamllint with the repository configuration"
+description = "yamllint with repo config"
 tags = ["lint"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py lint:yaml"
@@ -79,7 +79,7 @@ raw_args = true
 run = "python3 scripts/dev/dispatch.py lint:ansible"
 
 [tasks."lint:tofu"]
-description = "OpenTofu fmt check + validate"
+description = "OpenTofu fmt + validate"
 tags = ["lint"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py lint:tofu"
@@ -91,25 +91,25 @@ raw_args = true
 run = "python3 scripts/dev/dispatch.py lint:markdown"
 
 [tasks.format]
-description = "Format shell + Python sources (frozen paths excluded)"
+description = "Format shell + Python (frozen Atlas paths excluded)"
 tags = ["lint"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py format"
 
 [tasks.test]
-description = "Host-side validation (syntax, unit tests, patches, Go tests, seeds)"
+description = "Host-side validation (syntax, unit tests, patches, Go tests, seed hygiene)"
 tags = ["test"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py test"
 
 [tasks.setup]
-description = "Install Ansible collections inside the execution environment"
+description = "Install Ansible collections in the environment"
 tags = ["env"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py setup"
 
 [tasks."secrets:check"]
-description = "Validate secrets/keys/site.env presence, format and permissions"
+description = "Validate required secrets/keys/site.env (never prints values)"
 tags = ["secrets"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py secrets:check"
@@ -122,19 +122,19 @@ run = "python3 scripts/dev/dispatch.py secrets:admin-cert"
 
 # --- build / dist / e2e (heavy tier: builder VM) --------------------------
 [tasks."build:image"]
-description = "Build the production Wi-Fi IncusOS image (version optional: [--] YYYYMMDDHHMM)"
+description = "Build production Wi-Fi IncusOS image"
 tags = ["build"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py build:image"
 
 [tasks."build:test-image"]
-description = "Build the test IncusOS image (probe + simulated AP; version optional)"
+description = "Build test IncusOS image (probe + simulated AP)"
 tags = ["build"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py build:test-image"
 
 [tasks."build:caddy"]
-description = "Build the pinned deSEC-enabled Caddy native binary"
+description = "Build pinned deSEC-enabled Caddy binary"
 tags = ["build"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py build:caddy"
@@ -146,7 +146,7 @@ raw_args = true
 run = "python3 scripts/dev/dispatch.py build:caddy:clean"
 
 [tasks."dist:site"]
-description = "Build deployment ISO/IMG + SEED_DATA USB image (version optional)"
+description = "Build deployment ISO/IMG + separate SEED_DATA USB image"
 tags = ["build"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py dist:site"
@@ -177,13 +177,13 @@ run = "python3 scripts/dev/dispatch.py test:e2e:tailnet"
 
 # --- operator tier (light container with credentials mounted) -------------
 [tasks.bootstrap]
-description = "Operator bootstrap against atlas (pass --host <tailnet-ip>)"
+description = "Operator bootstrap against atlas (frozen scripts unchanged)"
 tags = ["operator"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py bootstrap"
 
 [tasks.status]
-description = "Show management guest status via deploy SSH"
+description = "Show management guest status (via deploy SSH)"
 tags = ["operator"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py status"
@@ -195,13 +195,13 @@ raw_args = true
 run = "python3 scripts/dev/dispatch.py logs"
 
 [tasks.snapshot]
-description = "Snapshot a candidate commit before applying (pass commit)"
+description = "Snapshot a candidate commit before applying"
 tags = ["operator"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py snapshot"
 
 [tasks.rollback]
-description = "Roll back a recorded change (pass change-id)"
+description = "Roll back a recorded change"
 tags = ["operator"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py rollback"

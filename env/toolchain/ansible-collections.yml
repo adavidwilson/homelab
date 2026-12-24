@@ -1,7 +1,6 @@
 ---
-# Exact collection pins installed into both toolchain profiles. The frozen
-# ansible/requirements.yml declares ranges for live deployment; this file
-# pins the same collections for reproducible environments.
+# Exact collection pins installed into both toolchain profiles and live
+# deployment (ansible/requirements.yml points here).
 collections:
   - name: community.general
     version: 14.1.0

@@ -76,20 +76,17 @@ http_services:
   - name: test
     host: test
     guest: test-app
-    backend_ip: 10.10.0.60
     backend_port: 8080
     deploy_test: true
     health_path: /
   - name: hermes
     host: hermes
     guest: hermes
-    backend_ip: 10.10.0.40
     backend_port: 9120
     deploy_test: false
   - name: grafana
     host: grafana
     guest: monitoring
-    backend_ip: 10.10.0.20
     backend_port: 3000
     deploy_test: true
     health_path: /api/health
@@ -97,8 +94,8 @@ http_services:
 # <host>.<lab_domain> -> Caddy automatically from http_services above.
 dns_records:
   - name: hermes-ssh
-    ip: 10.10.0.40
+    guest: hermes
     comment: Hermes VM SSH (tailnet only)
   - name: hermes-vnc
-    ip: 10.10.0.40
+    guest: hermes
     comment: Hermes VM VNC (tailnet only)

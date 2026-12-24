@@ -12,17 +12,19 @@ import sys
 import time
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+MGMT_FILES = ROOT / "mgmt" / "files"
+if str(MGMT_FILES) not in sys.path:
+    sys.path.insert(0, str(MGMT_FILES))
+import opslib
+
 STATE_DIR = Path("/var/lib/homelab")
-KINDS = ("manual-mgmt", "destructive")
+KINDS = opslib.APPROVAL_KINDS
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def approval_file(kind, commit, state_dir=STATE_DIR):
-    if kind not in KINDS:
-        raise ValueError(f"unknown approval kind: {kind}")
-    if not SHA_RE.match(commit or ""):
-        raise ValueError(f"invalid commit: {commit!r}")
-    return Path(state_dir) / "approvals" / kind / f"{commit}.approved"
+    return opslib.approval_path(state_dir, kind, commit, SHA_RE)
 
 
 def record_approval(kind, commit, state_dir=STATE_DIR):

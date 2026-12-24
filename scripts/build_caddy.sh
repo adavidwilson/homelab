@@ -20,6 +20,10 @@ fi
 
 echo "== building Caddy ${CADDY_VERSION} + caddy-dns/desec ${CADDY_DNS_DESEC_VERSION} binary"
 podman build --format docker \
+  --build-arg "CADDY_BUILDER_IMAGE=$CADDY_BUILDER_IMAGE" \
+  --build-arg "CADDY_VERSION=$CADDY_VERSION" \
+  --build-arg "CADDY_RUNTIME_IMAGE=$CADDY_RUNTIME_IMAGE" \
+  --build-arg "CADDY_DNS_DESEC_VERSION=$CADDY_DNS_DESEC_VERSION" \
   -t "$IMAGE" \
   -f "$ROOT/applications/caddy/Containerfile" \
   "$ROOT/applications/caddy" \

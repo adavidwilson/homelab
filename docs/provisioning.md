@@ -17,7 +17,7 @@ timezone, delegated lab domain, update URL/channel, ACME mode/email and
 commit or print values.
 
 `scripts/make_seed.py` renders `base`, `test-wired`, `test-wifi`, `test-tailnet`
-and `real` seed tars (`seed/templates/` documents fields). `real` refuses
+and `real` seed tars (`scripts/make_seed.py` defines fields; `seed/templates/install-degraded.yaml` shows the degraded variant). `real` refuses
 placeholder credentials unless `--allow-placeholder`; it uses `secrets/`,
 `keys/admin-client.crt`, `keys/update-ca.crt` and `site.env`.
 

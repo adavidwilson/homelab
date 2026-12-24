@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from common import (
+    NESTED_PROBE_SHELL,
     detect_package_manager,
     install_command,
     kvm_access_fix,
@@ -17,6 +18,7 @@ from common import (
     packages_for,
     run,
     toolchain_hash,
+    truth,
 )
 from host import Host, HostError
 
@@ -60,13 +62,10 @@ if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then printf 'kvm_rw=yes\n'; else printf '
 if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx kvm; then printf 'kvm_group=yes\n'; else printf 'kvm_group=no\n'; fi
 flags="$(grep -m1 -oE 'vmx|svm' /proc/cpuinfo 2>/dev/null || true)"
 printf 'cpu_virt=%s\n' "${flags:-none}"
-nested=""
-for f in /sys/module/kvm_intel/parameters/nested /sys/module/kvm_amd/parameters/nested; do
-  if [ -r "$f" ]; then nested="$(cat "$f" 2>/dev/null || true)"; break; fi
-done
-printf 'nested=%s\n' "${nested:-missing}"
+@@NESTED_PROBE@@
 printf 'qemu_version=%s\n' "$(qemu-system-x86_64 --version 2>/dev/null | head -n1 || true)"
 """
+HOST_PROBE_SCRIPT = HOST_PROBE_SCRIPT.replace("@@NESTED_PROBE@@", NESTED_PROBE_SHELL)
 
 
 def parse_kv(text: str) -> dict[str, str]:
@@ -76,10 +75,6 @@ def parse_kv(text: str) -> dict[str, str]:
             key, value = line.split("=", 1)
             facts[key.strip()] = value.strip()
     return facts
-
-
-def _truth(value: str | None) -> bool:
-    return (value or "").lower() in ("yes", "true", "1", "y")
 
 
 def probe_local_client() -> ProbeReport:
@@ -201,14 +196,14 @@ def probe_builder_host(
 
     pm = (
         "apt"
-        if _truth(facts.get("apt-get"))
+        if truth(facts.get("apt-get"))
         else (
             "pacman"
-            if _truth(facts.get("pacman"))
+            if truth(facts.get("pacman"))
             else (
                 "dnf"
-                if _truth(facts.get("dnf"))
-                else ("zypper" if _truth(facts.get("zypper")) else None)
+                if truth(facts.get("dnf"))
+                else ("zypper" if truth(facts.get("zypper")) else None)
             )
         )
     )
@@ -229,7 +224,7 @@ def probe_builder_host(
         )
     )
 
-    qemu_ok = _truth(facts.get("qemu-system-x86_64"))
+    qemu_ok = truth(facts.get("qemu-system-x86_64"))
     report.checks.append(
         Check(
             "qemu-system-x86_64",
@@ -238,7 +233,7 @@ def probe_builder_host(
             "" if qemu_ok else install_command(pm, pkgs["qemu"]),
         )
     )
-    qemu_img_ok = _truth(facts.get("qemu-img"))
+    qemu_img_ok = truth(facts.get("qemu-img"))
     report.checks.append(
         Check(
             "qemu-img",
@@ -248,9 +243,9 @@ def probe_builder_host(
         )
     )
 
-    kvm_exists = _truth(facts.get("kvm_exists"))
-    kvm_rw = _truth(facts.get("kvm_rw"))
-    kvm_group = _truth(facts.get("kvm_group"))
+    kvm_exists = truth(facts.get("kvm_exists"))
+    kvm_rw = truth(facts.get("kvm_rw"))
+    kvm_group = truth(facts.get("kvm_group"))
     kvm_detail = (
         "read/write"
         if kvm_rw
@@ -336,19 +331,19 @@ def probe_builder_host(
         )
     )
 
-    fetch_ok = _truth(facts.get("curl")) or _truth(facts.get("wget"))
+    fetch_ok = truth(facts.get("curl")) or truth(facts.get("wget"))
     report.checks.append(
         Check(
             "curl or wget (cloud image download)",
             fetch_ok,
             "curl"
-            if _truth(facts.get("curl"))
-            else ("wget" if _truth(facts.get("wget")) else "missing"),
+            if truth(facts.get("curl"))
+            else ("wget" if truth(facts.get("wget")) else "missing"),
             "" if fetch_ok else install_command(pm, ["curl"]),
         )
     )
     for tool_name in ("tar", "sha512sum", "bash"):
-        ok = _truth(facts.get(tool_name))
+        ok = truth(facts.get(tool_name))
         report.checks.append(
             Check(
                 tool_name,
@@ -362,9 +357,9 @@ def probe_builder_host(
     report.checks.append(
         Check(
             "ss (port selection; optional)",
-            _truth(facts.get("ss")),
+            truth(facts.get("ss")),
             "present"
-            if _truth(facts.get("ss"))
+            if truth(facts.get("ss"))
             else "missing (falls back to port 2222)",
             optional=True,
         )
@@ -492,12 +487,13 @@ def probe_builder_vm(state: dict | None) -> ProbeReport:
 
 
 def guest_run(state: dict, command: str) -> str:
-    from builder import guest_ssh_argv
+    from builder import BuilderError
+    from builder import guest_run as builder_guest_run
 
-    proc = run(guest_ssh_argv(state, ["bash", "-lc", command]), timeout=60)
-    if proc.returncode != 0:
-        err = (proc.stderr or b"").decode(errors="replace").strip()
-        raise HostError(f"guest command failed (rc={proc.returncode}): {err}")
+    try:
+        proc = builder_guest_run(state, command, timeout=60)
+    except BuilderError as exc:
+        raise HostError(str(exc)) from exc
     return (proc.stdout or b"").decode(errors="replace")
 
 

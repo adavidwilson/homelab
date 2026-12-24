@@ -16,7 +16,6 @@ stored here.
 """
 
 import argparse
-import hashlib
 import json
 import os
 import struct
@@ -25,7 +24,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "mgmt" / "files"))
 import gpt
+import opslib
 
 HEADER_OFFSET = 16 * 1024 * 1024
 BLOB_START = 64 * 1024 * 1024
@@ -33,11 +34,7 @@ ALIGN = 4096
 
 
 def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return opslib.sha256_file(path)
 
 
 def align_up(value, align=ALIGN):

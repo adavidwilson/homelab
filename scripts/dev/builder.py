@@ -614,7 +614,7 @@ def _wait_for_ssh(state: dict, timeout: float) -> None:
 
 
 def _upload_toolchain(state: dict) -> None:
-    argv = ["tar", "-C", str(ROOT), "-cf", "-", "env/toolchain"]
+    argv = ["tar", "-C", str(ROOT), "-cf", "-", "env/toolchain", "versions.lock"]
     tar_proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert tar_proc.stdout is not None
     ssh_argv = guest_ssh_argv(

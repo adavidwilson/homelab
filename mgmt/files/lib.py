@@ -10,6 +10,11 @@ import tempfile
 import time
 from pathlib import Path
 
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+import opslib
+
 REPO = Path("/srv/homelab")
 BARE = Path("/srv/git/homelab.git")
 DEPLOY_USER = "deploy"
@@ -25,22 +30,9 @@ PROTECTED = {"mgmt", "hermes"}
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 GUEST_ADDR_RE = re.compile(r'^incus_instance\.guest\["([^"]+)"\]$')
 
-KNOWN_NO_ANSIBLE_FILES = {
-    ".gitattributes",
-    ".gitignore",
-    ".markdownlint.json",
-    ".yamllint",
-    "LICENSE",
-    "NOTICE",
-    "Makefile",
-    "README.md",
-    "site.env.example",
-    "upstream.lock",
-}
-SHARED_ANSIBLE_FILES = {
-    "ansible/ansible.cfg",
-    "ansible/requirements.yml",
-}
+KNOWN_NO_ANSIBLE_FILES = opslib.KNOWN_NO_ANSIBLE_FILES
+SHARED_ANSIBLE_FILES = opslib.SHARED_ANSIBLE_FILES
+TIMERS = opslib.TIMERS
 
 
 def log(msg):
@@ -123,20 +115,19 @@ def git_out(args, cwd=REPO):
     return git(args, cwd=cwd).stdout.strip()
 
 
-def sha256_file(path):
-    import hashlib
+def systemctl(*args, runner=None):
+    return (runner or run)(["systemctl"] + list(args), check=False)
 
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+
+clear_file = opslib.clear_file
+
+
+def sha256_file(path):
+    return opslib.sha256_file(path)
 
 
 def sha256_bytes(data):
-    import hashlib
-
-    return hashlib.sha256(data).hexdigest()
+    return opslib.sha256_bytes(data)
 
 
 def atomic_write_text(path, text, mode=0o600):
@@ -153,17 +144,11 @@ def atomic_write_json(path, data, mode=0o600):
 
 
 def read_applied_commit():
-    try:
-        value = APPLIED.read_text().strip()
-    except OSError:
-        return None
-    return value if SHA_RE.match(value) else None
+    return opslib.read_sha_file(APPLIED, SHA_RE)
 
 
 def write_applied_commit(commit):
-    if not SHA_RE.match(commit or ""):
-        raise RuntimeError(f"invalid commit: {commit!r}")
-    atomic_write_text(APPLIED, commit + "\n", mode=0o644)
+    opslib.write_sha_file(APPLIED, commit, SHA_RE, "invalid commit")
 
 
 def load_config_at(commit):
@@ -182,392 +167,60 @@ def deployed_guests(cfg):
 
 
 def _render_commit_outputs(commit):
+    return opslib.render_commit_outputs(commit, REPO)
+
+
+def _load_yaml_text(text):
     import yaml
 
-    tmp = Path(tempfile.mkdtemp(prefix="scope-render-"))
-    try:
-        archive = run_bytes(
-            [
-                "git",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-C",
-                str(REPO),
-                "archive",
-                commit,
-            ]
-        )
-        run_bytes(["tar", "-x", "-C", str(tmp)], input_bytes=archive)
-        site_env = REPO / "site.env"
-        if not site_env.exists():
-            raise RuntimeError("mgmt site.env is missing")
-        shutil.copy2(site_env, tmp / "site.env")
-        run(
-            [
-                "/usr/bin/python3",
-                str(tmp / "scripts" / "render_config.py"),
-                "--homelab",
-                str(tmp / "config" / "homelab.yaml"),
-                "--site-env",
-                str(tmp / "site.env"),
-                "--out",
-                str(tmp / "out"),
-            ],
-            timeout=120,
-        )
-        gv = (
-            yaml.safe_load(
-                (tmp / "out" / "inventory" / "group_vars" / "all.yml").read_text()
-            )
-            or {}
-        )
-        inv = (
-            yaml.safe_load((tmp / "out" / "inventory" / "hosts.yml").read_text()) or {}
-        )
-        return gv, inv
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-def _add_existing_target(result, base_guests, head_guests, name):
-    if (
-        name in head_guests
-        and (head_guests.get(name) or {}).get("role") != "management"
-    ):
-        result["targets"].add(name)
-        if name in base_guests:
-            result["modified"].add(name)
-
-
-def _semantic_render_scope(base, head, result, base_cfg, head_cfg):
-    try:
-        gb, ib = _render_commit_outputs(base)
-        gh, ih = _render_commit_outputs(head)
-    except Exception as exc:  # noqa: BLE001
-        result["shared_all"] = True
-        result["notes"].append(f"render_config change could not be compared: {exc}")
-        return
-    base_guests = (base_cfg or {}).get("guests") or {}
-    head_guests = (head_cfg or {}).get("guests") or {}
-    per_guest_keys = {
-        "guest_firewall",
-        "guest_ips",
-        "guest_roles",
-        "http_services",
-        "dns_records",
-    }
-    for key in set(gb) & set(gh):
-        if key in per_guest_keys:
-            continue
-        if gb.get(key) != gh.get(key):
-            result["shared_all"] = True
-            result["notes"].append(f"rendered global config changed: {key}")
-            return
-    for key in set(gb) - set(gh):
-        if key in per_guest_keys:
-            continue
-        # Ignore a retired key only when nothing in the candidate tree still
-        # references it; otherwise existing guests may be affected.
-        ref = git(
-            ["grep", "-q", "-F", key, head, "--", "ansible/roles", "ansible/playbooks"],
-            check=False,
-        )
-        if ref.returncode != 0:
-            continue
-        result["shared_all"] = True
-        result["notes"].append(f"rendered global config key removed: {key}")
-        return
-    fb = gb.get("guest_firewall") or {}
-    fh = gh.get("guest_firewall") or {}
-    for name in set(fb) | set(fh):
-        if fb.get(name) != fh.get(name):
-            _add_existing_target(result, base_guests, head_guests, name)
-    for key in ("guest_ips", "guest_roles"):
-        b = gb.get(key) or {}
-        h = gh.get(key) or {}
-        for name in set(b) | set(h):
-            if b.get(name) != h.get(name):
-                _add_existing_target(result, base_guests, head_guests, name)
-    if gb.get("http_services") != gh.get("http_services"):
-        for name, guest in head_guests.items():
-            if (guest or {}).get("role") == "caddy":
-                _add_existing_target(result, base_guests, head_guests, name)
-    if gb.get("dns_records") != gh.get("dns_records"):
-        for name, guest in head_guests.items():
-            if (guest or {}).get("role") == "dns":
-                _add_existing_target(result, base_guests, head_guests, name)
-    bh = (ib.get("all") or {}).get("hosts") or {}
-    hh = (ih.get("all") or {}).get("hosts") or {}
-    for name in set(bh) | set(hh):
-        if bh.get(name) != hh.get(name):
-            _add_existing_target(result, base_guests, head_guests, name)
-    bg = (ib.get("all") or {}).get("children") or {}
-    hg = (ih.get("all") or {}).get("children") or {}
-    for group in set(bg) | set(hg):
-        if bg.get(group) != hg.get(group):
-            if group.startswith("role_"):
-                role = group[len("role_") :]
-                if role == "management":
-                    result["manual_mgmt"] = True
-                else:
-                    for name, guest in head_guests.items():
-                        if (guest or {}).get("role") == role:
-                            _add_existing_target(result, base_guests, head_guests, name)
-            else:
-                result["shared_all"] = True
-                result["notes"].append(f"rendered inventory group changed: {group}")
-                return
-
-
-def _site_play_key(play):
-    return (str(play.get("name") or ""), str(play.get("hosts") or ""))
-
-
-def _semantic_site_scope(base, head, result, base_cfg, head_cfg):
-    import yaml
-
-    try:
-        base_doc = (
-            yaml.safe_load(git(["show", f"{base}:ansible/playbooks/site.yml"]).stdout)
-            or []
-        )
-        head_doc = (
-            yaml.safe_load(git(["show", f"{head}:ansible/playbooks/site.yml"]).stdout)
-            or []
-        )
-    except Exception as exc:  # noqa: BLE001
-        result["shared_all"] = True
-        result["notes"].append(f"site.yml could not be compared: {exc}")
-        return
-    bmap = {
-        _site_play_key(p): json.dumps(p, sort_keys=True)
-        for p in base_doc
-        if isinstance(p, dict)
-    }
-    hmap = {
-        _site_play_key(p): json.dumps(p, sort_keys=True)
-        for p in head_doc
-        if isinstance(p, dict)
-    }
-    if bmap == hmap:
-        return
-    base_guests = (base_cfg or {}).get("guests") or {}
-    head_guests = (head_cfg or {}).get("guests") or {}
-    for key in set(bmap) | set(hmap):
-        if bmap.get(key) == hmap.get(key):
-            continue
-        p = next(
-            (
-                p
-                for p in (head_doc if key in hmap else base_doc)
-                if isinstance(p, dict) and _site_play_key(p) == key
-            ),
-            None,
-        )
-        if not p:
-            result["shared_all"] = True
-            continue
-        hosts = str(p.get("hosts") or "")
-        if hosts == "all:!role_management":
-            result["shared_all"] = True
-            result["notes"].append("site.yml generic service play changed")
-        elif (
-            hosts.startswith("role_")
-            and "/" not in hosts
-            and "," not in hosts
-            and ":" not in hosts
-        ):
-            role = hosts[len("role_") :]
-            if role == "management":
-                result["manual_mgmt"] = True
-            elif key in hmap:
-                for name, guest in head_guests.items():
-                    if (guest or {}).get("role") == role:
-                        _add_existing_target(result, base_guests, head_guests, name)
-            else:
-                result["shared_all"] = True
-                result["notes"].append(f"site.yml play removed: {key}")
-        else:
-            result["shared_all"] = True
-            result["notes"].append(f"site.yml play with complex hosts changed: {hosts}")
-
-
-def _parse_versions_text(text):
-    versions = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        versions[key.strip().lower()] = value.strip().strip('"').strip("'")
-    return versions
-
-
-def _versions_roles(head, keys):
-    roles = set()
-    for key in sorted(keys):
-        proc = git(["grep", "-l", "-F", key, head, "--", "ansible/roles"], check=False)
-        if proc.returncode not in (0, 1):
-            raise RuntimeError(f"git grep failed for versions key {key}: {proc.stderr}")
-        for line in proc.stdout.splitlines():
-            path = line.split(":", 1)[1] if ":" in line else line
-            parts = path.split("/")
-            if len(parts) >= 3 and parts[0] == "ansible" and parts[1] == "roles":
-                roles.add(parts[2])
-    return roles
+    return yaml.safe_load(text) or {}
 
 
 def analyze_change(base, head):
     """Return catalog/role effects for base..head without executing anything."""
-    result = {
-        "files": [],
-        "shared_all": False,
-        "targets": set(),
-        "created": set(),
-        "modified": set(),
-        "removed": set(),
-        "manual_mgmt": False,
-        "notes": [],
+    scope = opslib.compute_scope(
+        base,
+        head,
+        diff_files=lambda b, h: [
+            line.strip()
+            for line in git(["diff", "--name-only", b, h]).stdout.splitlines()
+            if line.strip()
+        ],
+        config_at=load_config_at,
+        render_outputs=_render_commit_outputs,
+        show_file=lambda commit, path: git(["show", f"{commit}:{path}"]).stdout,
+        grep_key=lambda commit, key: (
+            git(
+                [
+                    "grep",
+                    "-q",
+                    "-F",
+                    key,
+                    commit,
+                    "--",
+                    "ansible/roles",
+                    "ansible/playbooks",
+                ],
+                check=False,
+            ).returncode
+            == 0
+        ),
+        grep_files=lambda commit, key: git(
+            ["grep", "-l", "-F", key, commit, "--", "ansible/roles"], check=False
+        ),
+        load_yaml=_load_yaml_text,
+        unknown_targets_none=False,
+    )
+    return {
+        "files": scope["files"],
+        "shared_all": scope["shared_all"],
+        "targets": scope["targets"],
+        "created": scope["created_from_catalog"],
+        "modified": scope["modified_from_catalog"],
+        "removed": scope["removed_from_catalog"],
+        "manual_mgmt": scope["manual_mgmt"],
+        "notes": scope["notes"],
     }
-    files = [
-        line.strip()
-        for line in git(["diff", "--name-only", base, head]).stdout.splitlines()
-        if line.strip()
-    ]
-    result["files"] = files
-    roles = set()
-    catalog_changed = False
-    render_changed = False
-    site_changed = False
-    versions_changed = False
-    for f in files:
-        if f.startswith("ansible/roles/"):
-            parts = f.split("/")
-            if len(parts) >= 3:
-                role = parts[2]
-                if role == "management":
-                    result["manual_mgmt"] = True
-                elif role == "base":
-                    result["shared_all"] = True
-                else:
-                    roles.add(role)
-        elif f in SHARED_ANSIBLE_FILES:
-            result["shared_all"] = True
-        elif f == "ansible/playbooks/site.yml":
-            site_changed = True
-        elif f.startswith("ansible/playbooks/"):
-            continue
-        elif f == "scripts/render_config.py":
-            render_changed = True
-        elif f == "versions.lock":
-            versions_changed = True
-        elif f == "config/homelab.yaml":
-            catalog_changed = True
-        elif (
-            f.startswith(
-                (
-                    "tofu/",
-                    "scripts/",
-                    "docs/",
-                    "seed/",
-                    "test/",
-                    "tests/",
-                    "patches/",
-                    "applications/",
-                    "LICENSES/",
-                )
-            )
-            or f in KNOWN_NO_ANSIBLE_FILES
-        ):
-            continue
-        else:
-            result["shared_all"] = True
-
-    if versions_changed:
-        try:
-            vb = _parse_versions_text(git(["show", f"{base}:versions.lock"]).stdout)
-            vh = _parse_versions_text(git(["show", f"{head}:versions.lock"]).stdout)
-            changed_keys = {
-                key for key in set(vb) | set(vh) if vb.get(key) != vh.get(key)
-            }
-            version_roles = _versions_roles(head, changed_keys)
-        except Exception as exc:  # noqa: BLE001
-            result["shared_all"] = True
-            result["notes"].append(f"versions.lock could not be compared: {exc}")
-            version_roles = set()
-        for role in version_roles:
-            if role == "management":
-                result["manual_mgmt"] = True
-            elif role == "base":
-                result["shared_all"] = True
-            else:
-                roles.add(role)
-
-    base_cfg = head_cfg = None
-    if (
-        catalog_changed
-        or roles
-        or result["shared_all"]
-        or render_changed
-        or site_changed
-    ):
-        try:
-            base_cfg = load_config_at(base)
-            head_cfg = load_config_at(head)
-        except Exception as exc:  # noqa: BLE001
-            result["shared_all"] = True
-            result["notes"].append(f"cannot parse config catalog: {exc}")
-            return result
-
-    if head_cfg is not None:
-        base_guests = (base_cfg or {}).get("guests") or {}
-        head_guests = head_cfg.get("guests") or {}
-        for name, guest in head_guests.items():
-            if name not in base_guests:
-                result["created"].add(name)
-            elif guest != base_guests[name]:
-                result["modified"].add(name)
-        for name in base_guests:
-            if name not in head_guests:
-                result["removed"].add(name)
-        if catalog_changed:
-            for name in result["created"] | result["modified"]:
-                if (head_guests.get(name) or {}).get("role") != "management":
-                    result["targets"].add(name)
-            if (base_cfg or {}).get("http_services") != head_cfg.get("http_services"):
-                for name, guest in head_guests.items():
-                    if (guest or {}).get("role") == "caddy":
-                        result["targets"].add(name)
-            if (base_cfg or {}).get("dns_records") != head_cfg.get("dns_records"):
-                for name, guest in head_guests.items():
-                    if (guest or {}).get("role") == "dns":
-                        result["targets"].add(name)
-            for key in set((base_cfg or {}).keys()) | set(head_cfg.keys()):
-                if key in ("guests", "http_services", "dns_records", "lab_domain"):
-                    continue
-                if (base_cfg or {}).get(key) != head_cfg.get(key):
-                    result["shared_all"] = True
-                    result["notes"].append(f"unknown catalog key changed: {key}")
-            if (base_cfg or {}).get("lab_domain") != head_cfg.get("lab_domain"):
-                result["shared_all"] = True
-        role_to_guests = {}
-        for name, guest in head_guests.items():
-            role = (guest or {}).get("role")
-            if role and role != "management":
-                role_to_guests.setdefault(role, set()).add(name)
-        for role in roles:
-            result["targets"] |= role_to_guests.get(role, set())
-        if result["shared_all"]:
-            result["targets"] = {
-                name
-                for name, guest in head_guests.items()
-                if (guest or {}).get("role") != "management"
-            }
-    if render_changed:
-        _semantic_render_scope(base, head, result, base_cfg, head_cfg)
-    if site_changed:
-        _semantic_site_scope(base, head, result, base_cfg, head_cfg)
-    return result
 
 
 def state_guest_names(state_path):

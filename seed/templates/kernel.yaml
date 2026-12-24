@@ -1,6 +1,0 @@
----
-# Serial console for test VMs (omit on real hardware).
-version: "1"
-console:
-  - device: /dev/ttyS0
-    baud_rate: 115200

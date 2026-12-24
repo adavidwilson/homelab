@@ -3,7 +3,22 @@
 from __future__ import annotations
 
 import shlex
+import tomllib
 from dataclasses import dataclass
+from pathlib import Path
+
+
+def _mise_tasks() -> dict:
+    data = tomllib.loads(
+        (Path(__file__).resolve().parents[2] / "mise.toml").read_text()
+    )
+    return data.get("tasks") or {}
+
+
+MISE_TASKS = _mise_tasks()
+MISE_DESCRIPTIONS = {
+    name: str((cfg or {}).get("description", "")) for name, cfg in MISE_TASKS.items()
+}
 
 
 @dataclass(frozen=True)
@@ -54,69 +69,69 @@ TASKS: dict[str, TaskDef] = {
     "lint": TaskDef(
         "light",
         LINT_ALL,
-        "Run all linters (shell, Python, YAML, Ansible, OpenTofu, Markdown)",
+        MISE_DESCRIPTIONS["lint"],
     ),
     "lint:shell": TaskDef(
         "light",
         LINT_SHELL,
-        "shellcheck + shfmt check",
+        MISE_DESCRIPTIONS["lint:shell"],
     ),
     "lint:python": TaskDef(
         "light",
         LINT_PYTHON,
-        "ruff check + format check",
+        MISE_DESCRIPTIONS["lint:python"],
     ),
     "lint:yaml": TaskDef(
         "light",
         LINT_YAML,
-        "yamllint with repo config",
+        MISE_DESCRIPTIONS["lint:yaml"],
     ),
     "lint:ansible": TaskDef(
         "light",
         LINT_ANSIBLE,
-        "ansible-lint",
+        MISE_DESCRIPTIONS["lint:ansible"],
     ),
     "lint:tofu": TaskDef(
         "light",
         LINT_TOFU,
-        "OpenTofu fmt + validate",
+        MISE_DESCRIPTIONS["lint:tofu"],
     ),
     "lint:markdown": TaskDef(
         "light",
         LINT_MARKDOWN,
-        "markdownlint-cli2",
+        MISE_DESCRIPTIONS["lint:markdown"],
     ),
     "format": TaskDef(
         "light",
         FORMAT,
-        "Format shell + Python (frozen Atlas paths excluded)",
+        MISE_DESCRIPTIONS["format"],
     ),
     "test": TaskDef(
         "light",
         "bash scripts/validate_project.sh",
-        "Host-side validation (syntax, unit tests, patches, Go tests, seed hygiene)",
+        MISE_DESCRIPTIONS["test"],
     ),
     "setup": TaskDef(
         "light",
         "ansible-galaxy collection install -r ansible/requirements.yml",
-        "Install Ansible collections in the environment",
+        MISE_DESCRIPTIONS["setup"],
     ),
     "secrets:check": TaskDef(
         "light",
         "python3 scripts/dev/secrets_check.py",
-        "Validate required secrets/keys/site.env (never prints values)",
+        MISE_DESCRIPTIONS["secrets:check"],
         options=("--json  emit JSON results",),
         examples=("bin/mise run secrets:check",),
     ),
     "secrets:admin-cert": TaskDef(
         "light",
         "bash scripts/gen_admin_cert.sh",
-        "Generate the operator admin client certificate pair in keys/",
+        MISE_DESCRIPTIONS["secrets:admin-cert"],
     ),
     "env:shell": TaskDef(
         "light",
         "bash",
-        "Interactive shell in the light dev environment (builder-first, or container)",
+        MISE_DESCRIPTIONS["env:shell"],
         interactive=True,
         examples=("bin/mise run env:shell",),
     ),
@@ -124,7 +139,7 @@ TASKS: dict[str, TaskDef] = {
     "build:image": TaskDef(
         "heavy",
         "bash scripts/build.sh",
-        "Build production Wi-Fi IncusOS image",
+        MISE_DESCRIPTIONS["build:image"],
         usage="[--] [VERSION] [SCRIPT_FLAGS...]",
         options=(
             "VERSION                  optional YYYYMMDDHHMM (default: UTC now)",
@@ -140,7 +155,7 @@ TASKS: dict[str, TaskDef] = {
     "build:test-image": TaskDef(
         "heavy",
         "bash scripts/build.sh --test",
-        "Build test IncusOS image (probe + simulated AP)",
+        MISE_DESCRIPTIONS["build:test-image"],
         usage="[--] [VERSION] [SCRIPT_FLAGS...]",
         options=(
             "VERSION                  optional YYYYMMDDHHMM (default: UTC now)",
@@ -153,20 +168,20 @@ TASKS: dict[str, TaskDef] = {
     "build:caddy": TaskDef(
         "heavy",
         "bash scripts/build_caddy.sh",
-        "Build pinned deSEC-enabled Caddy binary",
+        MISE_DESCRIPTIONS["build:caddy"],
         examples=("bin/mise run build:caddy",),
     ),
     "build:caddy:clean": TaskDef(
         "heavy",
         "bash -c 'set -a; . versions.lock; podman rmi -f "
         '"localhost/homelab-caddy-builder:${CADDY_VERSION}" || true\'',
-        "Remove the local Caddy builder image inside the environment",
+        MISE_DESCRIPTIONS["build:caddy:clean"],
         examples=("bin/mise run build:caddy:clean",),
     ),
     "dist:site": TaskDef(
         "heavy",
         "python3 scripts/make_site.py --mode real --out-prefix out/deploy/atlas --separate-seed",
-        "Build deployment ISO/IMG + separate SEED_DATA USB image",
+        MISE_DESCRIPTIONS["dist:site"],
         usage="[--] [VERSION] [--mode base|test-wired|test-wifi|real] [--single-usb] [FLAGS...]",
         options=(
             "VERSION                  optional YYYYMMDDHHMM (default: latest production image)",
@@ -184,7 +199,7 @@ TASKS: dict[str, TaskDef] = {
     "publish:update": TaskDef(
         "heavy",
         "python3 scripts/publish_update.py",
-        "Publish a signed OS/app update into out/update-mirror/",
+        MISE_DESCRIPTIONS["publish:update"],
         usage="--version VERSION [OPTIONS]",
         options=(
             "--version VERSION        update version to publish (required)",
@@ -201,12 +216,12 @@ TASKS: dict[str, TaskDef] = {
     "test:e2e": TaskDef(
         "heavy",
         "bash scripts/validate_project.sh --e2e",
-        "QEMU install/Wi-Fi E2E (requires a built test image)",
+        MISE_DESCRIPTIONS["test:e2e"],
     ),
     "test:e2e:bootstrap": TaskDef(
         "heavy",
         "python3 scripts/test_bootstrap_e2e.py",
-        "QEMU operator-bootstrap + A/B update/rollback E2E (pass script args)",
+        MISE_DESCRIPTIONS["test:e2e:bootstrap"],
         usage="[SCRIPT_ARGS...]",
         options=("--image PATH             test image (required by script)",),
         examples=(
@@ -216,7 +231,7 @@ TASKS: dict[str, TaskDef] = {
     "test:e2e:tailnet": TaskDef(
         "heavy",
         "python3 scripts/test_real_tailnet_e2e.py",
-        "QEMU real-tailnet join E2E (pass script args)",
+        MISE_DESCRIPTIONS["test:e2e:tailnet"],
         usage="--image PATH [SCRIPT_FLAGS...]",
         options=(
             "--image PATH             test image (required)",
@@ -233,7 +248,7 @@ TASKS: dict[str, TaskDef] = {
     "bootstrap": TaskDef(
         "operator",
         "bash scripts/bootstrap.sh",
-        "Operator bootstrap against atlas (frozen scripts unchanged)",
+        MISE_DESCRIPTIONS["bootstrap"],
         usage="--host HOST [OPTIONS]",
         options=(
             "--host HOST              reachable host Incus API address (required)",
@@ -247,26 +262,26 @@ TASKS: dict[str, TaskDef] = {
     "status": TaskDef(
         "operator",
         "ssh mgmt sudo /usr/local/sbin/homelab-status",
-        "Show management guest status (via deploy SSH)",
+        MISE_DESCRIPTIONS["status"],
     ),
     "logs": TaskDef(
         "operator",
         "ssh mgmt sudo /usr/local/sbin/homelab-logs",
-        "Show management logs (optional line count)",
+        MISE_DESCRIPTIONS["logs"],
         usage="[LINES]",
         examples=("bin/mise run logs -- 200",),
     ),
     "snapshot": TaskDef(
         "operator",
         "ssh mgmt sudo /usr/local/sbin/homelab-snapshot",
-        "Snapshot a candidate commit before applying",
+        MISE_DESCRIPTIONS["snapshot"],
         usage="COMMIT",
         examples=("bin/mise run snapshot -- <commit>",),
     ),
     "rollback": TaskDef(
         "operator",
         "ssh mgmt sudo /usr/local/sbin/homelab-rollback",
-        "Roll back a recorded change",
+        MISE_DESCRIPTIONS["rollback"],
         usage="CHANGE_ID",
         examples=("bin/mise run rollback -- <change-id>",),
     ),
@@ -340,7 +355,8 @@ def task_overview() -> str:
             lines.append(f"    {name:<22} {TASKS[name].description}")
     lines += [
         "",
-        "Other tasks defined in mise.toml: doctor, env:build, builder:*",
+        "Other tasks defined in mise.toml: "
+        + ", ".join(sorted(name for name in MISE_TASKS if name not in TASKS)),
         "See also: ./bin/mise tasks",
     ]
     return "\n".join(lines)

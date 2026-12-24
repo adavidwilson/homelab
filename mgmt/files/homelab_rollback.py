@@ -22,9 +22,11 @@ from lib import (
     SHA_RE,
     STATE,
     STATUS,
+    TIMERS,
     atomic_write_json,
     caddy_certs_from_tar,
     caddy_tar_bytes,
+    clear_file,
     git,
     git_out,
     guest_caddy_tree_hash,
@@ -51,7 +53,7 @@ def systemctl(*args):
 
 
 def ensure_timers_paused():
-    for t in ("homelab-reconcile.timer", "homelab-github-sync.timer"):
+    for t in TIMERS:
         if systemctl("cat", t).returncode == 0:
             systemctl("stop", t)
             systemctl("disable", t)
@@ -59,10 +61,7 @@ def ensure_timers_paused():
 
 def clear_dirty_marker():
     """Clear the reconcile dirty marker only after a fully successful rollback."""
-    try:
-        (STATE / "reconcile-dirty").unlink()
-    except FileNotFoundError:
-        pass
+    clear_file(STATE / "reconcile-dirty")
 
 
 def snapshot_exists(guest, snap):

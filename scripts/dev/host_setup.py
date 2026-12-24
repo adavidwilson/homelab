@@ -22,7 +22,13 @@ import sys
 from pathlib import Path
 
 from capabilities import Check, ProbeReport, parse_kv, print_report
-from common import eprint, state_base_dir
+from common import (
+    NESTED_PROBE_SHELL,
+    NESTED_READ_SHELL,
+    eprint,
+    state_base_dir,
+    truth,
+)
 
 DEFAULT_USER = "homelab-builder"
 DEFAULT_PORTS = (2322, 2323, 2324, 2325)
@@ -245,11 +251,7 @@ for b in bash ssh tar sha512sum sha256sum curl wget qemu-system-x86_64 qemu-img 
 done
 flags="$(grep -m1 -oE 'vmx|svm' /proc/cpuinfo 2>/dev/null || true)"
 printf 'cpu_virt=%s\\n' "${{flags:-none}}"
-nested=""
-for f in /sys/module/kvm_intel/parameters/nested /sys/module/kvm_amd/parameters/nested; do
-  if [ -r "$f" ]; then nested="$(cat "$f" 2>/dev/null || true)"; break; fi
-done
-printf 'nested=%s\\n' "${{nested:-missing}}"
+{NESTED_PROBE_SHELL}
 if [ -r /etc/ssh/sshd_config ]; then printf 'sshd_config_readable=yes\\n'; else printf 'sshd_config_readable=no\\n'; fi
 if grep -Eq "^[[:space:]]*Match[[:space:]]+User[[:space:]]+${{USER_NAME}}([[:space:]]|$)" /etc/ssh/sshd_config 2>/dev/null; then
   printf 'sshd_match=yes\\n'
@@ -278,10 +280,6 @@ else
   printf 'sudo_nopasswd=no\\n'
 fi
 """
-
-
-def _truth(value: object) -> bool:
-    return str(value or "").lower() in ("yes", "true", "1", "y")
 
 
 def evaluate_audit(
@@ -325,7 +323,7 @@ def evaluate_audit(
         )
     )
 
-    sudo_nopasswd = _truth(facts.get("sudo_nopasswd"))
+    sudo_nopasswd = truth(facts.get("sudo_nopasswd"))
     report.checks.append(
         Check(
             "no passwordless sudo",
@@ -335,8 +333,8 @@ def evaluate_audit(
         )
     )
 
-    kvm_exists = _truth(facts.get("kvm_exists"))
-    kvm_rw = _truth(facts.get("kvm_rw"))
+    kvm_exists = truth(facts.get("kvm_exists"))
+    kvm_rw = truth(facts.get("kvm_rw"))
     report.checks.append(
         Check(
             "KVM /dev/kvm writable",
@@ -350,7 +348,7 @@ def evaluate_audit(
         )
     )
 
-    qemu_ok = _truth(facts.get("qemu-system-x86_64")) and _truth(facts.get("qemu-img"))
+    qemu_ok = truth(facts.get("qemu-system-x86_64")) and truth(facts.get("qemu-img"))
     report.checks.append(
         Check(
             "qemu-system-x86_64 + qemu-img",
@@ -361,7 +359,7 @@ def evaluate_audit(
     )
 
     nested = str(facts.get("nested", "missing"))
-    nested_ok = _truth(nested)
+    nested_ok = truth(nested)
     report.checks.append(
         Check(
             "nested virtualization",
@@ -373,8 +371,8 @@ def evaluate_audit(
         )
     )
 
-    sshd_match = _truth(facts.get("sshd_match"))
-    sshd_restricted = _truth(facts.get("sshd_restricted"))
+    sshd_match = truth(facts.get("sshd_match"))
+    sshd_restricted = truth(facts.get("sshd_restricted"))
     report.checks.append(
         Check(
             "sshd Match restrictions",
@@ -513,10 +511,7 @@ if ! sshd -t; then
 fi
 rm -f "$backup" "$tmp"
 
-nested=""
-for f in /sys/module/kvm_intel/parameters/nested /sys/module/kvm_amd/parameters/nested; do
-  if [ -r "$f" ]; then nested="$(cat "$f" 2>/dev/null || true)"; break; fi
-done
+@@NESTED_READ@@
 case "$nested" in
   1|Y|y|yes|true|True) ;;
   *)
@@ -555,7 +550,8 @@ def render_setup_script(
     user: str, pubkey: str, ports: tuple[int, ...], target: str
 ) -> str:
     return (
-        SETUP_SCRIPT_TEMPLATE.replace("@@TARGET@@", target)
+        SETUP_SCRIPT_TEMPLATE.replace("@@NESTED_READ@@", NESTED_READ_SHELL)
+        .replace("@@TARGET@@", target)
         .replace("@@USER@@", shlex.quote(user))
         .replace("@@PUBKEY@@", shlex.quote(pubkey))
         .replace("@@PERMIT_OPEN@@", shlex.quote(permit_open_value(ports)))

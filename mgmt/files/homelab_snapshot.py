@@ -18,6 +18,7 @@ from lib import (
     REPO,
     SHA_RE,
     STATE,
+    TIMERS,
     analyze_change,
     atomic_write_json,
     caddy_certs_from_tar,
@@ -33,16 +34,10 @@ from lib import (
     sha256_bytes,
     sha256_file,
     state_guest_names,
+    systemctl,
 )
 
-TIMERS = ["homelab-reconcile.timer", "homelab-github-sync.timer"]
 ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$")
-
-
-def systemctl(*args):
-    from lib import run
-
-    return run(["systemctl"] + list(args), check=False)
 
 
 def timer_state():

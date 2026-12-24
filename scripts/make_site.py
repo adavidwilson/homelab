@@ -14,7 +14,6 @@ The base image itself is never modified; outputs are written under out/deploy/.
 """
 
 import argparse
-import hashlib
 import shutil
 import subprocess
 import sys
@@ -24,17 +23,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "mgmt" / "files"))
 import inject_seed
+import opslib
 
 TOOLS = Path.home() / ".local/tools/usr/bin"
 
 
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def sha256(path):
+    return opslib.sha256_file(path)
 
 
 def make_seed_usb(seed_tar: Path, out_img: Path, size_mb: int = 16):

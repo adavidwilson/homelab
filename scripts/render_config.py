@@ -14,6 +14,10 @@ import json
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "mgmt" / "files"))
+import opslib
+
 try:
     import yaml
 except ImportError:
@@ -26,22 +30,23 @@ ACME_URLS = {
 
 
 def load_env_file(path):
-    env = {}
-    if not path or not Path(path).exists():
-        return env
-    for line in Path(path).read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip().strip('"').strip("'")
-    return env
+    return opslib.read_env_file(path) if path else {}
+
+
+def _role_guest(cfg, role):
+    for name, guest in (cfg.get("guests") or {}).items():
+        if (guest or {}).get("role") == role:
+            return name, str((guest or {}).get("ipv4") or "")
+    return "", ""
 
 
 # Tailscale SNAT rewrites tailnet sources to 10.10.0.1; allow that and 100.64.0.0/10.
 def firewall_rules_for(name, guest, cfg):
     rules = []
     role = guest.get("role")
+    _, mgmt_ip = _role_guest(cfg, "management")
+    _, caddy_ip = _role_guest(cfg, "caddy")
+    _, hermes_ip = _role_guest(cfg, "hermes")
     if role == "caddy":
         rules += [
             {
@@ -80,7 +85,7 @@ def firewall_rules_for(name, guest, cfg):
             {
                 "proto": "tcp",
                 "port": 8080,
-                "source": "10.10.0.2/32",
+                "source": f"{mgmt_ip}/32",
                 "comment": "management guest",
             },
         ]
@@ -101,13 +106,13 @@ def firewall_rules_for(name, guest, cfg):
             {
                 "proto": "udp",
                 "port": 53,
-                "source": "10.10.0.2/32",
+                "source": f"{mgmt_ip}/32",
                 "comment": "management guest",
             },
             {
                 "proto": "tcp",
                 "port": 53,
-                "source": "10.10.0.2/32",
+                "source": f"{mgmt_ip}/32",
                 "comment": "management guest",
             },
             {
@@ -128,7 +133,7 @@ def firewall_rules_for(name, guest, cfg):
             {
                 "proto": "tcp",
                 "port": 8080,
-                "source": "10.10.0.10/32",
+                "source": f"{caddy_ip}/32",
                 "comment": "Caddy proxy only",
             }
         )
@@ -137,7 +142,7 @@ def firewall_rules_for(name, guest, cfg):
             {
                 "proto": "tcp",
                 "port": 3000,
-                "source": "10.10.0.10/32",
+                "source": f"{caddy_ip}/32",
                 "comment": "Caddy Grafana proxy only",
             },
             {
@@ -152,7 +157,7 @@ def firewall_rules_for(name, guest, cfg):
             {
                 "proto": "tcp",
                 "port": 22,
-                "source": "10.10.0.40",
+                "source": hermes_ip,
                 "comment": "hermes deploy ssh",
             }
         )
@@ -161,13 +166,13 @@ def firewall_rules_for(name, guest, cfg):
             {
                 "proto": "tcp",
                 "port": 9120,
-                "source": "10.10.0.10/32",
+                "source": f"{caddy_ip}/32",
                 "comment": "Caddy proxy only",
             },
             {
                 "proto": "tcp",
                 "port": 22,
-                "source": "10.10.0.2/32",
+                "source": f"{mgmt_ip}/32",
                 "comment": "management SSH provisioning",
             },
             {
@@ -209,11 +214,17 @@ def main():
     cfg = yaml.safe_load(Path(args.homelab).read_text())
     site = load_env_file(args.site_env)
 
-    lab_domain = site.get("LAB_DOMAIN") or cfg.get("lab_domain", "lab.example.com")
+    lab_domain = site.get("LAB_DOMAIN") or cfg.get(
+        "lab_domain", opslib.SITE_DEFAULTS["LAB_DOMAIN"]
+    )
     dns_records = []
     for rec in cfg.get("dns_records", []) or []:
         name = str(rec.get("name", "")).strip()
         ip = str(rec.get("ip", "")).strip()
+        if not ip and rec.get("guest"):
+            ip = str(
+                ((cfg.get("guests") or {}).get(rec["guest"]) or {}).get("ipv4", "")
+            ).strip()
         if not name or not ip:
             raise SystemExit(f"invalid dns_records entry: {rec!r}")
         dns_records.append(
@@ -236,7 +247,7 @@ def main():
         "off",
     )
     hermes_connection = site.get("HERMES_ANSIBLE_CONNECTION", "ssh").strip() or "ssh"
-    acme_mode = site.get("CADDY_ACME_MODE", "staging")
+    acme_mode = site.get("CADDY_ACME_MODE", opslib.SITE_DEFAULTS["CADDY_ACME_MODE"])
     if acme_mode not in ACME_URLS:
         raise SystemExit(f"unsupported CADDY_ACME_MODE: {acme_mode}")
 
@@ -303,6 +314,10 @@ def main():
         if not deploy:
             continue
         item = dict(svc)
+        if not item.get("backend_ip"):
+            item["backend_ip"] = (
+                (cfg.get("guests") or {}).get(svc.get("guest")) or {}
+            ).get("ipv4", "")
         item["fqdn"] = f"{svc['host']}.{lab_domain}"
         services.append(item)
 
@@ -337,16 +352,14 @@ def main():
         yaml.safe_dump(inventory, sort_keys=False)
     )
 
-    versions = {}
-    versions_path = Path(__file__).resolve().parent.parent / "versions.lock"
-    if versions_path.exists():
-        for line in versions_path.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            versions[k.strip().lower()] = v.strip().strip('"').strip("'")
+    versions = opslib.read_env_file(ROOT / "versions.lock", lower=True)
 
+    caddy_name, caddy_ip = _role_guest(cfg, "caddy")
+    mgmt_name, mgmt_ip = _role_guest(cfg, "management")
+    update_name, update_ip = _role_guest(cfg, "update_server")
+    example_name, example_ip = _role_guest(cfg, "example")
+    _dns_name, dns_ip = _role_guest(cfg, "dns")
+    defaults = opslib.SITE_DEFAULTS
     group_vars = {
         "lab_domain": lab_domain,
         "tofu_version": versions.get("tofu_version", "1.13.12"),
@@ -360,28 +373,32 @@ def main():
         "loki_sha256": versions.get("loki_sha256", ""),
         "hermes_ssh_public_key": hermes_pubkey,
         "homelab_network": "homelab0",
-        "management_name": "mgmt",
-        "site_hostname": site.get("SITE_HOSTNAME", "atlas"),
-        "site_timezone": site.get("SITE_TIMEZONE", "America/New_York"),
-        "update_server_url": site.get("UPDATE_SERVER_URL", ""),
-        "update_channel": site.get("UPDATE_CHANNEL", "custom"),
+        "management_name": mgmt_name or "mgmt",
+        "site_hostname": site.get("SITE_HOSTNAME", defaults["SITE_HOSTNAME"]),
+        "site_timezone": site.get("SITE_TIMEZONE", defaults["SITE_TIMEZONE"]),
+        "update_server_url": site.get(
+            "UPDATE_SERVER_URL", defaults["UPDATE_SERVER_URL"]
+        ),
+        "update_channel": site.get("UPDATE_CHANNEL", defaults["UPDATE_CHANNEL"]),
         "test_profile": test_profile,
         "guest_ips": guest_ips,
         "guest_roles": guest_roles,
         "guest_firewall": firewall,
         "http_services": services,
         "dns_records": dns_records,
-        "caddy_name": site.get("CADDY_NAME", "caddy"),
-        "caddy_ipv4": site.get("CADDY_IPV4", "10.10.0.10"),
+        "caddy_name": site.get("CADDY_NAME", caddy_name or "caddy"),
+        "caddy_ipv4": site.get("CADDY_IPV4", caddy_ip or "10.10.0.10"),
         "caddy_acme_mode": acme_mode,
         "caddy_acme_ca": ACME_URLS[acme_mode],
         "caddy_acme_email": site.get("CADDY_ACME_EMAIL", f"admin@{lab_domain}"),
-        "management_ipv4": site.get("MGMT_IPV4", "10.10.0.2"),
-        "update_server_name": site.get("UPDATE_SERVER_NAME", "update-server"),
-        "update_server_ipv4": site.get("UPDATE_SERVER_IPV4", "10.10.0.3"),
-        "example_name": site.get("EXAMPLE_NAME", "test-app"),
-        "example_ipv4": site.get("EXAMPLE_IPV4", "10.10.0.60"),
-        "dns_ipv4": site.get("DNS_IPV4", "10.10.0.53"),
+        "management_ipv4": site.get("MGMT_IPV4", mgmt_ip or "10.10.0.2"),
+        "update_server_name": site.get(
+            "UPDATE_SERVER_NAME", update_name or "update-server"
+        ),
+        "update_server_ipv4": site.get("UPDATE_SERVER_IPV4", update_ip or "10.10.0.3"),
+        "example_name": site.get("EXAMPLE_NAME", example_name or "test-app"),
+        "example_ipv4": site.get("EXAMPLE_IPV4", example_ip or "10.10.0.60"),
+        "dns_ipv4": site.get("DNS_IPV4", dns_ip or "10.10.0.53"),
     }
     (out / "inventory" / "group_vars" / "all.yml").write_text(
         yaml.safe_dump(group_vars, sort_keys=False)

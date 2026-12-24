@@ -32,7 +32,7 @@ done
 [ "$(id -u)" = 0 ] || {
   echo "must run as root" >&2; exit 1
 }
-for f in lib.py homelab_snapshot.py homelab_rollback.py github_sync.py \
+for f in lib.py opslib.py homelab_snapshot.py homelab_rollback.py github_sync.py \
   git-upload-pack-deploy \
   homelab-status homelab-logs homelab-reconcile homelab-github-sync \
   homelab-snapshot homelab-rollback \
@@ -115,6 +115,7 @@ systemctl enable nftables >/dev/null 2>&1 || true
 # Root-owned helpers and wrappers
 install -d -m 0755 -o root -g root /usr/local/lib/homelab-ops
 install -m 0644 -o root -g root "$FILES/lib.py" /usr/local/lib/homelab-ops/lib.py
+install -m 0644 -o root -g root "$FILES/opslib.py" /usr/local/lib/homelab-ops/opslib.py
 install -m 0755 -o root -g root "$FILES/git-upload-pack-deploy" \
   /usr/local/lib/homelab-ops/git-upload-pack-deploy
 for py in homelab_snapshot.py homelab_rollback.py github_sync.py; do

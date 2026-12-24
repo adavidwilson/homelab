@@ -16,10 +16,14 @@ import argparse
 import io
 import json
 import os
+import sys
 import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "mgmt" / "files"))
+import opslib
+
 SECRETS = ROOT / "secrets"
 KEYS = ROOT / "keys"
 SITE_ENV = ROOT / "site.env"
@@ -38,19 +42,16 @@ def read_secret(name: str) -> str:
 
 def load_site_env() -> dict:
     env = {
-        "SITE_HOSTNAME": "atlas",
-        "SITE_TIMEZONE": "America/New_York",
-        "LAB_DOMAIN": "lab.example.com",
-        "UPDATE_SERVER_URL": "http://10.10.0.3:8080/os",
-        "UPDATE_CHANNEL": "custom",
+        key: opslib.SITE_DEFAULTS[key]
+        for key in (
+            "SITE_HOSTNAME",
+            "SITE_TIMEZONE",
+            "LAB_DOMAIN",
+            "UPDATE_SERVER_URL",
+            "UPDATE_CHANNEL",
+        )
     }
-    if SITE_ENV.exists():
-        for line in SITE_ENV.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            env[k.strip()] = v.strip().strip('"').strip("'")
+    env.update(opslib.read_env_file(SITE_ENV))
     return env
 
 
@@ -205,7 +206,7 @@ def provider_yaml(mode: str, env: dict) -> str | None:
         server_url = env["UPDATE_SERVER_URL"]
     elif mode in ("test-wired", "test-wifi", "test-tailnet"):
         server_url = os.environ.get(
-            "TEST_UPDATE_SERVER_URL", "http://10.10.0.3:8080/os"
+            "TEST_UPDATE_SERVER_URL", opslib.SITE_DEFAULTS["UPDATE_SERVER_URL"]
         )
     else:
         return None

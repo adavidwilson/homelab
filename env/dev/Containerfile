@@ -16,6 +16,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 COPY env/toolchain /opt/homelab/toolchain
+COPY versions.lock /opt/versions.lock
 RUN bash /opt/homelab/toolchain/provision-debian.sh light
 
 WORKDIR /workspace

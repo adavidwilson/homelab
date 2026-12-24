@@ -185,19 +185,6 @@
     executable: /bin/bash
   changed_when: false
 
-- name: Install reconciliation systemd units
-  ansible.builtin.template:
-    src: "{{ item.src }}"
-    dest: "{{ item.dest }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop:
-    - src: homelab-reconcile.service.j2
-      dest: /etc/systemd/system/homelab-reconcile.service
-    - src: homelab-reconcile.timer.j2
-      dest: /etc/systemd/system/homelab-reconcile.timer
-
 - name: Install health check helper executable bit
   ansible.builtin.file:
     path: "{{ item }}"

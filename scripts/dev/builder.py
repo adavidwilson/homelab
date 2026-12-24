@@ -280,14 +280,11 @@ def sync_durable(state: dict, *, quiet: bool = False) -> dict[str, object]:
         transferred = _changed_durable_paths(root, entries)
         if transferred:
             use_zstd = shutil.which("zstd") is not None
-            tar_cmd = "tar --sparse --no-recursion -cf - -- \\"
+            quoted_paths = " ".join(shlex.quote(str(e["path"])) for e in transferred)
+            tar_line = f"tar --sparse --no-recursion -cf - -- {quoted_paths}"
             if use_zstd:
-                tar_cmd += " | zstd -1 -c"
-            lines = ["cd /home/builder/homelab", tar_cmd]
-            lines.append(
-                "  " + " \\\n  ".join(shlex.quote(str(e["path"])) for e in transferred)
-            )
-            script = "\n".join(lines) + "\n"
+                tar_line += " | zstd -1 -c"
+            script = f"cd /home/builder/homelab\n{tar_line}\n"
             argv = guest_ssh_argv(state, ["bash", "-s"])
             proc = subprocess.Popen(
                 argv,

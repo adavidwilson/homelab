@@ -37,8 +37,9 @@ Task options: `./bin/mise run <task> --help`. Builder tasks: `builder:create`,
 - Commit metadata: Author `David Wilson
   <66395161+adavidwilson@users.noreply.github.com>`, Committer `Hermes Agent
   <hermes@adavidwilson.com>`, trailers `Co-authored-by: Hermes Agent
-  <hermes@adavidwilson.com>` and `Assisted-by: Hermes Agent`. Messages are plain
-  imperative sentences.
+  <hermes@adavidwilson.com>` and `Assisted-by: Hermes Agent`. Keep trailers in
+  one contiguous block with no blank lines and verify with
+  `git interpret-trailers --parse`. Messages are plain imperative sentences.
 
 ## When changing
 

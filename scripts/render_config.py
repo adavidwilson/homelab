@@ -314,7 +314,7 @@ def main():
         if not deploy:
             continue
         item = dict(svc)
-        if not item.get("backend_ip"):
+        if not item.get("backend_ip") and svc.get("kind") != "static":
             item["backend_ip"] = (
                 (cfg.get("guests") or {}).get(svc.get("guest")) or {}
             ).get("ipv4", "")

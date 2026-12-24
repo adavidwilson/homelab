@@ -1,168 +1,293 @@
-# Architecture and upstream analysis
+# Architecture and authoritative sources
+
+This document describes how the Wi-Fi-enabled IncusOS appliance is built and
+how its service platform is organized. It also names the authoritative source
+for each class of information so documentation never becomes a competing
+configuration database.
+
+## Documentation authority model
+
+When documentation and implementation disagree, the implementation below is
+authoritative — fix the documentation. Values that appear in tables in this
+document are derived from these sources and checked by `tests/test_documentation.py`.
+
+| Information | Authoritative source |
+|---|---|
+| Service inventory, addresses, resource allocations, guest configuration | `config/homelab.yaml` → rendered by `scripts/render_config.py` |
+| HTTP routes and private DNS records | `config/homelab.yaml` (`http_services`, `dns_records`) → rendered Caddyfile/dnsmasq config |
+| Network topology and firewall policy | `tofu/main.tf` (`homelab0`), `scripts/render_config.py`, `ansible/roles/base/templates/nftables.conf.j2`, host rules in `patches/0001-wireless-iwd-network-and-seed-support.patch`, host metrics/logging in `ansible/playbooks/bootstrap-finalize.yml` |
+| IncusOS customization and upstream patches | `patches/*.patch` applied to the commit in `upstream.lock` |
+| Build prerequisites and procedures | `scripts/build.sh`, `env/toolchain/`, `versions.lock`, `env/toolchain/versions.env`, `docs/build.md` |
+| Installation and operator bootstrap | `scripts/make_seed.py`, `seed/templates/`, `site.env.example`, `scripts/bootstrap.sh`, `docs/provisioning.md` |
+| Provisioning and configuration management | `tofu/`, `ansible/`, `scripts/render_config.py`, `scripts/reconcile.py`, `mgmt/`, `docs/operations.md` |
+| Security architecture and credential lifecycle | seed/scrub code in `patches/0001`, `scripts/make_seed.py`, `scripts/bootstrap.sh`, `docs/security.md` |
+| Update and rollback procedures | `scripts/publish_update.py`, `update.yaml`/`provider.yaml` rendered by `scripts/make_seed.py`, `mgmt/files/homelab_rollback.py`, `docs/updates.md` |
+| Testing methodology and verification status | `scripts/validate_project.sh`, `tests/`, `scripts/test_*.py`, `docs/testing.md`; dated historical evidence in `docs/history.md` |
+| Software versions and upstream dependencies | `versions.lock`, `upstream.lock`, `ansible/requirements.yml`, `env/toolchain/versions.env`, `env/toolchain/requirements.lock` |
+| Current operational status | Live deployment state: `homelab-status`, `/var/lib/homelab/reconcile-status.json`, and `scripts/health_checks.py` on `mgmt` (not duplicated in docs) |
+
+`config/homelab.yaml` is the single service catalog. `scripts/render_config.py`
+renders OpenTofu variables, the Ansible inventory, per-guest nftables rules,
+Caddy routes and private DNS records from it. Do not edit generated values in
+isolation; change the catalog or the implementation that owns the value.
+
+## Upstream IncusOS baseline
 
 Pinned upstream: [`lxc/incus-os`](https://github.com/lxc/incus-os) commit
-`464517a425e5e06992f4aa8e7ba1a450e34d06ef` (see `upstream.lock`).
+`464517a425e5e06992f4aa8e7ba1a450e34d06ef` (`upstream.lock`). Relevant upstream
+behavior:
 
-## How upstream IncusOS works
+1. **Physical interface discovery.** `incus-osd` enumerates physical
+   interfaces, renames them with udev `.link` files and wraps Ethernet-like
+   devices in per-interface bridges plus veth pairs. Every physical interface
+   is assumed to support transparent L2 bridging and MAC renaming.
+2. **systemd-networkd owns L3.** IncusOS generates `.network`/`.netdev`/`.link`
+   files under `/run/systemd/network`, then drives IPv4/IPv6 addressing, DNS
+   (`systemd-resolved`), NTP and firewall rules from `SystemNetworkConfig` in
+   its encrypted state file.
+3. **No wireless support upstream.** There is no iwd, wpa_supplicant,
+   wireless firmware package or wireless configuration type; a Wi-Fi-only host
+   fails the network-online checks.
+4. **Install seed and first boot.** Install media carries a `seed-data`
+   partition with a tar archive of YAML seed files (`install`, `network`,
+   `applications`, `incus`, `services`, `update`, `provider`, …). An external
+   disk labelled `SEED_DATA` takes precedence; `install.yaml` drives the
+   unattended install and the seed is merged/cleaned after install.
+5. **Networking lifecycle.** Install runs from the live image. Installed boots
+   validate the stored network config, generate networkd files, apply
+   nftables, restart networkd/resolved, wait for network-online, check DNS/NTP
+   and update API state. API network changes use the same path with a
+   confirmation/rollback timeout.
+6. **Management API.** `incus-osd` exposes an HTTPS API on port 8443, proxied
+   by the Incus application under `/os` and using client certificates (mTLS).
+   On first boot it can extract trusted certificates from the primary Incus
+   preseed (`incus.yaml`).
+7. **Updates.** Signed A/B images (ESP, two usr slots with dm-verity and
+   signatures, root slots, scratch partitions). The provider (`provider.yaml`)
+   points at an update server; the S/MIME-signed `index.sjson` lists versions,
+   channels and artifacts; downloads are hash-verified, staged into the
+   inactive slot and activated on reboot. Upstream update servers sign with
+   upstream keys, so this build uses a custom signed channel.
+8. **Build and signing.** Upstream builds with mkosi + Go; UKIs are signed via
+   `mkosi.crt/key` and update/verity certs are generated from the test-script
+   layout. This project keeps the upstream architecture, builds rootlessly and
+   replaces the signing/update chain with a personal key set in `keys/incusos/`.
 
-1. **Physical interface discovery.** `incus-osd` enumerates netlink links and
-   `/sys/class/net`. Non-virtual physical interfaces are renamed with udev
-   `.link` files (e.g. `_p<mac-without-colons>`) and wrapped by a per-interface
-   bridge (`_v<name>`) plus veth pair for Ethernet-like devices. Every physical
-   interface is assumed to support transparent L2 bridging/renaming.
-2. **systemd-networkd.** IncusOS generates `.network`/`.netdev`/`.link` files
-   under `/run/systemd/network` (see `internal/network/networkd.go`:
-   `generateNetworkFileContents`, `generateNetworkConfiguration`) and restarts
-   `systemd-networkd`. DHCPv4/DHCPv6, static addresses, routes, DNS
-   (`systemd-resolved`), NTP and firewall rules are all driven from
-   `SystemNetworkConfig` in the encrypted state file.
-3. **No wireless support upstream.** There is no iwd, wpa_supplicant, wireless
-   kernel firmware package, or wireless configuration type. A Wi-Fi-only
-   machine ends up with no usable configured interface; startup fails the
-   "zero IP addresses are configured" / network-online checks.
-4. **Wireless components available.** Debian 13 (trixie) provides iwd 3.12 with
-   `EnableNetworkConfiguration` (default **false**) and built-in netconfig.
-   `wpa_supplicant` is also in Debian but offers no integration advantage here.
-   **Decision: iwd** because it has a small config surface, profiles in a
-   single state directory, WPA2/WPA3-SAE support, automatic reconnection and a
-   convenient `iwctl` status CLI; upstream IncusOS has no existing wireless
-   component to reuse. We explicitly keep `EnableNetworkConfiguration=false`:
-   **iwd owns L2 association only; systemd-networkd remains the single L3
-   owner** (same DHCP/DNS/route code path as wired interfaces). This avoids two
-   daemons competing for addresses and requires no rewrite of IncusOS's
-   networkd/resolved/timesyncd plumbing.
-5. **Install seed and first-boot provisioning.** The install media carries a
-   `seed-data` partition containing a tar archive of YAML/JSON files
-   (`install`, `network`, `applications`, `incus`, `services`, `update`,
-   `provider`, …). An external disk labelled `SEED_DATA` (partition or
-   filesystem label) takes precedence and its files are copied to the target
-   seed partition after install. `install.yaml` drives unattended install
-   (`force_reboot`, target selectors, security degraded flags). After install,
-   `CleanupPostInstall` deletes `install.*` and merges external seed files.
-6. **Baked applications.** The custom build bakes the signed `incus.raw`
-   sysext and the signed `gpu-support.raw` sysext into the seed-data partition
-   behind the 16 MiB seed tar area (length-prefixed JSON header at 16 MiB;
-   artifacts stored back to back from 64 MiB with SHA-256 digests). On first
-   boot `incus-osd` installs and verifies both before the startup update check,
-   so Incus API availability and the GPU support extension (Intel/AMD GPU
-   firmware and kernel modules) do not depend on an external update server. No
-   bootstrap service, repo snapshot, or secret is baked into the image.
-7. **Networking during install and later boots.** Install runs from the live
-   image (no network needed when the seed is local). On installed boots,
-   `ApplyNetworkConfiguration` validates the stored config, generates networkd
-   config, applies nftables, restarts networkd/resolved, waits for
-   `waitForNetworkOnline`, checks DNS/NTP, and updates API state. API network
-   changes use the same path with a confirmation timeout and rollback.
-8. **Management API.** `incus-osd` exposes an HTTPS API on port 8443 (proxied
-   by the Incus app under `/os`; Tailscale connects to
-   `https+insecure://localhost:8443`). The API is mTLS/client-certificate based.
-   On first boot the daemon can extract trusted certificates from the primary
-   app preseed (`incus.yaml` preseed certificates) for the local listener.
-9. **Usable management connection.** Upstream determines online status with
-   `systemctl`/networkd state and `RequiredForOnline`; if no interface comes
-   online, startup returns errors and `incus-osd` exits/retries. There is no
-   notion of "associated but temporarily no DHCP".
-10. **Updates.** Signed A/B images: ESP + two root/usr slots + verity; an
-   update index (`index.json.sjson`) signed by the update CA is fetched from
-   the configured provider (`provider.yaml`, channel in `update.yaml`),
-   verified, downloaded, verified against the usr hash, staged and activated
-   on reboot. Custom builds therefore need a custom update channel because
-   the update CA and UKI signing keys are embedded from our personal key set.
-11. **Custom builds/signing.** Upstream's build is mkosi + Go, with `signing`
-    of UKIs via `mkosi.crt/key` (Secure Boot db) and self-signed update/verity
-    certs generated by `scripts/test/generate-test-certificates.sh` during
-    local builds (`make build`, root required for loop devices in the upstream
-    Makefile). `mkosi.conf` builds several sysext app images; `app-build`
-    produces their manifests. Our build suppresses unneeded subimages and
-    NVIDIA kernel-module builds, and uses rootless tooling (see `docs/build.md`).
+## Local modifications
 
-## Local modifications (files and purpose)
-
-All changes live in `patches/` (applied to the pinned upstream tree by
-`scripts/build.sh`). See `patches/*.patch` for the exact diff.
+All upstream changes are in `patches/`, applied in filename order by
+`scripts/build.sh` to a clean checkout of the pinned commit. Never edit files
+inside `out/src/incus-os`; regenerate patches instead (see `docs/build.md`).
 
 ### `0001-wireless-iwd-network-and-seed-support.patch`
 
-| File | Change |
+| Area | Change |
 |---|---|
-| `incus-osd/api/system_network.go` | `Wireless *SystemNetworkWireless` on `SystemNetworkInterface`; `SystemNetworkWirelessState` on interface state (interface device, state, SSID, connected). |
-| `incus-osd/api/seed/wifi.go` (new) | `Wifi`/`WifiInterface` seed schema (`name`, `hwaddr`, `ssid`, `passphrase`, `hidden`). |
-| `incus-osd/internal/network/wireless.go` (new) | iwd profile naming/escaping/writes in `/var/lib/iwd` (0600); iwd start/restart; MAC↔kernel device resolution; `hwaddr: auto`; `iwctl station` status parsing; association wait (`WirelessStartupTimeout`/`WirelessApplyTimeout` = 90 s); `wirelessDeviceByMAC`, `HasWireless`, exported `InterfaceDeviceName` for callers outside the package (TUI). |
-| `incus-osd/internal/tui/tui.go` | TUI footer `Network configuration` resolves logical wireless config names (e.g. `wifi`) to the kernel wireless device (`wlan0`) via `InterfaceDeviceName` before checking `/sys/class/net` and querying `GetIPAddresses`; previously Wi-Fi IPs were skipped because `/sys/class/net/wifi` does not exist, leaving the footer blank. |
-| `incus-osd/internal/network/networkd.go` | Wireless interfaces skip bridge/veth creation, MAC-based renames and link/netdev files; generated `.network` matches the interface MAC (`MACAddress=` for wireless, `PermanentMACAddress=` for wired; iwd/networkd split); `resolveMACs` resolves `auto`; startup tolerates missing association/network with warnings and continues; DNS/NTP checks skipped with a warning when wireless isn't ready; state reporting uses the kernel wireless device and live iwd state; validation rejects bonds/VLANs using wireless interfaces; old-config diff never deletes the physical wireless device. |
-| `incus-osd/internal/network/networkd_validate.go` | Validation for wireless interfaces (SSID ≤ 32 bytes, passphrase 8–63 chars, no bridge/ethernet options, no bond/VLAN membership). |
-| `incus-osd/internal/network/network_templates.go`, `templates/network-common.txt` | Template variable for `Type: wireless` matched by MAC. |
-| `incus-osd/internal/network/wireless_test.go` (new) | Unit tests for profile encoding/escaping, generated network file, validation/exclusions, `HasWireless`. |
-| `incus-osd/internal/seed/wifi.go` (new) | Read `wifi.yaml`, merge into network config (create interface with DHCPv4 + `hwaddr: auto` if missing; reject conflicting SSID); scrub credentials from target seed partition (`wifi.yaml` deleted, passphrases removed from `network.yaml` JSON/YAML; Tailscale `auth_key` removed from `services.yaml` only after the services seed has been applied and persisted into encrypted state). |
-| `incus-osd/internal/seed/network.go` | Expose seed application hook/merge path for Wi-Fi credentials. |
-| `incus-osd/internal/seed/wifi_test.go` (new) | Unit tests for seed merge, YAML/JSON passphrase stripping. |
-| `incus-osd/internal/state/struct.go` | `WifiSeedScrubbed` persisted flag. |
-| `incus-osd/cmd/incus-osd/main.go` | Longer network timeout (90 s) when wireless is configured; apply Wi-Fi seed before applying network config; scrub Wi-Fi/network seed after successful network apply; scrub services seed after the services seed has been applied and saved. |
-| `incus-osd/internal/rest/api_system_network.go` | Return wireless state, apply seed merge on API network updates; preserve wireless validation errors. |
-| `incus-osd/internal/nftables/nft.go` | Skip wireless devices in MAC filters/renames; add global API restriction rule (`tcp dport 8443` allowed only `lo`/`_tailscale0`, plus the management guest exception on `homelab0` at `10.10.0.2`); allow DHCPv4/v6 client reply baseline; per-interface wireless input rules; forward filtering for wireless. |
-| `incus-osd/cmd/initrd-utils/cleanup.go` | Preserve `/var/lib/iwd` across root cleanup (like `/var/lib/tailscale`). |
-| `mkosi.images/base/mkosi.conf.d/03-core-packages.conf` | Install `iwd`, `firmware-iwlwifi`, `wireless-regdb`. |
-| `mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/00-incus-os.preset` | Enable `iwd.service`. |
-| `mkosi.images/base/mkosi.extra/etc/iwd/main.conf` (new) | `EnableNetworkConfiguration=false` (architecture pin; networkd owns L3). |
-| `mkosi.images/base/mkosi.extra/usr/lib/systemd/system/iwd.service.d/10-incusos.conf` (new) | Drops Debian iwd's `After=network-pre.target` (resets `After=`) and orders iwd `Before=network-pre.target`, avoiding a systemd start-job deadlock when `incus-osd` (which runs `Before=network-pre.target`) restarts `iwd.service` during startup. |
-| `incus-osd/internal/network/templates/network-common.txt` | Wireless `.network` files match on `MACAddress=` (not `PermanentMACAddress=`) for compatibility with wireless drivers that do not expose a permanent MAC via ethtool. |
+| API (`api/system_network.go`, new `api/seed/wifi.go`) | Optional `wireless` object (`ssid`, `passphrase`, `hidden`) on `SystemNetworkInterface`; wireless state reporting (kernel device, iwd state, SSID, connected); `Wifi`/`WifiInterface` seed schema. |
+| Network (`internal/network/wireless.go`, `networkd.go`, `networkd_validate.go`, `network_templates.go`, tests) | iwd profile management in `/var/lib/iwd` (0600), `hwaddr: auto`, MAC↔kernel-device resolution, `InterfaceDeviceName` for TUI/status callers; wireless interfaces skip bridge/veth/rename/link files and match `MACAddress=` in `.network`; startup tolerates missing association/DHCP with warnings; validation rejects SSID > 32 bytes, passphrase outside 8–63 chars, bridge/Ethernet options, bond/VLAN membership. |
+| Seed (`internal/seed/wifi.go`, `network.go`, tests, `state/struct.go`) | Merge `wifi.yaml` into the network config; `ScrubWifiSeed` deletes `wifi.yaml` and strips passphrases from `network.*` after a successful apply; `ScrubServicesSeed` strips the Tailscale `auth_key` only after the services seed has been applied and persisted. |
+| Firewall (`internal/nftables/nft.go`) | Global API restriction (`tcp dport 8443` allowed only on `lo` and `_tailscale0`, plus the management-guest exception on `homelab0` for `10.10.0.2`); DHCPv4/v6 client reply baseline; per-interface wireless input rules; forward filtering for wireless devices. |
+| Cleanup (`cmd/initrd-utils/cleanup.go`) | Preserve `/var/lib/iwd` across root cleanup/A/B updates. |
+| Packaging | Install `iwd`, `firmware-iwlwifi`, `wireless-regdb`; enable `iwd.service`; `/etc/iwd/main.conf` sets `EnableNetworkConfiguration=false`; drop-in orders iwd `Before=network-pre.target` to avoid a start-job deadlock with `incus-osd`. |
+| TUI (`internal/tui/tui.go`) | Resolve logical wireless names (e.g. `wifi`) to the kernel device (`wlan0`) so Wi-Fi addresses appear in the network footer. |
+| Tests | Unit tests for iwd profile encoding/escaping, generated `.network` files, validation/exclusions, `HasWireless`, seed merge and passphrase stripping. |
 
 ### `0002-build-adjustments-for-rootless-wifi-appliance.patch`
 
-| File | Change |
+| Area | Change |
 |---|---|
-| `app-build/build-applications.py` | `INCUSOS_IMAGES` env allowlist limits which app images/artifacts are built (default upstream behaviour when unset). `INCUSOS_SKIP_APPS` drops individual applications from the selected images (used to skip `nvidia-driver` and `nvidia-open-gpu-kernel-modules` in the gpu-support image). |
-| `mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.{conf,sh}` (deleted) | Skip the NVIDIA open kernel-module build (Intel-only target, no NVIDIA hardware). The gpu-support image is still built by default; its base-gpu-modules copy contains the in-kernel i915/xe/amdgpu/nouveau/ivpu modules, without `updates/nvidia`. |
-| `mkosi.images/base/mkosi.postinst.d/30-install-doc.sh` | Skip copying Sphinx output when `doc/html` was not built. |
-| `scripts/inject-secure-boot-vars.sh` | Drop root requirement; require `mcopy` instead (rootless mtools works). |
+| `app-build/build-applications.py` | `INCUSOS_IMAGES` allowlist restricts which app images/artifacts are built; `INCUSOS_SKIP_APPS` drops individual applications (used to skip `nvidia-driver` and `nvidia-open-gpu-kernel-modules`). |
+| Base image NVIDIA kernel build | Deletes `mkosi.images/base/mkosi.conf.d/01-kernel-nvidia.{conf,sh}` so the Intel-only target does not build NVIDIA open kernel modules. The gpu-support image still ships the open GPU stack (`linux-firmware-gpu` plus base GPU modules for i915/xe/amdgpu/nouveau/ivpu). |
+| Docs packaging | Skips copying Sphinx output when `doc/html` was not built. |
+| Secure Boot injection | `scripts/inject-secure-boot-vars.sh` drops its root requirement and uses mtools (`mcopy`) instead. |
 
 ### `0003-baked-incus-app.patch`
 
-| File | Change |
+| Area | Change |
 |---|---|
-| `incus-osd/cmd/incus-osd/main.go` | Call `applications.EnsureBakedApplications` before `RefreshExtensions` and the startup update check. |
-| `incus-osd/internal/applications/baked.go` (new) | Copy the baked `incus.raw` and `gpu-support.raw` sysexts from seed-data, verify them, install each under the running release and link it into system extensions. An artifact absent from the baked header is skipped. |
-| `incus-osd/internal/seed/baked.go` (new) | Read the length-prefixed JSON header at seed offset 16 MiB and copy the artifacts (offset/size per file, stored back to back from 64 MiB) with SHA-256 verification. |
-| `incus-osd/internal/nftables/nft.go` | Allow the management guest (`iifname homelab0 ip saddr 10.10.0.2 tcp dport 8443 accept`) before the API drop rule. |
-| `mkosi.repart/01-seed-data.conf` | Enlarge the seed-data partition from 100 MiB to 2 GiB for the baked artifact. |
+| `cmd/incus-osd/main.go`, new `internal/applications/baked.go` | `EnsureBakedApplications` runs before extension refresh and the startup update check; installs and verifies baked `incus.raw` and `gpu-support.raw` sysexts from seed-data. |
+| New `internal/seed/baked.go` | Reads the length-prefixed JSON header at seed-data offset 16 MiB; artifacts are stored back to back from 64 MiB with per-file offset/size/SHA-256. |
+| `mkosi.repart/01-seed-data.conf` | Enlarges `seed-data` from 100 MiB to 2 GiB for the baked applications. |
+| `internal/nftables/nft.go` | Adds the same management-guest `10.10.0.2 → 8443` accept rule also added by patch 0001. This duplication is an existing implementation defect, harmless at runtime but redundant; it is recorded here rather than fixed during documentation cleanup. |
 
 ### `0004-skip-existing-preseed-certificates.patch`
 
-| File | Change |
+| Area | Change |
 |---|---|
-| `incus-osd/internal/applications/app_incus.go` | Before `ApplyServerPreseed`, drop any preseed certificates whose PEM fingerprint is already present in the Incus trust store (logging `Skipping already trusted preseed certificate`). Baked-app version changes reset `Initialized`, so the seed preseed is re-applied against persistent Incus state; otherwise `CreateCertificate` fails with `Certificate already in trust store`, initialization never completes, and the fallback HTTPS listener warning appears every boot. |
+| `internal/applications/app_incus.go` | Before `ApplyServerPreseed`, filters out preseed certificates whose PEM fingerprint is already in the Incus trust store (logs `Skipping already trusted preseed certificate`). Baked-app version changes reset Incus's `Initialized` flag; without this filter the re-applied seed fails with `Certificate already in trust store` and starts the fallback HTTPS listener. |
 
-### Project-side (not upstream patches)
+### Project-side test overlay
 
-`test/overlay/` (probe + mac80211_hwsim hostapd/dnsmasq AP simulator) is only
-copied into **test builds** by `scripts/build.sh --test`; production images do
-not contain it (validated by manifest/probe absence checks). `test/overlay`
-itself is versioned in this repository, not as an upstream patch.
+Production images contain no bootstrap service, repository snapshot or secret;
+the baked artifacts are the public signed `incus` and `gpu-support` sysexts.
+`test/overlay/` (probe service plus mac80211_hwsim/hostapd/dnsmasq AP
+simulator) is copied only into test builds by `scripts/build.sh --test`.
+Production images do not contain it, validated by manifest/probe checks.
 
-`scripts/inject_baked_incus.py` writes the baked-app header plus `incus.raw`
-and `gpu-support.raw` into the image's seed-data partition on every build.
+## Wi-Fi integration
 
-## Service provisioning layer
+The wireless design keeps one owner per layer:
 
-* `config/homelab.yaml` is the authoritative guest and HTTP-service catalog.
-* `scripts/render_config.py` renders OpenTofu variables, the Ansible inventory,
-  per-guest nftables rules and Caddy routes from the catalog.
-* `tofu/` manages the `homelab0` network and service guests (all unprivileged
-  LXC containers plus the Hermes VM).
-* `ansible/` owns guest configuration roles and the bootstrap/finalize
-  playbooks.
-* `scripts/bootstrap.sh` is a thin operator wrapper around the shared OpenTofu
-  root and Ansible playbooks; `scripts/reconcile.py` runs the same apply loop
-  from the management guest on a timer.
+| Layer | Owner | Configuration |
+|---|---|---|
+| 802.11 association, WPA2-PSK/WPA3-SAE, reconnect | **iwd** | profiles in `/var/lib/iwd` (0600); `EnableNetworkConfiguration=false` |
+| IPv4 addressing, default route, DNS, NTP, MTU | **systemd-networkd** + resolved | generated `20-wireless-<name>.network` matched by `MACAddress=` |
+| Firewall / NAT | **nftables** (IncusOS `inet incus-osd` chains + Incus NAT for `homelab0`) | `ApplyInputFilters`, `ApplyForwardFilters`, `ApplyNotrackFilters` |
+| Guest bridge DHCP/DNS/NAT | **Incus / OpenTofu** | `homelab0` (`10.10.0.1/24`, NAT) created in `tofu/` |
 
-## Security model impact
+`network.yaml` (or API `PUT /1.0/system/network`) accepts an optional
+`interfaces[].wireless` object (`ssid`, `passphrase`, optional `hidden`). An
+external `wifi.yaml` seed can supply credentials separately; `ApplyWifiSeed`
+merges it into the named interface (creating one with DHCPv4 and
+`hwaddr: auto` if absent) and rejects an SSID conflict. `hwaddr: auto` selects
+the single wireless device so a seed is portable across machines.
 
-See `docs/security.md` for the full breakdown. Summary: Secure Boot, TPM
-measured boot, LUKS encryption, A/B transactional updates, signed update
-verification and mTLS API are preserved. The new code paths are (a) iwd
-profiles and network config in the encrypted state, (b) untrusted seed
-credentials merged then scrubbed, (c) an added nftables default-deny for the
-management port on all non-tailnet/non-loopback interfaces. The main
-redactions from upstream are the skipped NVIDIA kernel-module/userland build
-and other app images, the omitted Sphinx docs in the image (no security
-effect), and the QEMU test-only overlay in test builds.
+After first boot the merged network config (including SSID/passphrase) lives
+in the encrypted state file `/var/lib/incus-os/state.txt`; iwd profiles live in
+`/var/lib/iwd`, which is in the initrd cleanup allowlist and survives root
+cleanup/A/B updates. Plaintext credentials are scrubbed from the unencrypted
+seed partition after a successful apply (see `docs/security.md`).
+
+On boot, `ApplyNetworkConfiguration` writes the iwd profile, starts/restarts
+iwd, restarts networkd, waits up to 90 s for association and the remaining
+network deadline for online state/IP. If the AP or DHCP is unavailable at
+daemon startup, IncusOS logs warnings and continues booting so the local
+console/API and Incus remain available; iwd/networkd keep retrying and
+DNS/routes recover without a reboot. For API-initiated changes
+(`isDaemonStartup=false`), timeouts are hard errors and the confirmation/
+rollback flow applies. `RequiredForOnline` behaves as upstream once online.
+
+## Service platform and guest catalog
+
+`tofu/` manages the `homelab0` bridge (`ipv4.address=10.10.0.1/24`,
+`ipv4.nat=true`, `ipv6.address=none`) and all catalog guests. Containers are
+unprivileged; the `homelab` profile sets `security.nesting=false` and no guest
+uses `security.privileged` or nesting. `ansible/` owns the roles and playbooks;
+`scripts/bootstrap.sh` and `scripts/reconcile.py` drive the same OpenTofu root
+and playbooks.
+
+| Guest | Address | Type | Resources | Role |
+|---|---|---|---|---|
+| `mgmt` | `10.10.0.2` | LXC container | 2 CPU / 2 GiB / 12 GiB | Operator-bootstrapped management guest: OpenTofu, Ansible, Git and reconciliation timer; deploy SSH from Hermes only. |
+| `update-server` | `10.10.0.3` | LXC container | 1 CPU / 512 MiB / 8 GiB | Serves the signed IncusOS update mirror over HTTP on port 8080 (full mirror ~2.2 GiB). |
+| `caddy` | `10.10.0.10` | LXC container | 1 CPU / 512 MiB / 4 GiB | HTTPS ingress for `*.lab.<domain>` using the pinned native Caddy binary with the deSEC DNS-01 module. |
+| `monitoring` | `10.10.0.20` | LXC container | 2 CPU / 2 GiB / 30 GiB | Prometheus, Grafana and Loki for Incus host metrics and native Incus logs. |
+| `hermes` | `10.10.0.40` | VM | 4 CPU / 5 GiB / 60 GiB | Hermes Agent with SSH and a graphical VNC session; the only VM. |
+| `dns` | `10.10.0.53` | LXC container | 1 CPU / 256 MiB / 2 GiB | Private tailnet split-DNS resolver for `*.lab.<domain>` (no public A records). |
+| `test-app` | `10.10.0.60` | LXC container | 1 CPU / 256 MiB / 3 GiB | Example backend used to verify Caddy proxying and firewall isolation. |
+
+`config/homelab.yaml` also declares the HTTP services (`caddy`, `test`,
+`hermes`, `grafana`) and the private `hermes-ssh` / `hermes-vnc` records.
+The table above is a derived view; the catalog is authoritative.
+
+### Runtime details
+
+* **Caddy** runs as an unprivileged LXC guest with the pinned native binary
+  (`/usr/local/bin/caddy`, user `caddy`, `CAP_NET_BIND_SERVICE`) built by
+  `scripts/build_caddy.sh` via rootless Podman/`xcaddy`
+  (`applications/caddy/Containerfile`) and copied by the bootstrap. There is no
+  container runtime inside the guest. The binary is Caddy 2.11.9 with
+  `caddy-dns/desec` v1.1.1; the deSEC token is in root-owned mode `0600`
+  `/etc/caddy/desec.env`, loaded by systemd.
+* **Caddyfile** renders an explicit `http://` site that permanently redirects
+  to `https://{host}{uri}`, a wildcard HTTPS route for `LAB_DOMAIN` and
+  `*.LAB_DOMAIN`, one route per catalog HTTP service (static response or
+  reverse proxy), and a 404 fallback. DNS-01 uses `tls_resolvers 1.1.1.1
+  9.9.9.9`, `propagation_delay 90s` and `propagation_timeout 10m`; ACME mode is
+  selected by `CADDY_ACME_MODE` (staging by default).
+* **DNS** (`dns` guest) runs dnsmasq as an authoritative non-recursive resolver
+  (`local=/<domain>/`, no `resolv` upstream) answering every name in the lab
+  zone with Caddy's address `10.10.0.10`, overridden by `dns_records`
+  (`hermes-ssh`, `hermes-vnc` → `10.10.0.40`). No lab service A/CNAME records
+  are published in public DNS; the public deSEC zone only contains delegation
+  NS records and `_acme-challenge` TXT records used by Caddy. Tailnet split DNS
+  points `lab.<domain>` at `10.10.0.53`.
+* **Monitoring** (`monitoring` guest) runs pinned Prometheus 3.17.0, Grafana
+  13.4.1 and Loki 3.7.11 archives from `versions.lock`. Prometheus scrapes the
+  host at `https://10.10.0.1:8444/1.0/metrics` with a client certificate
+  generated inside the guest; Loki receives Incus server logs directly through
+  Incus's native `logging.loki01.*` configuration (`http://10.10.0.20:3100`,
+  `instance=incus`, types `lifecycle,logging`). Grafana is exposed through
+  Caddy at `grafana.<lab_domain>`; Prometheus and Loki are not exposed through
+  Caddy. See `docs/operations.md` for retention, credentials and host settings.
+* **Hermes** is a VM with a desktop/VNC session and the pinned Hermes Agent
+  install (full browser/computer-use feature set), its own disk and a 2 GiB
+  swapfile. Its Ansible role configures SSH, VNC on display `:1`/port 5900, a
+  per-install webapp password in `/home/hermes/.hermes/webapp-password.txt`,
+  and the `hermes-gateway.service` drop-in exporting `DISPLAY=:1`. VNC/SSH are
+  restricted by the guest firewall and reached through private DNS
+  `hermes-ssh`/`hermes-vnc`; the webapp is reverse-proxied by Caddy on 9120.
+* **update-server** serves `/srv/update-mirror` with
+  `python3 -m http.server 8080`; the bootstrap's `site.yml` stages
+  `out/update-mirror` into `/srv/update-mirror/os` when `update_mirror_dir` is
+  provided. Reconciliation does not restage the mirror.
+* **test-app** is an example backend; **mgmt** is described in
+  `docs/operations.md`.
+
+## Network and firewall model
+
+Guests are never bridged onto Wi-Fi (802.11 infrastructure mode enforces the
+3-address frame format; arbitrary guest MACs cannot traverse the AP without
+WDS). Instead:
+
+```text
+guest eth0 -> homelab0 (10.10.0.1/24, NAT) -> host routing -> wlan0 -> Wi-Fi AP
+```
+
+The host is the only Tailscale node and advertises `10.10.0.0/24` (approve the
+subnet route in the tailnet console). Tailscale subnet-router SNAT is on by
+default, so guest firewalls allow both the host bridge address `10.10.0.1/32`
+and the original tailnet range `100.64.0.0/10`.
+
+Every guest gets an nftables input policy rendered from the catalog
+(`flush ruleset`, default-deny input, established/ICMP/DHCP replies baseline,
+ordered catalog rules, forwarded traffic dropped). Effective allowed ingress:
+
+| Guest | Allowed ingress |
+|---|---|
+| `caddy` | TCP 80 and 443 from the tailnet (`100.64.0.0/10`) and host SNAT (`10.10.0.1/32`). Port 80 only redirects to HTTPS and never serves application content. |
+| `dns` | UDP/TCP 53 from the tailnet, host SNAT and `mgmt` (`10.10.0.2`). |
+| `update-server` | TCP 8080 from the host (`10.10.0.1`) and `mgmt` (`10.10.0.2`). |
+| `test-app` | TCP 8080 from Caddy (`10.10.0.10`) only. |
+| `monitoring` | TCP 3000 (Grafana) from Caddy; TCP 3100 (Loki) from the host (`10.10.0.1`). |
+| `hermes` | TCP 9120 from Caddy; TCP 22 from `mgmt`, tailnet and host SNAT; TCP 5900 from tailnet and host SNAT. |
+| `mgmt` | TCP 22 from Hermes (`10.10.0.40`) only for the deploy SSH user; operator/Ansible access otherwise goes through the host Incus API. |
+
+Host firewall rules added by patch 0001 in `inet incus-osd input`:
+
+1. `iifname homelab0 ip saddr 10.10.0.2 tcp dport 8443 accept` — the
+   management guest reaches the host Incus API directly.
+2. `iifname != lo iifname != _tailscale0 tcp dport 8443 drop` — the Incus
+   API, IncusOS `/os` proxy and UI port are otherwise reachable only through
+   loopback and the real Tailscale interface (upstream names its tun
+   `_tailscale0`). LAN and other guest bridges stay dropped.
+3. Baseline accepts include DHCPv4/v6 client replies. The `wlan0` interface's
+   user rules accept UDP 41641 (Tailscale WireGuard) then drop all remaining
+   inbound LAN traffic.
+4. Forward filtering covers wireless devices like wired physical interfaces;
+   Incus NAT for `homelab0` masquerades guest traffic out `wlan0`.
+
+`incusbr0` remains available for Incus defaults and tests, but service guests
+are intentionally placed on `homelab0`. IPv4 is the supported target: the seed
+uses `dhcp4` on `wlan0`, and `homelab0` has `ipv6.address=none`; DHCPv6/SLAAC
+are not configured or tested.
+
+## Provisioning, updates and security pointers
+
+* Installation, seed modes and operator bootstrap: `docs/provisioning.md`.
+* Reconciliation loop, monitoring operations and troubleshooting:
+  `docs/operations.md` and `docs/troubleshooting.md`.
+* Custom update channel, publishing, rollback and recovery: `docs/updates.md`.
+* Security guarantees, credential exposure and signing keys: `docs/security.md`.
+* Build procedure and reproducibility: `docs/build.md`.
+
+## Adding a service
+
+Add an unprivileged LXC container entry (address, image, resources, role) to
+`config/homelab.yaml`, add any HTTP route to `http_services` or private record
+to `dns_records`, implement the guest role under `ansible/roles/`, and add its
+least-privilege firewall rules to `firewall_rules_for()` in
+`scripts/render_config.py`. Use a VM only when a service needs its own kernel
+or a desktop session that cannot reasonably run in a container. Prefer native
+packages inside the container over nested container runtimes unless a custom
+image is required (as with Caddy's deSEC module).

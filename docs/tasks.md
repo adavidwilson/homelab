@@ -2,7 +2,7 @@
 
 This file is generated from `mise.toml` by `./bin/mise run docs:tasks`
 (`mise generate task-docs`). Do not edit it by hand; edit task descriptions in
-`mise.toml` and regenerate. See [commands.md](commands.md) for detailed
+`mise.toml` and regenerate. See [development.md](development.md) for detailed
 arguments, tiers and examples.
 
 <!-- mise-tasks -->

@@ -4,12 +4,13 @@ Guidance for agents working in this repository.
 
 ## Read first
 
-- `docs/dev-environment.md` — client/environment model, host prerequisites,
+- `docs/development.md` — client/environment model, host prerequisites,
   fresh-clone quickstart, builder lifecycle, least-privilege host user,
-  known limitations.
-- `docs/commands.md` — canonical task API and environment variables.
-- `docs/FINAL_REPORT.md`, `docs/testing.md`, `docs/build.md` — historical
-  verification evidence and build/test details (do not rewrite history).
+  command reference and environment variables.
+- `docs/architecture.md` — authority model, upstream modifications, guest and
+  network architecture.
+- `docs/testing.md` and `docs/history.md` — test suite, verification status and
+  dated historical evidence (do not rewrite history).
 
 ## Command API and execution rules
 
@@ -42,24 +43,21 @@ Guidance for agents working in this repository.
   explicit.
 - Keep all network fetches behind the environment/toolchain provisioning and
   builder creation layers so a future offline cache (`mise run cache`) can be
-  added without redesign. Do not add CI, git hooks, or a secrets manager in
-  this effort.
+  added without redesign. CI, git hooks and a secrets manager are deferred.
 
 ## Repository safety
 
-- **Frozen Atlas deployment surface (read-only this effort):** `mgmt/`,
-  `scripts/reconcile.py`, `scripts/render_config.py`, `scripts/health_checks.py`,
-  `config/homelab.yaml`, `tofu/`, `ansible/` (plus anything they execute or
-  reference in ways that would change live reconcile behaviour). Do not modify
-  them; do not run live deployment commands against Atlas.
+- **Live Atlas deployment surface (read-only unless the task explicitly targets
+  Atlas):** `mgmt/`, `scripts/reconcile.py`, `scripts/render_config.py`,
+  `scripts/health_checks.py`, `config/homelab.yaml`, `tofu/`, `ansible/` (plus
+  anything they execute or reference in ways that would change live reconcile
+  behaviour). Do not run live deployment commands against Atlas.
 - `secrets/`, `keys/`, `out/`, `site.env`, `.mise/` are gitignored. Never
   print, echo, commit, or bake secret values; `secrets:check` reports status
   only and gives fix commands. Do not add large binaries, images, caches or
   artifacts to git.
-- The `repo-ux-refactor` branch landed on `main`; for future changes use
-  short-lived topic branches and never push `main` without David's approval.
-  Keep existing `main` history intact; landing is a rebased linear series
-  with the branch ref deleted.
+- For future changes use short-lived topic branches and never push `main`
+  without David's approval. Keep `main` history linear and intact.
 - Commit metadata convention: Author `David Wilson
   <66395161+adavidwilson@users.noreply.github.com>`, Committer `Hermes Agent
   <hermes@adavidwilson.com>`, and trailers
@@ -88,13 +86,9 @@ run as part of `./bin/mise run test` (`scripts/validate_project.sh` discovers
 `ruff format --check .` (frozen paths are already clean); when changing shell
 scripts, run `shellcheck` and `shfmt -i 2 -ci -d`.
 
-## Current phase
+## Current state
 
-Phase 1 (bootstrap slice) and Phase 2 (full consolidation) are implemented,
-validated, and landed on `main`: Makefile and legacy make targets removed,
-canonical mise task API finalized with per-task `--help` and the generated
-`docs/tasks.md` index, new wrappers/options (`build:caddy:clean`,
-`publish:update`, `test:e2e:tailnet`, `dist:site --single-usb`), active docs
-updated, and `lint`/`test` green on the builder and in the light dev
-container. Later phases (offline cache, CI, update automation, secure secret
-management) remain deferred.
+The repository tooling (pinned mise task API, shared Debian 13 toolchain, dev
+container and builder VM lifecycle) and the documentation consolidation are
+landed on `main`. Deferred work: offline cache/bundle, CI, git hooks, update
+automation and a secure secret manager.

@@ -455,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         if failures:
             print(
                 "Missing files are expected on a fresh clone; follow the `->` fix lines above. "
-                "See docs/dev-environment.md for the secret file list."
+                "See docs/development.md for the secret file list."
             )
     return 1 if failures else 0
 

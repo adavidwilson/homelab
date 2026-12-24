@@ -97,6 +97,11 @@ description = "Validate secrets/keys/site.env presence, format and permissions"
 tags = ["secrets"]
 run = "python3 scripts/dev/dispatch.py secrets:check"
 
+[tasks."secrets:admin-cert"]
+description = "Generate the operator admin client certificate pair in keys/"
+tags = ["secrets"]
+run = "python3 scripts/dev/dispatch.py secrets:admin-cert"
+
 # --- build / dist / e2e (heavy tier: builder VM) --------------------------
 [tasks."build:image"]
 description = "Build the production Wi-Fi IncusOS image (version optional: [--] YYYYMMDDHHMM)"

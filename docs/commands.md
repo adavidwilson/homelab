@@ -28,6 +28,7 @@ and dispatch are described in [dev-environment.md](dev-environment.md).
 | `test` | `bash scripts/validate_project.sh` (syntax, Python unit tests, patches, Go build/tests, seed hygiene, image checks when present). |
 | `setup` | `ansible-galaxy collection install -r ansible/requirements.yml` inside the environment. |
 | `secrets:check` | Validate `secrets/`, `keys/`, `site.env` presence/format/permissions without printing values. |
+| `secrets:admin-cert` | Generate `keys/admin-client.{key,crt}` inside the environment (auto-synced from a builder). |
 
 ## Heavy tier (builder VM only)
 

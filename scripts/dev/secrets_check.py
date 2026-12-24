@@ -324,7 +324,7 @@ class Checker:
                 "keys/admin-client.{key,crt}",
                 False,
                 "missing operator client certificate pair",
-                "bash scripts/gen_admin_cert.sh",
+                "bin/mise run secrets:admin-cert",
             )
         else:
             mode = stat.S_IMODE(admin_key.stat().st_mode)
@@ -349,7 +349,7 @@ class Checker:
                 else "file content is not PEM as expected",
                 ""
                 if cert_ok and key_ok
-                else "regenerate with bash scripts/gen_admin_cert.sh",
+                else "regenerate with bin/mise run secrets:admin-cert",
             )
 
         for rel, label, fix in [

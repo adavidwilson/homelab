@@ -252,7 +252,7 @@ ssh -i ~/.ssh/id_ed25519 -p <port> builder@127.0.0.1
   tracks none of them.
 
 Fix lines are printed for every failed item (create directories, write the
-value, `chmod`, `bash scripts/gen_admin_cert.sh`, or run `build:image` once to
+value, `chmod`, `bin/mise run secrets:admin-cert`, or run `build:image` once to
 generate the signing chain). Secrets are never baked into the container image
 (`.containerignore` excludes them), the builder cloud-init seed, or the repo.
 

@@ -71,6 +71,11 @@ TASKS: dict[str, TaskDef] = {
         "python3 scripts/dev/secrets_check.py",
         "Validate required secrets/keys/site.env (never prints values)",
     ),
+    "secrets:admin-cert": TaskDef(
+        "light",
+        "bash scripts/gen_admin_cert.sh",
+        "Generate the operator admin client certificate pair in keys/",
+    ),
     "env:shell": TaskDef(
         "light",
         "bash",

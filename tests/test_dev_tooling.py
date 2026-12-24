@@ -274,6 +274,7 @@ class TaskDefsDispatchTests(unittest.TestCase):
             "format",
             "test",
             "secrets:check",
+            "secrets:admin-cert",
             "env:shell",
             "setup",
         ):

@@ -58,7 +58,7 @@ and dispatch are described in [dev-environment.md](dev-environment.md).
 | `builder:create [--host local\|user@host] [options]` | Preflight, generate per-builder SSH key, boot Debian 13 cloud VM (`--cpus 8 --memory-gb 24 --disk-gb 200`), wait for SSH, provision pinned builder toolchain. Options: `--ssh-port N` (0 = auto), `--wait-timeout S`, `--authorize-key FILE` (repeatable), `--authorize-pubkey STRING` (repeatable), `--authorize-host-keys`. |
 | `builder:status` | Show host/port/resources, VM pid, guest SSH, toolchain profile/hash, durable file counts and sync state. |
 | `builder:ssh [-- command...]` | Interactive shell in the builder, or run one command. |
-| `builder:sync` | Pull durable outputs (`out/` excluding `out/cache` and `out/src`, plus `keys/`) back to the client and record the digest. |
+| `builder:sync` | Pull durable outputs (`out/` excluding `out/cache`, `out/src` and `out/test-e2e`, plus `keys/`) back to the client and record the digest (zstd-compressed, sparse-aware, changed files only). |
 | `builder:destroy [--force]` | Stop the VM, remove remote disk/seed/pid/logs and client state. Refuses when durable outputs are unsynced unless `--force`. |
 
 ## Environment variables

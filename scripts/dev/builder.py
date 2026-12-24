@@ -203,7 +203,7 @@ def durable_manifest(state: dict) -> dict[str, object]:
 cd /home/builder/homelab 2>/dev/null || exit 0
 for d in out keys; do
   [ -e "$d" ] || continue
-  find "$d" \( -path out/cache -o -path out/src \) -prune -o -type f -printf '%p\t%s\t%T@\n'
+  find "$d" \( -path out/cache -o -path out/src -o -path out/test-e2e \) -prune -o -type f -printf '%p\t%s\t%T@\n'
 done
 """
     proc = guest_run_script(state, script, timeout=120)
@@ -279,7 +279,11 @@ def sync_durable(state: dict, *, quiet: bool = False) -> dict[str, object]:
     if entries:
         transferred = _changed_durable_paths(root, entries)
         if transferred:
-            lines = ["cd /home/builder/homelab", "tar --no-recursion -cf - -- \\"]
+            use_zstd = shutil.which("zstd") is not None
+            tar_cmd = "tar --sparse --no-recursion -cf - -- \\"
+            if use_zstd:
+                tar_cmd += " | zstd -1 -c"
+            lines = ["cd /home/builder/homelab", tar_cmd]
             lines.append(
                 "  " + " \\\n  ".join(shlex.quote(str(e["path"])) for e in transferred)
             )
@@ -294,14 +298,19 @@ def sync_durable(state: dict, *, quiet: bool = False) -> dict[str, object]:
             assert proc.stdin is not None and proc.stdout is not None
             proc.stdin.write(script.encode())
             proc.stdin.close()
-            tar_proc = subprocess.Popen(
-                ["tar", "-C", str(root), "-xf", "-"],
+            if use_zstd:
+                extract_cmd = (
+                    f"zstd -d -c | tar --sparse -C {shlex.quote(str(root))} -xf -"
+                )
+            else:
+                extract_cmd = f"tar --sparse -C {shlex.quote(str(root))} -xf -"
+            extract = subprocess.run(
+                ["bash", "-c", extract_cmd],
                 stdin=proc.stdout,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
+                check=False,
             )
             proc.stdout.close()
-            _tar_out, tar_err = tar_proc.communicate()
             ssh_err = proc.stderr.read() if proc.stderr else b""
             ssh_rc = proc.wait()
             if ssh_rc != 0:
@@ -309,10 +318,10 @@ def sync_durable(state: dict, *, quiet: bool = False) -> dict[str, object]:
                     "failed to stream durable outputs from builder: "
                     + ssh_err.decode(errors="replace").strip()[-1000:]
                 )
-            if tar_proc.returncode != 0:
+            if extract.returncode != 0:
                 raise BuilderError(
                     "failed to extract durable outputs: "
-                    + tar_err.decode(errors="replace").strip()[-1000:]
+                    + (extract.stderr or b"").decode(errors="replace").strip()[-1000:]
                 )
         if not quiet:
             if transferred:
@@ -320,7 +329,7 @@ def sync_durable(state: dict, *, quiet: bool = False) -> dict[str, object]:
                 print(
                     f"synced durable outputs from builder: {len(transferred)} changed of "
                     f"{manifest['files']} files ({delta_bytes / 1048576:.1f} MiB transferred; "
-                    "out/, keys/; excludes out/cache, out/src)"
+                    "out/, keys/; excludes out/cache, out/src, out/test-e2e)"
                 )
             else:
                 print(

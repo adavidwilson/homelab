@@ -580,17 +580,12 @@ class RepoIntegrationTests(unittest.TestCase):
             '[tasks."builder:create"]',
             '[tasks."secrets:check"]',
             '[tasks."env:build"]',
-            '[tasks."docs:tasks"]',
             '[tasks."publish:update"]',
             '[tasks."builder:host:setup"]',
         ):
             self.assertIn(task, config)
         self.assertIn("raw_args = true", config)
         self.assertFalse((ROOT / "Makefile").exists())
-        tasks_doc = (ROOT / "docs" / "tasks.md").read_text()
-        self.assertIn("<!-- mise-tasks -->", tasks_doc)
-        for task in ("`doctor`", "`build:image`", "`builder:host:setup`"):
-            self.assertIn(task, tasks_doc)
 
     def test_toolchain_pin_files_exist(self):
         tc = ROOT / "env" / "toolchain"

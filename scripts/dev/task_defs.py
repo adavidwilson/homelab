@@ -340,7 +340,7 @@ def task_overview() -> str:
             lines.append(f"    {name:<22} {TASKS[name].description}")
     lines += [
         "",
-        "Other tasks defined in mise.toml: doctor, env:build, builder:*, docs:tasks",
-        "See also: ./bin/mise tasks  •  docs/tasks.md (generated index)",
+        "Other tasks defined in mise.toml: doctor, env:build, builder:*",
+        "See also: ./bin/mise tasks",
     ]
     return "\n".join(lines)

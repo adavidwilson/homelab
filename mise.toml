@@ -7,7 +7,6 @@
 #
 # Every task forwards arguments unchanged (raw_args) so `./bin/mise run <task>
 # --help` reaches the task's own help and script pass-through flags work.
-# Regenerate the task index with `./bin/mise run docs:tasks`.
 
 [bootstrap.packages]
 # Host client/builder prerequisites declared for Debian/Ubuntu (apt) and
@@ -47,11 +46,6 @@ description = "Open a shell in the light dev environment (builder-first, or cont
 tags = ["env"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py env:shell"
-
-[tasks."docs:tasks"]
-description = "Regenerate docs/tasks.md from the mise task definitions"
-tags = ["docs", "client"]
-run = "./bin/mise generate task-docs --inject --output docs/tasks.md"
 
 # --- lint / format / test (light tier) ------------------------------------
 [tasks.lint]

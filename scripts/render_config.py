@@ -38,6 +38,7 @@ def load_env_file(path):
     return env
 
 
+# Tailscale SNAT rewrites tailnet sources to 10.10.0.1; allow that and 100.64.0.0/10.
 def firewall_rules_for(name, guest, cfg):
     rules = []
     role = guest.get("role")

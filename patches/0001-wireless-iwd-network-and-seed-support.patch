@@ -682,7 +682,7 @@ index 382e08d2..b71d82ae 100644
  [Match]
 -{{- if eq .Type "veth-user"}}
 +{{- if eq .Type "wireless"}}
-+MACAddress={{.MatchMAC}}
++{{/* Wireless drivers may not expose PermanentMACAddress. */}}MACAddress={{.MatchMAC}}
 +{{- else if .MatchMAC}}
 +PermanentMACAddress={{.MatchMAC}}
 +{{- else if eq .Type "veth-user"}}
@@ -1400,7 +1400,7 @@ index 66d4e745..4d1988ec 100644
 +	}
 +
 +	// Restrict management API access (Incus and the IncusOS API proxied through it) to the
-+	// private tailnet and loopback. This applies even when no per-interface firewall rules
++	// private tailnet (_tailscale0) and loopback. This applies even when no per-interface firewall rules
 +	// are configured and covers Incus-managed bridges such as incusbr0.
 +	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "!=", "lo", "iifname", "!=", "_tailscale0", "tcp", "dport", "8443", "drop")
 +	if err != nil {
@@ -1863,7 +1863,7 @@ index 00000000..4d4eb129
 +}
 +
 +func tarHasFile(ctx context.Context, partition string, filename string) bool {
-+	out, err := exec.CommandContext(ctx, "tar", "-tf", partition).Output()
++	out, err := exec.CommandContext(ctx, "tar", "-tf", partition).Output() // combined -tf: duplicate -f silently fails
 +	if err != nil {
 +		return false
 +	}
@@ -1895,7 +1895,7 @@ index 00000000..4d4eb129
 +		return nil, errors.New("seed file not found: " + filename)
 +	}
 +
-+	out, err := exec.CommandContext(ctx, "tar", "-xOf", partition, filename).Output()
++	out, err := exec.CommandContext(ctx, "tar", "-xOf", partition, filename).Output() // combined -xOf: duplicate -f silently fails
 +	if err != nil {
 +		return nil, err
 +	}

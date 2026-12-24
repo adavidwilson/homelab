@@ -258,6 +258,19 @@ def _changed_durable_paths(
     return changed
 
 
+def trim_guest(state: dict) -> None:
+    """Drop guest page cache so free pages can be reclaimed by the host."""
+    try:
+        guest_run(
+            state,
+            "sync; sudo -n sh -c 'echo 3 > /proc/sys/vm/drop_caches'",
+            check=False,
+            timeout=60,
+        )
+    except (BuilderError, subprocess.TimeoutExpired, OSError):
+        pass
+
+
 def sync_durable(state: dict, *, quiet: bool = False) -> dict[str, object]:
     manifest = durable_manifest(state)
     entries = list(manifest["entries"])
@@ -323,6 +336,7 @@ def sync_durable(state: dict, *, quiet: bool = False) -> dict[str, object]:
         "at": _now(),
     }
     save_state(state)
+    trim_guest(state)
     return {
         "digest": manifest["digest"],
         "files": manifest["files"],
@@ -536,6 +550,7 @@ qemu-system-x86_64 \\
   -drive "file=$SEED,if=virtio,format=raw,readonly=on" \\
   -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$PORT-:22" \\
   -device virtio-net-pci,netdev=net0 \\
+  -device virtio-balloon-pci,free-page-reporting=on \\
   -object rng-random,filename=/dev/urandom,id=rng0 \\
   -device virtio-rng-pci,rng=rng0 \\
   -display none \\
@@ -808,6 +823,7 @@ def create(args: argparse.Namespace) -> int:
         return 1
     state["ready"] = True
     state["ready_at"] = _now()
+    trim_guest(state)
     save_state(state)
 
     print("\n== builder ready")

@@ -188,6 +188,7 @@ class BuilderUnitTests(unittest.TestCase):
         self.assertIn("hostfwd=tcp:127.0.0.1:$PORT-:22", script)
         self.assertIn("hostfwd", script)
         self.assertNotIn("0.0.0.0", script)
+        self.assertIn("virtio-balloon-pci,free-page-reporting=on", script)
         self.assertIn("-machine q35,accel=kvm", script)
         self.assertIn("-smp 8", script)
         self.assertIn("-m 24G", script)

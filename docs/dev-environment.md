@@ -333,6 +333,13 @@ ssh -i ~/.ssh/id_ed25519 -p 2322 builder@127.0.0.1
   regenerable `out/cache` and `out/src`) and `keys/`. Sync compares the remote
   path/size/mtime manifest with local files and transfers only missing or
   changed paths (a fresh checkout or first sync transfers everything).
+- QEMU runs with `-m` as configured (default 24 GiB) and exposes
+  `virtio-balloon-pci,free-page-reporting=on`; durable sync and builder
+  creation drop guest page caches so idle builders return free memory to the
+  host. Page cache from large image builds can still briefly occupy guest RAM
+  (reported as `buff/cache`; check `MemAvailable`), and on builds created
+  before balloon support the host QEMU RSS stays near the configured size
+  until `builder:destroy`.
 - `builder:destroy` computes a remote manifest digest of `out/` + `keys/` and
   refuses to destroy when it differs from the last synced digest. Run
   `builder:sync` first, or pass `--force` to discard unsynced state. Destroy

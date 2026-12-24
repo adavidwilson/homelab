@@ -87,6 +87,11 @@ native binary as a systemd service inside its container (no nested runtime).
 |---|---|
 | `upstream.lock` | Pinned upstream repository URL + commit (`464517a…`) |
 | `versions.lock` | Pinned tool, module, image and builder versions |
+| `mise.toml`, `bin/mise` | Canonical task API and checksum-pinned mise wrapper (self-bootstraps into ignored `.mise/`) |
+| `env/toolchain/` | Shared pinned Debian 13 toolchain definition (light container + builder VM) |
+| `env/dev/Containerfile` | Rootless Debian 13 dev container image (lint/format/host tests/operator wrappers) |
+| `scripts/dev/` | Host-side client tooling: `doctor`, task dispatch, builder lifecycle, cloud-init seed, `secrets:check` |
+| `docs/dev-environment.md`, `docs/commands.md` | Fresh-clone quickstart, host prerequisites, builder/secrets docs and command reference |
 | `patches/*.patch` | Locally maintained diffs against the pinned upstream commit |
 | `scripts/build.sh` | Clean-checkout, rootless build → raw USB image + GPT ISO |
 | `scripts/build_debs.py` | Builds `initrd-utils`/`microcode-metapackage` debs without debhelper |
@@ -120,11 +125,31 @@ builds there.
 
 ## Quick start
 
-Builder prerequisites (Debian 13, no root required): Python 3.13 + PyYAML,
-Git, Go ≥1.26 (tested 1.27.5), mkosi 27.1, OpenSSL, dpkg-deb, mtools, efitools
-(`cert-to-efi-sig-list`, `sign-efi-sig-list`), xorriso optional, QEMU, OVMF and
-swtpm for tests. See `docs/build.md` and `docs/testing.md` for the reference
-builder setup.
+The canonical development workflow uses the pinned mise wrapper
+(`./bin/mise`); repository tooling runs inside a rootless Debian 13 dev
+container or the ephemeral Debian 13 builder VM, never directly on the host
+OS. See [docs/dev-environment.md](docs/dev-environment.md) for host
+prerequisites and the fresh-clone quickstart, and
+[docs/commands.md](docs/commands.md) for the full command reference.
+
+```bash
+./bin/mise run doctor          # capability matrix + exact prerequisite fixes
+./bin/mise run lint            # shellcheck/shfmt/ruff/yamllint/ansible-lint/tofu/markdownlint
+./bin/mise run test            # scripts/validate_project.sh (patches, Go tests, seeds)
+./bin/mise run secrets:check   # validate secrets/keys/site.env presence/format/perms
+
+./bin/mise run builder:create --host <kvm-host> --authorize-host-keys
+./bin/mise run build:test-image -- 202612241200
+./bin/mise run test:e2e
+./bin/mise run build:image -- 202612241200
+./bin/mise run build:caddy
+./bin/mise run dist:site -- 202612241200
+./bin/mise run builder:sync
+./bin/mise run builder:destroy
+```
+
+The existing Makefile targets remain during the Phase 1 transition; the
+underlying build and test scripts are unchanged:
 
 ```bash
 # 1. Validate patches, Go tests, seed hygiene and image structure

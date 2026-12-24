@@ -36,9 +36,10 @@ Guidance for agents working in this repository.
 - Use `HOMELAB_TARGET=builder|container` only for explicit overrides; heavy
   tasks require a builder, operator tasks always require the light container.
 - `builder:destroy` must not silently lose durable state. Durable manifest is
-  `out/` (excluding `out/cache`, `out/src`) and `keys/`; tasks auto-sync after
-  running on the builder, and destroy refuses when the remote digest differs
-  from the last synced digest unless `--force` is explicit.
+  `out/` (excluding `out/cache`, `out/src` and `out/test-e2e`) and `keys/`;
+  tasks auto-sync after running on the builder, and destroy refuses when the
+  remote digest differs from the last synced digest unless `--force` is
+  explicit.
 - Keep all network fetches behind the environment/toolchain provisioning and
   builder creation layers so a future offline cache (`mise run cache`) can be
   added without redesign. Do not add CI, git hooks, or a secrets manager in
@@ -55,9 +56,10 @@ Guidance for agents working in this repository.
   print, echo, commit, or bake secret values; `secrets:check` reports status
   only and gives fix commands. Do not add large binaries, images, caches or
   artifacts to git.
-- Work on the temporary branch (`repo-ux-refactor`), never push `main` until
-  the final approved landing. Keep existing `main` history intact; the final
-  landing is a rebased linear series with the branch ref deleted.
+- The `repo-ux-refactor` branch landed on `main`; for future changes use
+  short-lived topic branches and never push `main` without David's approval.
+  Keep existing `main` history intact; landing is a rebased linear series
+  with the branch ref deleted.
 - Commit metadata convention: Author `David Wilson
   <66395161+adavidwilson@users.noreply.github.com>`, Committer `Hermes Agent
   <hermes@adavidwilson.com>`, and trailers
@@ -88,11 +90,11 @@ scripts, run `shellcheck` and `shfmt -i 2 -ci -d`.
 
 ## Current phase
 
-Phase 1 (bootstrap slice) and Phase 2 (full consolidation) are implemented and
-validated on `repo-ux-refactor`: Makefile and legacy make targets removed,
+Phase 1 (bootstrap slice) and Phase 2 (full consolidation) are implemented,
+validated, and landed on `main`: Makefile and legacy make targets removed,
 canonical mise task API finalized with per-task `--help` and the generated
 `docs/tasks.md` index, new wrappers/options (`build:caddy:clean`,
 `publish:update`, `test:e2e:tailnet`, `dist:site --single-usb`), active docs
 updated, and `lint`/`test` green on the builder and in the light dev
-container. The final rebased linear landing on `main` is pending David's
-approval; do not push `main` until then.
+container. Later phases (offline cache, CI, update automation, secure secret
+management) remain deferred.

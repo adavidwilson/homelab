@@ -161,8 +161,8 @@ exists inside the ephemeral builder VM.
 ### On the Arch desktop (light tier + builder host)
 
 ```fish
-git clone -b repo-ux-refactor https://github.com/adavidwilson/homelab.git ~/homelab-refactor
-cd ~/homelab-refactor
+git clone https://github.com/adavidwilson/homelab.git ~/homelab
+cd ~/homelab
 ./bin/mise run doctor
 ```
 
@@ -248,7 +248,7 @@ Then check capabilities, create the builder, and verify. Pass `--ssh-port
 2322` (or 2323-2325) so it matches the sshd `PermitOpen` restriction:
 
 ```bash
-cd ~/homelab   # repo checkout on branch repo-ux-refactor
+cd ~/homelab   # repo checkout on main
 ./bin/mise run doctor --host desktop
 ./bin/mise run builder:create --host desktop --ssh-port 2322
 ./bin/mise run builder:status
@@ -417,8 +417,8 @@ generate the signing chain). Secrets are never baked into the container image
   all active entry points are mise tasks with `--help` and a generated
   `docs/tasks.md` index (`./bin/mise run docs:tasks`); additional build/test
   wrappers (`build:caddy:clean`, `publish:update`, `test:e2e:tailnet`) and
-  `dist:site --single-usb` cover the former direct-script workflows. The final
-  rebased linear landing on `main` happens only after David's approval.
+  `dist:site --single-usb` cover the former direct-script workflows. The
+  rebased linear series has landed on `main`.
 - Builder state is client-local. A builder created with `--host local` on the
   desktop is used there; the shared flow is Hermes creating the builder over
   rootless SSH to the desktop's dedicated `homelab-builder` account (with

@@ -58,25 +58,57 @@ def _strip_fenced_code(text: str) -> list[str]:
 
 
 class DocumentationTests(unittest.TestCase):
+    @staticmethod
+    def _heading_slugs(path: Path) -> set[str]:
+        """Approximate GitHub heading anchors for simple internal checks."""
+        slugs: set[str] = set()
+        counts: dict[str, int] = {}
+        for line in _strip_fenced_code(path.read_text()):
+            match = re.match(r"^#{1,6}\s+(.*?)\s*$", line)
+            if not match:
+                continue
+            heading = re.sub(r"`([^`]*)`", r"\1", match.group(1))
+            heading = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", heading)
+            heading = heading.lower()
+            heading = re.sub(r"[^\w\s-]", "", heading)
+            base = re.sub(r"\s", "-", heading).strip("-")
+            slug = base
+            while slug in slugs:
+                counts[base] = counts.get(base, 0) + 1
+                slug = f"{base}-{counts[base]}"
+            slugs.add(slug)
+        return slugs
+
     def test_internal_markdown_links_resolve(self):
         problems = []
+        slugs_cache: dict[Path, set[str]] = {}
         for path in MARKDOWN_FILES:
             text = path.read_text()
             for line in _strip_fenced_code(text):
                 for match in LINK_RE.finditer(line):
                     target = match.group(1).strip()
-                    if not target or target.startswith(("#", "mailto:")):
+                    if not target or target.startswith("mailto:"):
                         continue
                     if SCHEME_RE.match(target):
                         continue
-                    rel = target.split("#", 1)[0].split("?", 1)[0]
-                    if not rel:
-                        continue
-                    resolved = (path.parent / rel).resolve()
+                    path_part, _, anchor = target.partition("#")
+                    path_part = path_part.split("?", 1)[0]
+                    resolved = (
+                        (path.parent / path_part).resolve() if path_part else path
+                    )
                     if not resolved.exists():
                         problems.append(
                             f"{path.relative_to(ROOT)}: broken link {target!r}"
                         )
+                        continue
+                    if anchor and resolved.suffix == ".md" and resolved.is_file():
+                        slugs = slugs_cache.setdefault(
+                            resolved, self._heading_slugs(resolved)
+                        )
+                        if anchor not in slugs:
+                            problems.append(
+                                f"{path.relative_to(ROOT)}: missing heading anchor {target!r}"
+                            )
         self.assertEqual(problems, [], "\n".join(problems))
 
     def test_documentation_index_lists_all_docs(self):

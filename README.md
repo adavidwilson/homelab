@@ -169,11 +169,9 @@ historical evidence is in [docs/history.md](docs/history.md). Live operational
 status is not tracked in this repository — query `homelab-status` /
 `/var/lib/homelab/reconcile-status.json` and `health_checks.py` on `mgmt`.
 
-- **Host-side validation (`./bin/mise run test`, 2026-12-24):** 28 passed,
-  0 failed on this checkout; 110 Python unit tests. The four patches apply and
-  the Go build/tests, gofmt, patch assertions, GPT raw/ISO checks, baked-app
-  header checks, production manifest checks and UKI signature verification
-  pass. Seed hygiene was skipped because this checkout has no `secrets/`.
+- **Host-side validation (`./bin/mise run test`, 2026-12-24):** passed on
+  this checkout; see [docs/testing.md](docs/testing.md) for the exact check and
+  unit-test counts and seed-hygiene skip condition.
 - **QEMU E2E (last recorded 2026-12-22, not re-run during the docs cleanup):**
   wired **19/19**, Wi-Fi **43/43**; bootstrap + A/B update + gpu-support +
   rollback **97 RESULT lines, 0 failures**; full operator bootstrap (six guests

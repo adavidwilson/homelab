@@ -410,9 +410,9 @@ generate the signing chain). Secrets are never baked into the container image
   `build:test-image`, `build:image`, `build:caddy`,
   `dist:site --mode base`, zstd/sparse incremental durable sync with verified
   image/deploy checksums, and clean `builder:destroy`. The light dev container
-  has not been executed yet (Hermes has no Podman/KVM); build it with
-  `env:build` on a Podman host. Default 8 vCPU / 24 GiB / 200 GiB sizing has
-  not yet been tuned lower.
+  image was also validated inside the builder VM via nested rootless Podman:
+  image build, `lint` and `test` (23 checks passed, 96 unit tests) all passed.
+  Default 8 vCPU / 24 GiB / 200 GiB sizing has not yet been tuned lower.
 - Builder state is client-local. A builder created with `--host local` on the
   desktop is used there; the shared flow is Hermes creating the builder over
   rootless SSH to the desktop's dedicated `homelab-builder` account (with

@@ -3,6 +3,7 @@ ca-certificates
 curl
 git
 jq
+libatomic1
 openssh-client
 openssl
 python3

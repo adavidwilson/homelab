@@ -160,6 +160,7 @@ if [ "$PROFILE" = builder ]; then
     usermod -aG kvm builder
     # Rootless Podman/buildah in a non-interactive SSH session must not try to
     # use the systemd user cgroup manager (no session bus -> crun auth failure).
+    install -d -m 700 -o builder -g builder /home/builder/.config
     install -d -m 700 -o builder -g builder /home/builder/.config/containers
     cat >/home/builder/.config/containers/containers.conf <<'CONTAINERS_CONF'
 [engine]

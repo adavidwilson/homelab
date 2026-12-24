@@ -197,8 +197,8 @@ gaps were closed:
   `BackendState=Running`, self IP, peers, `tailscale ping` pong via DERP,
   `10.10.0.0/24` advertised, seed scrubbed). Client: **29 checks, 0 failed** —
   `hermes-ssh.lab.example.com` resolves to `10.10.0.40`, root and `hermes`
-  SSH login succeed, `hermes-vnc.lab.example.com:5900` returns RFB 3.8
-  + VncAuth, `https://hermes.lab.example.com` serves the sign-in page,
+  SSH login succeed, `hermes-vnc.lab.example.com:5900` returns RFB 3.8 + VncAuth,
+  `https://hermes.lab.example.com` serves the sign-in page,
   basic password login succeeds, `/api/auth/me` reports provider `basic` and
   `/api/status` reports `gateway_running=true`/`auth_required=true`; Caddy
   staging cert verified without `-k` (`caddy` 200, `test` 200, wildcard 404).

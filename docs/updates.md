@@ -142,8 +142,8 @@ unless one has upstream's production keys. Therefore:
   listener, re-syncs version-tied applications (gpu-support) to the backup OS
   version, and update checks skip re-staging the "problematic" newer version.
   Reboot with `{"next_boot_version":"newest"}` to return to the new slot.
-  `scripts/test_bootstrap_e2e.py --update-v1 <V1> --update-v2 <V2> --update-mirror
-  <dir>` exercises update V1→V2 from the appliance's own `update-server` guest,
+  `scripts/test_bootstrap_e2e.py --update-v1 V1 --update-v2 V2 --update-mirror`
+  `DIR` exercises update V1→V2 from the appliance's own `update-server` guest,
   rollback to V1, refusal to re-stage V2 while on the backup slot, and return
   to V2. In that test the `next_boot_version: oldest` API request wrote
   `LoaderEntryOneShot` for the older UKI, but systemd-boot 263 under OVMF still

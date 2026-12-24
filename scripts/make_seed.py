@@ -204,7 +204,9 @@ def provider_yaml(mode: str, env: dict) -> str | None:
     if mode == "real":
         server_url = env["UPDATE_SERVER_URL"]
     elif mode in ("test-wired", "test-wifi", "test-tailnet"):
-        server_url = os.environ.get("TEST_UPDATE_SERVER_URL", "http://10.10.0.3:8080/os")
+        server_url = os.environ.get(
+            "TEST_UPDATE_SERVER_URL", "http://10.10.0.3:8080/os"
+        )
     else:
         return None
     return (

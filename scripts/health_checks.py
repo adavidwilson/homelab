@@ -64,6 +64,15 @@ def load_dns_records():
 
 
 def load_catalog_guests():
+    fallback = [
+        "mgmt",
+        "update-server",
+        "caddy",
+        "dns",
+        "test-app",
+        "monitoring",
+        "hermes",
+    ]
     try:
         import yaml
 
@@ -72,8 +81,8 @@ def load_catalog_guests():
         if isinstance(guests, dict) and guests:
             return [str(name) for name in guests]
     except Exception:  # noqa: BLE001
-        pass
-    return ["mgmt", "update-server", "caddy", "dns", "test-app", "monitoring", "hermes"]
+        return fallback
+    return fallback
 
 
 def catalog_guest_checks(states, catalog=None):
@@ -140,7 +149,16 @@ def main():
         result["guest_monitoring"] = "pass"
         for svc in ("prometheus", "grafana", "loki"):
             rc, out, _ = sh(
-                ["incus", "exec", "-T", "monitoring", "--", "systemctl", "is-active", svc]
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "monitoring",
+                    "--",
+                    "systemctl",
+                    "is-active",
+                    svc,
+                ]
             )
             result[f"monitoring_{svc}_service"] = (
                 "pass" if rc == 0 and out == "active" else "fail"
@@ -159,9 +177,7 @@ def main():
                 "http://127.0.0.1:9090/-/ready",
             ]
         )
-        result["prometheus_ready"] = (
-            "pass" if rc == 0 and "Ready" in out else "fail"
-        )
+        result["prometheus_ready"] = "pass" if rc == 0 and "Ready" in out else "fail"
         rc, out, _ = sh(
             [
                 "incus",
@@ -240,17 +256,15 @@ def main():
                 "--",
                 "sh",
                 "-c",
-                "pw=$(cat /etc/grafana/admin-password); "
-                "curl -fsS --max-time 5 -u admin:$pw http://127.0.0.1:3000/api/datasources",
+                (
+                    "pw=$(cat /etc/grafana/admin-password); "
+                    "curl -fsS --max-time 5 -u admin:$pw http://127.0.0.1:3000/api/datasources"
+                ),
             ]
         )
         try:
             datasources = json.loads(out)
-            ds_names = {
-                str(d.get("name"))
-                for d in datasources
-                if isinstance(d, dict)
-            }
+            ds_names = {str(d.get("name")) for d in datasources if isinstance(d, dict)}
         except Exception:  # noqa: BLE001
             ds_names = set()
         result["grafana_datasources"] = (
@@ -265,23 +279,21 @@ def main():
                 "--",
                 "sh",
                 "-c",
-                "pw=$(cat /etc/grafana/admin-password); "
-                "curl -fsS --max-time 5 -u admin:$pw "
-                "'http://127.0.0.1:3000/api/search?type=dash-db'",
+                (
+                    "pw=$(cat /etc/grafana/admin-password); "
+                    "curl -fsS --max-time 5 -u admin:$pw "
+                    "'http://127.0.0.1:3000/api/search?type=dash-db'"
+                ),
             ]
         )
         try:
             dashboards = json.loads(out)
             dash_titles = {
-                str(d.get("title"))
-                for d in dashboards
-                if isinstance(d, dict)
+                str(d.get("title")) for d in dashboards if isinstance(d, dict)
             }
         except Exception:  # noqa: BLE001
             dash_titles = set()
-        result["grafana_dashboards"] = (
-            "pass" if dash_titles == {"Incus"} else "fail"
-        )
+        result["grafana_dashboards"] = "pass" if dash_titles == {"Incus"} else "fail"
         rc, out, _ = sh(
             [
                 "incus",
@@ -291,9 +303,11 @@ def main():
                 "--",
                 "sh",
                 "-c",
-                "test -s /etc/prometheus/tls/incus-host.crt && "
-                "test -s /etc/prometheus/tls/metrics.crt && "
-                "test -s /etc/prometheus/tls/metrics.key",
+                (
+                    "test -s /etc/prometheus/tls/incus-host.crt && "
+                    "test -s /etc/prometheus/tls/metrics.crt && "
+                    "test -s /etc/prometheus/tls/metrics.key"
+                ),
             ]
         )
         result["monitoring_tls_files_present"] = "pass" if rc == 0 else "fail"
@@ -306,21 +320,18 @@ def main():
                 "--",
                 "sh",
                 "-c",
-                "grep -q -- '--storage.tsdb.retention.time=30d' "
-                "/etc/systemd/system/prometheus.service && "
-                "grep -q 'retention_period: 336h' /etc/loki/loki-config.yaml",
+                (
+                    "grep -q -- '--storage.tsdb.retention.time=30d' "
+                    "/etc/systemd/system/prometheus.service && "
+                    "grep -q 'retention_period: 336h' /etc/loki/loki-config.yaml"
+                ),
             ]
         )
         result["monitoring_retention_config"] = "pass" if rc == 0 else "fail"
-        rc, out, _ = sh(
-            ["incus", "exec", "-T", "monitoring", "--", "ss", "-ltn"]
-        )
+        rc, out, _ = sh(["incus", "exec", "-T", "monitoring", "--", "ss", "-ltn"])
         result["monitoring_listeners"] = (
             "pass"
-            if rc == 0
-            and "127.0.0.1:9090" in out
-            and ":3100" in out
-            and ":3000" in out
+            if rc == 0 and "127.0.0.1:9090" in out and ":3100" in out and ":3000" in out
             else "fail"
         )
         rc, _, _ = sh(
@@ -332,8 +343,10 @@ def main():
                 "--",
                 "sh",
                 "-c",
-                "if curl -s --max-time 3 -k https://10.10.0.1:8443/1.0 >/dev/null 2>&1; "
-                "then exit 1; else exit 0; fi",
+                (
+                    "if curl -s --max-time 3 -k https://10.10.0.1:8443/1.0 >/dev/null 2>&1; "
+                    "then exit 1; else exit 0; fi"
+                ),
             ],
             timeout=15,
         )
@@ -387,7 +400,11 @@ def main():
                 for r in q.get("data", {}).get("result", [])
                 if isinstance(r, dict)
             ]
-            target_up = q.get("status") == "success" and bool(vals) and all(v == "1" for v in vals)
+            target_up = (
+                q.get("status") == "success"
+                and bool(vals)
+                and all(v == "1" for v in vals)
+            )
         except Exception:  # noqa: BLE001
             target_up = False
         result["prometheus_incus_target_up"] = "pass" if target_up else "fail"
@@ -412,9 +429,8 @@ def main():
         )
         try:
             lq = json.loads(out)
-            logs_present = (
-                lq.get("status") == "success"
-                and bool(lq.get("data", {}).get("result"))
+            logs_present = lq.get("status") == "success" and bool(
+                lq.get("data", {}).get("result")
             )
         except Exception:  # noqa: BLE001
             logs_present = False
@@ -562,7 +578,9 @@ def main():
         target = f"https://caddy.{lab_domain}/"
         result["caddy_http_redirect"] = (
             "pass"
-            if rc == 0 and out.split()[:1] in (["301"], ["308"]) and out.split()[1:2] == [target]
+            if rc == 0
+            and out.split()[:1] in (["301"], ["308"])
+            and out.split()[1:2] == [target]
             else "fail"
         )
         rc, out, _ = sh(
@@ -655,9 +673,7 @@ def main():
 
     if "hermes" in states:
         result["guest_hermes"] = "pass" if states["hermes"] == "RUNNING" else "fail"
-        result["hermes_ssh_host_key"] = (
-            "pass" if verify_hermes_host_key() else "fail"
-        )
+        result["hermes_ssh_host_key"] = "pass" if verify_hermes_host_key() else "fail"
         remote = (
             "printf 'ssh=%s\\n' \"$(systemctl is-active ssh || true)\"; "
             "printf 'vnc=%s\\n' \"$(systemctl is-active hermes-vnc || true)\"; "
@@ -700,7 +716,9 @@ def main():
         result["hermes_vnc_listener"] = (
             "pass" if vals.get("vnc_listener") == "1" else "fail"
         )
-        result["hermes_agent_installed"] = "pass" if vals.get("agent") == "1" else "fail"
+        result["hermes_agent_installed"] = (
+            "pass" if vals.get("agent") == "1" else "fail"
+        )
 
     print(json.dumps(result, indent=2))
     return 0 if all(v == "pass" for v in result.values()) else 1

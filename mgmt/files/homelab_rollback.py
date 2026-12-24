@@ -13,8 +13,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, "/usr/local/lib/homelab-ops")
-from lib import (  # noqa: E402
-    APPLIED,
+from lib import (
     BARE,
     CHANGES,
     LOCK,
@@ -23,9 +22,7 @@ from lib import (  # noqa: E402
     SHA_RE,
     STATE,
     STATUS,
-    analyze_change,
     atomic_write_json,
-    atomic_write_text,
     caddy_certs_from_tar,
     caddy_tar_bytes,
     git,
@@ -69,9 +66,7 @@ def clear_dirty_marker():
 
 
 def snapshot_exists(guest, snap):
-    p = incus(
-        ["snapshot", "list", guest, "--format", "csv", "-c", "n"], check=False
-    )
+    p = incus(["snapshot", "list", guest, "--format", "csv", "-c", "n"], check=False)
     return snap in {line.strip() for line in p.stdout.splitlines() if line.strip()}
 
 
@@ -85,7 +80,10 @@ def validate_manifest(change_id):
     manifest = json.loads(manifest_path.read_text())
     if manifest.get("id") != change_id:
         raise RuntimeError("manifest id mismatch")
-    if manifest.get("status") != "active" and manifest.get("status") != "rollback_failed":
+    if (
+        manifest.get("status") != "active"
+        and manifest.get("status") != "rollback_failed"
+    ):
         raise RuntimeError(
             f"change {change_id} status is {manifest.get('status')!r}, not active"
         )
@@ -267,7 +265,9 @@ def main_impl(change_id, manifest_path, manifest, change_dir, state_backup):
                 f"baseline plan has non-update action for {name}: {acts}; refusing"
             )
     if guests_plan:
-        log(f"rollback {change_id}: applying baseline config updates for {sorted(guests_plan)}")
+        log(
+            f"rollback {change_id}: applying baseline config updates for {sorted(guests_plan)}"
+        )
         run(
             [
                 "tofu",
@@ -376,7 +376,9 @@ def main_impl(change_id, manifest_path, manifest, change_dir, state_backup):
                     f"caddy /var/lib/caddy changed after rollback: {tree_after} != {manifest['caddy']['tree_sha256']}"
                 )
             new_tar = caddy_tar_bytes()
-            before_shas = sorted(c["sha256"] for c in manifest["caddy"].get("certs", []))
+            before_shas = sorted(
+                c["sha256"] for c in manifest["caddy"].get("certs", [])
+            )
             after_shas = sorted(c["sha256"] for c in caddy_certs_from_tar(new_tar))
             if before_shas != after_shas:
                 raise RuntimeError("caddy certificate files changed after rollback")
@@ -420,7 +422,9 @@ def main_impl(change_id, manifest_path, manifest, change_dir, state_backup):
     atomic_write_json(manifest_path, manifest, mode=0o600)
     print(json.dumps(result, indent=2))
     if not healthy:
-        log(f"rollback {change_id}: incomplete (health degraded) state={result['state']}")
+        log(
+            f"rollback {change_id}: incomplete (health degraded) state={result['state']}"
+        )
         raise SystemExit(1)
     clear_dirty_marker()
     log(f"rollback {change_id}: complete state={result['state']}")
@@ -440,7 +444,7 @@ def main():
         change_dir, manifest, state_backup = validate_manifest(args.change_id)
         manifest_path = change_dir / "manifest.json"
         main_impl(args.change_id, manifest_path, manifest, change_dir, state_backup)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         log(f"rollback {args.change_id}: FAILED: {exc}")
         if manifest_path and manifest is not None:
             manifest["status"] = "rollback_failed"

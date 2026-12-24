@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Shared helpers for root-owned homelab management operations."""
 
 import json
@@ -188,7 +187,15 @@ def _render_commit_outputs(commit):
     tmp = Path(tempfile.mkdtemp(prefix="scope-render-"))
     try:
         archive = run_bytes(
-            ["git", "-c", "core.hooksPath=/dev/null", "-C", str(REPO), "archive", commit]
+            [
+                "git",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-C",
+                str(REPO),
+                "archive",
+                commit,
+            ]
         )
         run_bytes(["tar", "-x", "-C", str(tmp)], input_bytes=archive)
         site_env = REPO / "site.env"
@@ -208,15 +215,25 @@ def _render_commit_outputs(commit):
             ],
             timeout=120,
         )
-        gv = yaml.safe_load((tmp / "out" / "inventory" / "group_vars" / "all.yml").read_text()) or {}
-        inv = yaml.safe_load((tmp / "out" / "inventory" / "hosts.yml").read_text()) or {}
+        gv = (
+            yaml.safe_load(
+                (tmp / "out" / "inventory" / "group_vars" / "all.yml").read_text()
+            )
+            or {}
+        )
+        inv = (
+            yaml.safe_load((tmp / "out" / "inventory" / "hosts.yml").read_text()) or {}
+        )
         return gv, inv
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _add_existing_target(result, base_guests, head_guests, name):
-    if name in head_guests and (head_guests.get(name) or {}).get("role") != "management":
+    if (
+        name in head_guests
+        and (head_guests.get(name) or {}).get("role") != "management"
+    ):
         result["targets"].add(name)
         if name in base_guests:
             result["modified"].add(name)
@@ -232,7 +249,13 @@ def _semantic_render_scope(base, head, result, base_cfg, head_cfg):
         return
     base_guests = (base_cfg or {}).get("guests") or {}
     head_guests = (head_cfg or {}).get("guests") or {}
-    per_guest_keys = {"guest_firewall", "guest_ips", "guest_roles", "http_services", "dns_records"}
+    per_guest_keys = {
+        "guest_firewall",
+        "guest_ips",
+        "guest_roles",
+        "http_services",
+        "dns_records",
+    }
     for key in set(gb) & set(gh):
         if key in per_guest_keys:
             continue
@@ -273,17 +296,17 @@ def _semantic_render_scope(base, head, result, base_cfg, head_cfg):
         for name, guest in head_guests.items():
             if (guest or {}).get("role") == "dns":
                 _add_existing_target(result, base_guests, head_guests, name)
-    bh = ((ib.get("all") or {}).get("hosts") or {})
-    hh = ((ih.get("all") or {}).get("hosts") or {})
+    bh = (ib.get("all") or {}).get("hosts") or {}
+    hh = (ih.get("all") or {}).get("hosts") or {}
     for name in set(bh) | set(hh):
         if bh.get(name) != hh.get(name):
             _add_existing_target(result, base_guests, head_guests, name)
-    bg = ((ib.get("all") or {}).get("children") or {})
-    hg = ((ih.get("all") or {}).get("children") or {})
+    bg = (ib.get("all") or {}).get("children") or {}
+    hg = (ih.get("all") or {}).get("children") or {}
     for group in set(bg) | set(hg):
         if bg.get(group) != hg.get(group):
             if group.startswith("role_"):
-                role = group[len("role_"):]
+                role = group[len("role_") :]
                 if role == "management":
                     result["manual_mgmt"] = True
                 else:
@@ -304,14 +327,28 @@ def _semantic_site_scope(base, head, result, base_cfg, head_cfg):
     import yaml
 
     try:
-        base_doc = yaml.safe_load(git(["show", f"{base}:ansible/playbooks/site.yml"]).stdout) or []
-        head_doc = yaml.safe_load(git(["show", f"{head}:ansible/playbooks/site.yml"]).stdout) or []
+        base_doc = (
+            yaml.safe_load(git(["show", f"{base}:ansible/playbooks/site.yml"]).stdout)
+            or []
+        )
+        head_doc = (
+            yaml.safe_load(git(["show", f"{head}:ansible/playbooks/site.yml"]).stdout)
+            or []
+        )
     except Exception as exc:  # noqa: BLE001
         result["shared_all"] = True
         result["notes"].append(f"site.yml could not be compared: {exc}")
         return
-    bmap = {_site_play_key(p): json.dumps(p, sort_keys=True) for p in base_doc if isinstance(p, dict)}
-    hmap = {_site_play_key(p): json.dumps(p, sort_keys=True) for p in head_doc if isinstance(p, dict)}
+    bmap = {
+        _site_play_key(p): json.dumps(p, sort_keys=True)
+        for p in base_doc
+        if isinstance(p, dict)
+    }
+    hmap = {
+        _site_play_key(p): json.dumps(p, sort_keys=True)
+        for p in head_doc
+        if isinstance(p, dict)
+    }
     if bmap == hmap:
         return
     base_guests = (base_cfg or {}).get("guests") or {}
@@ -319,7 +356,14 @@ def _semantic_site_scope(base, head, result, base_cfg, head_cfg):
     for key in set(bmap) | set(hmap):
         if bmap.get(key) == hmap.get(key):
             continue
-        p = next((p for p in (head_doc if key in hmap else base_doc) if isinstance(p, dict) and _site_play_key(p) == key), None)
+        p = next(
+            (
+                p
+                for p in (head_doc if key in hmap else base_doc)
+                if isinstance(p, dict) and _site_play_key(p) == key
+            ),
+            None,
+        )
         if not p:
             result["shared_all"] = True
             continue
@@ -327,8 +371,13 @@ def _semantic_site_scope(base, head, result, base_cfg, head_cfg):
         if hosts == "all:!role_management":
             result["shared_all"] = True
             result["notes"].append("site.yml generic service play changed")
-        elif hosts.startswith("role_") and "/" not in hosts and "," not in hosts and ":" not in hosts:
-            role = hosts[len("role_"):]
+        elif (
+            hosts.startswith("role_")
+            and "/" not in hosts
+            and "," not in hosts
+            and ":" not in hosts
+        ):
+            role = hosts[len("role_") :]
             if role == "management":
                 result["manual_mgmt"] = True
             elif key in hmap:
@@ -357,9 +406,7 @@ def _parse_versions_text(text):
 def _versions_roles(head, keys):
     roles = set()
     for key in sorted(keys):
-        proc = git(
-            ["grep", "-l", "-F", key, head, "--", "ansible/roles"], check=False
-        )
+        proc = git(["grep", "-l", "-F", key, head, "--", "ansible/roles"], check=False)
         if proc.returncode not in (0, 1):
             raise RuntimeError(f"git grep failed for versions key {key}: {proc.stderr}")
         for line in proc.stdout.splitlines():
@@ -416,32 +463,30 @@ def analyze_change(base, head):
             versions_changed = True
         elif f == "config/homelab.yaml":
             catalog_changed = True
-        elif f.startswith("tofu/"):
-            continue
-        elif f.startswith(
-            (
-                "scripts/",
-                "docs/",
-                "seed/",
-                "test/",
-                "tests/",
-                "patches/",
-                "applications/",
-                "LICENSES/",
+        elif (
+            f.startswith(
+                (
+                    "tofu/",
+                    "scripts/",
+                    "docs/",
+                    "seed/",
+                    "test/",
+                    "tests/",
+                    "patches/",
+                    "applications/",
+                    "LICENSES/",
+                )
             )
-        ) or f in KNOWN_NO_ANSIBLE_FILES:
+            or f in KNOWN_NO_ANSIBLE_FILES
+        ):
             continue
         else:
             result["shared_all"] = True
 
     if versions_changed:
         try:
-            vb = _parse_versions_text(
-                git(["show", f"{base}:versions.lock"]).stdout
-            )
-            vh = _parse_versions_text(
-                git(["show", f"{head}:versions.lock"]).stdout
-            )
+            vb = _parse_versions_text(git(["show", f"{base}:versions.lock"]).stdout)
+            vh = _parse_versions_text(git(["show", f"{head}:versions.lock"]).stdout)
             changed_keys = {
                 key for key in set(vb) | set(vh) if vb.get(key) != vh.get(key)
             }
@@ -459,7 +504,13 @@ def analyze_change(base, head):
                 roles.add(role)
 
     base_cfg = head_cfg = None
-    if catalog_changed or roles or result["shared_all"] or render_changed or site_changed:
+    if (
+        catalog_changed
+        or roles
+        or result["shared_all"]
+        or render_changed
+        or site_changed
+    ):
         try:
             base_cfg = load_config_at(base)
             head_cfg = load_config_at(head)
@@ -557,7 +608,15 @@ def plan_commit(commit, state_path=None):
     tmp = Path(tempfile.mkdtemp(prefix="plan-", dir=str(STATE / "tmp")))
     try:
         archive = run_bytes(
-            ["git", "-c", "core.hooksPath=/dev/null", "-C", str(REPO), "archive", commit]
+            [
+                "git",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-C",
+                str(REPO),
+                "archive",
+                commit,
+            ]
         )
         run_bytes(["tar", "-x", "-C", str(tmp)], input_bytes=archive)
         site_env = REPO / "site.env"
@@ -633,9 +692,7 @@ def incus(args, check=True, timeout=600, input_bytes=None):
 def incus_guests():
     out = incus(["list", "--format", "csv", "-c", "ns"], check=True).stdout
     return {
-        row.split(",")[0]: row.split(",")[1]
-        for row in out.splitlines()
-        if "," in row
+        row.split(",")[0]: row.split(",")[1] for row in out.splitlines() if "," in row
     }
 
 
@@ -720,7 +777,9 @@ def caddy_certs_from_tar(tar_bytes):
         for member in tar.getmembers():
             if not member.isfile() or not member.name.endswith(".crt"):
                 continue
-            if "/certificates/" not in member.name and not member.name.endswith("/certificates"):
+            if "/certificates/" not in member.name and not member.name.endswith(
+                "/certificates"
+            ):
                 # Caddy stores certs below certificates/; keep any .crt anyway.
                 pass
             data = tar.extractfile(member).read()

@@ -875,11 +875,11 @@ def main() -> int:
                         "hermes",
                         "-c",
                         (
-                            'CH=$(ls -d /home/hermes/.hermes/tools/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); '
+                            "CH=$(ls -d /home/hermes/.hermes/tools/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); "
                             'echo "chrome=$CH"; [ -x "$CH" ] || exit 1; '
                             '"$CH" --headless=new --no-first-run --disable-gpu --disable-dev-shm-usage '
                             '--dump-dom "data:text/html,<h1>hermes-chrome-ok</h1>" 2>/tmp/chrome-headless.log '
-                            '| grep -q hermes-chrome-ok'
+                            "| grep -q hermes-chrome-ok"
                         ),
                     ],
                     "hermes_chromium_headed": [
@@ -896,14 +896,14 @@ def main() -> int:
                             'export XDG_RUNTIME_DIR="/run/user/$(id -u)" '
                             'DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" '
                             "DISPLAY=:1 XAUTHORITY=/home/hermes/.Xauthority; "
-                            'CH=$(ls -d /home/hermes/.hermes/tools/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); '
+                            "CH=$(ls -d /home/hermes/.hermes/tools/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); "
                             '[ -x "$CH" ] || exit 1; '
-                            '/bin/rm -rf /tmp/chrome-headed-profile; '
+                            "/bin/rm -rf /tmp/chrome-headed-profile; "
                             '"$CH" --no-first-run --no-default-browser-check '
                             "--user-data-dir=/tmp/chrome-headed-profile --window-size=900,600 "
                             '"data:text/html,<h1>hermes-chrome-ok</h1>" >/tmp/chrome-headed.log 2>&1 & '
                             "pid=$!; ok=0; "
-                            'for i in $(seq 1 20); do sleep 1; '
+                            "for i in $(seq 1 20); do sleep 1; "
                             'if xwininfo -root -tree 2>/dev/null | grep -qi "chrom"; then ok=1; break; fi; done; '
                             "kill $pid 2>/dev/null; wait $pid 2>/dev/null; "
                             '[ "$ok" = "1" ] || { tail -20 /tmp/chrome-headed.log; exit 1; }'
@@ -1101,12 +1101,17 @@ def main() -> int:
                     "Hermes full feature set missing (chromium/cua-driver): "
                     f"{verify['hermes_pm_doctor']['out'][-1000:]}"
                 )
-            if "cua-driver: installed" not in verify["hermes_computer_use_status"]["out"]:
+            if (
+                "cua-driver: installed"
+                not in verify["hermes_computer_use_status"]["out"]
+            ):
                 raise RuntimeError("cua-driver is not installed in the Hermes guest")
             try:
                 webapp_status = json.loads(verify["hermes_webapp_status"]["out"])
             except json.JSONDecodeError as exc:
-                raise RuntimeError("Hermes webapp /api/status did not return JSON") from exc
+                raise RuntimeError(
+                    "Hermes webapp /api/status did not return JSON"
+                ) from exc
             if (
                 verify["hermes_webapp_status"]["rc"] != 0
                 or not webapp_status.get("gateway_running")

@@ -63,7 +63,9 @@ def main() -> int:
     ).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     log(f"workdir: {workdir}")
-    log("NOTE: this test uses the reusable Tailscale auth key (delete the QEMU node when done)")
+    log(
+        "NOTE: this test uses the reusable Tailscale auth key (delete the QEMU node when done)"
+    )
 
     seed = workdir / "tailnet-test-seed.tar"
     p = subprocess.run(

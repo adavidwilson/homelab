@@ -222,7 +222,15 @@ def patch_seed(target: Path, probe_mode: str) -> None:
     log(patch.stdout.strip())
 
 
-def qemu_cmdline(args, target: Path, vars_file: Path, swtpm_sock: str, qmp_sock, serial_log, hostfwd: bool):
+def qemu_cmdline(
+    args,
+    target: Path,
+    vars_file: Path,
+    swtpm_sock: str,
+    qmp_sock,
+    serial_log,
+    hostfwd: bool,
+):
     netdev = "user,id=net0"
     if hostfwd:
         netdev += ",hostfwd=tcp:127.0.0.1:8443-10.0.2.15:8443"
@@ -299,7 +307,9 @@ def start_qemu(args, wd: Path, target: Path, vars_file: Path, tag: str, hostfwd:
     for stale in (wd / "swtpm.sock", wd / "swtpm.pid", qmp_sock, serial_log, qemu_log):
         stale.unlink(missing_ok=True)
     swtpm_sock, swtpm_pid = start_swtpm(wd)
-    cmd = qemu_cmdline(args, target, vars_file, swtpm_sock, qmp_sock, serial_log, hostfwd)
+    cmd = qemu_cmdline(
+        args, target, vars_file, swtpm_sock, qmp_sock, serial_log, hostfwd
+    )
     qemu_out = open(qemu_log, "wb")  # noqa: SIM115 - kept open for QEMU lifetime
     proc = subprocess.Popen(cmd, stdout=qemu_out, stderr=subprocess.STDOUT)
     return proc, qemu_out, qmp_sock, serial_log, swtpm_pid
@@ -416,9 +426,7 @@ def main() -> int:
         "--client-auth-key-file",
         default=str(ROOT / "secrets/tailscale-authkey"),
     )
-    ap.add_argument(
-        "--ssh-key", default=str(ROOT / "out/bootstrap/hermes_ed25519")
-    )
+    ap.add_argument("--ssh-key", default=str(ROOT / "out/bootstrap/hermes_ed25519"))
     ap.add_argument(
         "--skip-agent-install",
         action="store_true",
@@ -509,7 +517,9 @@ def main() -> int:
                     probe_results = results
                 elif boot_id == prev_boot_id:
                     probe_section = ""
-                if probe_results and any(v[0] == "FAIL" for v in probe_results.values()):
+                if probe_results and any(
+                    v[0] == "FAIL" for v in probe_results.values()
+                ):
                     log("probe reported failures; waiting for client to finish")
                 time.sleep(10)
             if client_rc is None:
@@ -523,7 +533,9 @@ def main() -> int:
             summary["client_stdout"] = str(client_out)
             if not probe_ready:
                 raise RuntimeError("timeout waiting for real-tailnet probe completion")
-            log(f"host joined the real tailnet; probe completed after {time.time() - start:.1f}s")
+            log(
+                f"host joined the real tailnet; probe completed after {time.time() - start:.1f}s"
+            )
 
         (wd / "tailnet-live-results.txt").write_text(probe_section + "\n")
         failed_probe = sorted(
@@ -540,9 +552,7 @@ def main() -> int:
             raise RuntimeError(f"real-tailnet probe checks failed: {failed_probe}")
         if client_rc != 0:
             raise RuntimeError("tailnet client modality test failed; see evidence")
-        probe_all_failed = sorted(
-            k for k, v in probe_results.items() if v[0] == "FAIL"
-        )
+        probe_all_failed = sorted(k for k, v in probe_results.items() if v[0] == "FAIL")
         summary["probe_all_failed"] = probe_all_failed
         if probe_all_failed:
             raise RuntimeError(f"probe reported FAIL checks: {probe_all_failed}")
@@ -556,7 +566,9 @@ def main() -> int:
         if proc is not None:
             stop_qemu(proc, qemu_out, wd, qmp_sock, swtpm_pid)
         summary["duration_s"] = summary.get("duration_s", round(time.time() - start, 1))
-        (wd / "tailnet-live-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        (wd / "tailnet-live-summary.json").write_text(
+            json.dumps(summary, indent=2) + "\n"
+        )
         outdir = ROOT / "out/evidence"
         outdir.mkdir(exist_ok=True)
         shutil.copyfile(
@@ -572,9 +584,7 @@ def main() -> int:
             )
         cwd_summary = summary.get("client_summary")
         if cwd_summary and Path(cwd_summary).exists():
-            shutil.copyfile(
-                cwd_summary, outdir / "real-tailnet-client-summary.json"
-            )
+            shutil.copyfile(cwd_summary, outdir / "real-tailnet-client-summary.json")
         if (wd / "tailnet-client-stdout.log").exists():
             shutil.copyfile(
                 wd / "tailnet-client-stdout.log",

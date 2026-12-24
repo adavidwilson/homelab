@@ -4,10 +4,9 @@
 import argparse
 import fcntl
 import sys
-from pathlib import Path
 
 sys.path.insert(0, "/usr/local/lib/homelab-ops")
-from lib import (  # noqa: E402
+from lib import (
     BARE,
     GITHUB_URL,
     STATE,
@@ -48,11 +47,15 @@ def main():
                 log(f"github sync: main already at {new}")
             return 0
         cur_is_anc = (
-            git(["merge-base", "--is-ancestor", cur, new], cwd=BARE, check=False).returncode
+            git(
+                ["merge-base", "--is-ancestor", cur, new], cwd=BARE, check=False
+            ).returncode
             == 0
         )
         new_is_anc = (
-            git(["merge-base", "--is-ancestor", new, cur], cwd=BARE, check=False).returncode
+            git(
+                ["merge-base", "--is-ancestor", new, cur], cwd=BARE, check=False
+            ).returncode
             == 0
         )
         if cur_is_anc:
@@ -61,7 +64,9 @@ def main():
             return 0
         if new_is_anc:
             if not args.quiet:
-                log(f"github sync: local main {cur} is ahead of GitHub {new}; keeping local")
+                log(
+                    f"github sync: local main {cur} is ahead of GitHub {new}; keeping local"
+                )
             return 0
         log(f"github sync: diverged local={cur} github={new}; refusing to move main")
         return 1

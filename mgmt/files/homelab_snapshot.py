@@ -8,11 +8,9 @@ import re
 import shutil
 import sys
 import time
-from pathlib import Path
 
 sys.path.insert(0, "/usr/local/lib/homelab-ops")
-from lib import (  # noqa: E402
-    BASELINE,
+from lib import (
     BARE,
     CHANGES,
     LOCK,
@@ -24,15 +22,11 @@ from lib import (  # noqa: E402
     atomic_write_json,
     caddy_certs_from_tar,
     caddy_tar_bytes,
-    deployed_guests,
     git,
     git_out,
     guest_caddy_tree_hash,
     incus,
-    incus_config_get,
     incus_exists,
-    incus_guests,
-    load_config_at,
     log,
     plan_commit,
     read_applied_commit,
@@ -57,7 +51,11 @@ def timer_state():
         active = systemctl("is-active", t).stdout.strip()
         enabled = systemctl("is-enabled", t).stdout.strip()
         exists = systemctl("cat", t).returncode == 0
-        state[t] = {"exists": exists, "active": active == "active", "enabled": enabled == "enabled"}
+        state[t] = {
+            "exists": exists,
+            "active": active == "active",
+            "enabled": enabled == "enabled",
+        }
     return state
 
 
@@ -116,7 +114,12 @@ def main():
         if git(["cat-file", "-e", f"{change}^{{commit}}"], check=False).returncode != 0:
             # Candidate objects are published to a staging branch in the bare repo.
             for ref in ("refs/heads/homelab-candidate", "refs/heads/main"):
-                if git(["cat-file", "-e", f"{change}^{{commit}}"], check=False).returncode == 0:
+                if (
+                    git(
+                        ["cat-file", "-e", f"{change}^{{commit}}"], check=False
+                    ).returncode
+                    == 0
+                ):
                     break
                 git(
                     [
@@ -168,7 +171,9 @@ def main():
         baseline_guests = state_guest_names(REPO / "tofu" / "terraform.tfstate")
         for name in created:
             if name in baseline_guests:
-                raise RuntimeError(f"created guest {name} already exists in baseline state")
+                raise RuntimeError(
+                    f"created guest {name} already exists in baseline state"
+                )
             if incus_exists(name):
                 raise RuntimeError(f"created guest {name} already exists on the host")
         for name in analysis["created"]:
@@ -176,10 +181,14 @@ def main():
                 # e.g. deploy_test false in a non-test deployment; do not touch it.
                 if name in baseline_guests:
                     continue
-                raise RuntimeError(f"catalog creates guest {name} but plan does not create it")
+                raise RuntimeError(
+                    f"catalog creates guest {name} but plan does not create it"
+                )
         for name in modified_plan:
             if name not in baseline_guests:
-                raise RuntimeError(f"updated guest {name} is absent from baseline state")
+                raise RuntimeError(
+                    f"updated guest {name} is absent from baseline state"
+                )
 
         modified = set(modified_plan)
         for name in analysis["targets"]:

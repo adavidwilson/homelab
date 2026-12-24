@@ -46,8 +46,9 @@ class ScopeTests(unittest.TestCase):
                 return "\n".join(files) + ("\n" if files else "")
             raise AssertionError(f"unexpected run: {cmd}")
 
-        with mock.patch.object(reconcile, "run", side_effect=fake_run), mock.patch.object(
-            reconcile, "_config_at", side_effect=[base_cfg, cfg]
+        with (
+            mock.patch.object(reconcile, "run", side_effect=fake_run),
+            mock.patch.object(reconcile, "_config_at", side_effect=[base_cfg, cfg]),
         ):
             return reconcile.compute_change_scope(base, head)
 
@@ -88,7 +89,6 @@ class ScopeTests(unittest.TestCase):
         self.assertIn("hermes", scope["targets"])
 
     def test_catalog_guest_change_targets_guest_and_related_roles(self):
-        cfg = sample_catalog()
         changed = sample_catalog()
         changed["guests"]["monitoring"]["memory"] = "3GiB"
         changed["http_services"] = [{"name": "grafana", "guest": "monitoring"}]
@@ -116,9 +116,7 @@ class ScopeTests(unittest.TestCase):
             "dns_records": [],
         }
         head_gv = dict(base_gv)
-        head_gv["guest_firewall"] = {
-            "monitoring": [{"port": 3000}, {"port": 3100}]
-        }
+        head_gv["guest_firewall"] = {"monitoring": [{"port": 3000}, {"port": 3100}]}
         empty_inv = {"all": {"hosts": {}, "children": {}}}
 
         def fake_run(cmd, **kwargs):
@@ -126,12 +124,14 @@ class ScopeTests(unittest.TestCase):
                 return "scripts/render_config.py\n"
             raise AssertionError(cmd)
 
-        with mock.patch.object(reconcile, "run", side_effect=fake_run), mock.patch.object(
-            reconcile, "_config_at", return_value=sample_catalog()
-        ), mock.patch.object(
-            reconcile,
-            "_render_commit_outputs",
-            side_effect=[(base_gv, empty_inv), (head_gv, empty_inv)],
+        with (
+            mock.patch.object(reconcile, "run", side_effect=fake_run),
+            mock.patch.object(reconcile, "_config_at", return_value=sample_catalog()),
+            mock.patch.object(
+                reconcile,
+                "_render_commit_outputs",
+                side_effect=[(base_gv, empty_inv), (head_gv, empty_inv)],
+            ),
         ):
             scope = reconcile.compute_change_scope("a" * 40, "b" * 40)
         self.assertFalse(scope["shared_all"])
@@ -147,12 +147,14 @@ class ScopeTests(unittest.TestCase):
                 return "scripts/render_config.py\n"
             raise AssertionError(cmd)
 
-        with mock.patch.object(reconcile, "run", side_effect=fake_run), mock.patch.object(
-            reconcile, "_config_at", return_value=sample_catalog()
-        ), mock.patch.object(
-            reconcile,
-            "_render_commit_outputs",
-            side_effect=[(base_gv, empty_inv), (head_gv, empty_inv)],
+        with (
+            mock.patch.object(reconcile, "run", side_effect=fake_run),
+            mock.patch.object(reconcile, "_config_at", return_value=sample_catalog()),
+            mock.patch.object(
+                reconcile,
+                "_render_commit_outputs",
+                side_effect=[(base_gv, empty_inv), (head_gv, empty_inv)],
+            ),
         ):
             scope = reconcile.compute_change_scope("a" * 40, "b" * 40)
         self.assertTrue(scope["shared_all"])
@@ -177,10 +179,10 @@ class ScopeTests(unittest.TestCase):
                 )
             raise AssertionError(cmd)
 
-        with mock.patch.object(reconcile, "run", side_effect=fake_run), mock.patch.object(
-            reconcile, "_config_at", return_value=sample_catalog()
-        ), mock.patch.object(
-            reconcile.subprocess, "run", side_effect=fake_subproc
+        with (
+            mock.patch.object(reconcile, "run", side_effect=fake_run),
+            mock.patch.object(reconcile, "_config_at", return_value=sample_catalog()),
+            mock.patch.object(reconcile.subprocess, "run", side_effect=fake_subproc),
         ):
             return reconcile.compute_change_scope("a" * 40, "b" * 40)
 
@@ -243,11 +245,15 @@ class ScopeTests(unittest.TestCase):
                 return json.dumps([base_play if cmd[2].startswith("a") else head_play])
             raise AssertionError(cmd)
 
-        with mock.patch.object(reconcile, "run", side_effect=fake_run), mock.patch.object(
-            reconcile,
-            "_config_at",
-            return_value=sample_catalog(),
-        ), mock.patch.object(reconcile, "_load_config_text", side_effect=json.loads):
+        with (
+            mock.patch.object(reconcile, "run", side_effect=fake_run),
+            mock.patch.object(
+                reconcile,
+                "_config_at",
+                return_value=sample_catalog(),
+            ),
+            mock.patch.object(reconcile, "_load_config_text", side_effect=json.loads),
+        ):
             scope = reconcile.compute_change_scope("a" * 40, "b" * 40)
         self.assertFalse(scope["shared_all"])
         self.assertEqual(scope["targets"], {"monitoring"})
@@ -352,21 +358,21 @@ class StateMachineTests(unittest.TestCase):
             raise AssertionError(f"unexpected command: {cmd}")
 
         argv = ["reconcile.py", "--once"] + (args or [])
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(
-            reconcile, "Path", side_effect=fake_path
-        ), mock.patch.object(
-            reconcile, "git_sync", return_value=(commit, changed)
-        ), mock.patch.object(
-            reconcile,
-            "compute_change_scope",
-            side_effect=scope_fn if scope_fn else None,
-            return_value=None if scope_fn else scope,
-        ), mock.patch.object(
-            reconcile, "run", side_effect=fake_run
-        ), mock.patch.object(
-            reconcile, "log"
-        ), mock.patch.dict(
-            os.environ, {"HOMELAB_RECONCILE_REEXEC": commit}, clear=False
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(reconcile, "Path", side_effect=fake_path),
+            mock.patch.object(reconcile, "git_sync", return_value=(commit, changed)),
+            mock.patch.object(
+                reconcile,
+                "compute_change_scope",
+                side_effect=scope_fn if scope_fn else None,
+                return_value=None if scope_fn else scope,
+            ),
+            mock.patch.object(reconcile, "run", side_effect=fake_run),
+            mock.patch.object(reconcile, "log"),
+            mock.patch.dict(
+                os.environ, {"HOMELAB_RECONCILE_REEXEC": commit}, clear=False
+            ),
         ):
             rc = reconcile.main()
         status = json.loads(reconcile.STATUS.read_text())
@@ -395,21 +401,19 @@ class StateMachineTests(unittest.TestCase):
             "removed_from_catalog": set(),
             "notes": [],
         }
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, scope=scope
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, scope=scope)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "healthy")
         self.assertEqual(reconcile.read_applied_commit(), commit)
         ansible = [
-            c
-            for c in calls
-            if "ansible-playbook" in c and "--syntax-check" not in c
+            c for c in calls if "ansible-playbook" in c and "--syntax-check" not in c
         ]
         site_calls = [c for c in ansible if "playbooks/site.yml" in " ".join(c)]
         self.assertEqual(len(site_calls), 1)
         self.assertIn("--limit", site_calls[0])
-        self.assertEqual(site_calls[0][site_calls[0].index("--limit") + 1], "monitoring")
+        self.assertEqual(
+            site_calls[0][site_calls[0].index("--limit") + 1], "monitoring"
+        )
         self.assertFalse(any("apply" in c and "tofu" in c for c in calls))
 
     def test_shared_all_runs_ansible_without_limit(self):
@@ -425,9 +429,7 @@ class StateMachineTests(unittest.TestCase):
             "removed_from_catalog": set(),
             "notes": [],
         }
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, scope=scope
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, scope=scope)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "healthy")
         self.assertEqual(reconcile.read_applied_commit(), commit)
@@ -444,19 +446,15 @@ class StateMachineTests(unittest.TestCase):
     def test_docs_only_change_records_applied_without_ansible(self):
         applied = "a" * 40
         commit = "b" * 40
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, scope=None
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, scope=None)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "healthy")
         self.assertEqual(reconcile.read_applied_commit(), commit)
         self.assertFalse(
-            any(
-                "ansible-playbook" in c and "--syntax-check" not in c
-                for c in calls
-            )
+            any("ansible-playbook" in c and "--syntax-check" not in c for c in calls)
         )
         self.assertFalse(any("tofu" in c and "apply" in c for c in calls))
+
     def test_safe_plan_applies_tofu_then_scoped_ansible(self):
         applied = "a" * 40
         commit = "b" * 40
@@ -484,9 +482,7 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "healthy")
         self.assertEqual(reconcile.read_applied_commit(), commit)
-        apply_idx = next(
-            i for i, c in enumerate(calls) if "tofu" in c and "apply" in c
-        )
+        apply_idx = next(i for i, c in enumerate(calls) if "tofu" in c and "apply" in c)
         ansible_idx = next(
             i
             for i, c in enumerate(calls)
@@ -508,19 +504,14 @@ class StateMachineTests(unittest.TestCase):
                 }
             ]
         }
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, plan=plan
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, plan=plan)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "needs_approval")
         self.assertEqual(status["applied_commit"], applied)
         self.assertEqual(reconcile.read_applied_commit(), applied)
         self.assertFalse(any("tofu" in c and "apply" in c for c in calls))
         self.assertFalse(
-            any(
-                "ansible-playbook" in c and "--syntax-check" not in c
-                for c in calls
-            )
+            any("ansible-playbook" in c and "--syntax-check" not in c for c in calls)
         )
 
     def test_manual_mgmt_stops_needs_manual_mgmt(self):
@@ -536,19 +527,14 @@ class StateMachineTests(unittest.TestCase):
             "removed_from_catalog": set(),
             "notes": [],
         }
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, scope=scope
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, scope=scope)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "needs_manual_mgmt")
         self.assertEqual(status["applied_commit"], applied)
         self.assertEqual(reconcile.read_applied_commit(), applied)
         self.assertFalse(any("tofu" in c and "apply" in c for c in calls))
         self.assertFalse(
-            any(
-                "ansible-playbook" in c and "--syntax-check" not in c
-                for c in calls
-            )
+            any("ansible-playbook" in c and "--syntax-check" not in c for c in calls)
         )
 
     def test_destructive_approval_for_commit_allows_apply_and_is_consumed(self):
@@ -563,9 +549,7 @@ class StateMachineTests(unittest.TestCase):
                 }
             ]
         }
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, plan=plan
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, plan=plan)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "healthy")
         self.assertEqual(reconcile.read_applied_commit(), commit)
@@ -584,9 +568,7 @@ class StateMachineTests(unittest.TestCase):
                 }
             ]
         }
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, plan=plan
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, plan=plan)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "needs_approval")
         self.assertEqual(reconcile.read_applied_commit(), applied)
@@ -606,9 +588,7 @@ class StateMachineTests(unittest.TestCase):
             "removed_from_catalog": set(),
             "notes": [],
         }
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, scope=scope
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, scope=scope)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "healthy")
         self.assertEqual(reconcile.read_applied_commit(), commit)
@@ -621,7 +601,9 @@ class StateMachineTests(unittest.TestCase):
             and "playbooks/site.yml" in " ".join(c)
         ]
         self.assertEqual(len(site_calls), 1)
-        self.assertEqual(site_calls[0][site_calls[0].index("--limit") + 1], "monitoring")
+        self.assertEqual(
+            site_calls[0][site_calls[0].index("--limit") + 1], "monitoring"
+        )
 
     def test_manual_mgmt_approval_requires_matching_kind(self):
         applied = "a" * 40
@@ -745,9 +727,7 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(reconcile.read_applied_commit(), applied)
         self.assertTrue(reconcile.dirty_marker_exists())
 
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, scope=scope
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, scope=scope)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "healthy")
         self.assertEqual(reconcile.read_applied_commit(), commit)
@@ -791,18 +771,13 @@ class StateMachineTests(unittest.TestCase):
         self.assertTrue(approval.exists())  # consumed only on success
         approval.unlink()
 
-        rc, status, calls = self.run_main(
-            applied=applied, commit=commit, scope=scope
-        )
+        rc, status, calls = self.run_main(applied=applied, commit=commit, scope=scope)
         self.assertEqual(rc, 0)
         self.assertEqual(status["state"], "needs_manual_mgmt")
         self.assertEqual(reconcile.read_applied_commit(), applied)
         self.assertTrue(reconcile.dirty_marker_exists())
         self.assertFalse(
-            any(
-                "ansible-playbook" in c and "--syntax-check" not in c
-                for c in calls
-            )
+            any("ansible-playbook" in c and "--syntax-check" not in c for c in calls)
         )
 
     def test_dirty_targets_union_applied_to_dirty_and_head(self):
@@ -890,7 +865,7 @@ class StateMachineTests(unittest.TestCase):
         applied = "a" * 40
         reconcile.write_applied_commit(applied)
         reconcile.DIRTY_MARKER.write_text("not-a-sha\n")
-        rc, status, calls = self.run_main(applied=applied, commit=applied)
+        rc, status, _calls = self.run_main(applied=applied, commit=applied)
         self.assertEqual(rc, 1)
         self.assertEqual(status["state"], "error")
         self.assertEqual(status["step"], "dirty")
@@ -927,8 +902,9 @@ class ApprovalCommandTests(unittest.TestCase):
             self.mod.approval_file("destructive", "not-a-sha", self.tmp)
 
     def test_main_requires_root(self):
-        with mock.patch.object(self.mod.os, "geteuid", return_value=1000), mock.patch(
-            "sys.stderr"
+        with (
+            mock.patch.object(self.mod.os, "geteuid", return_value=1000),
+            mock.patch("sys.stderr"),
         ):
             rc = self.mod.main(["destructive", "d" * 40])
         self.assertEqual(rc, 1)

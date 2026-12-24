@@ -251,7 +251,6 @@ class SeedTests(unittest.TestCase):
             kernel = yaml.safe_load(files["kernel.yaml"])
             self.assertEqual(kernel["console"][0]["device"], "/dev/ttyS0")
 
-
     def test_real_seed(self):
         out = self.td / "real.tar"
         self.assertEqual(
@@ -313,7 +312,10 @@ class SeedTests(unittest.TestCase):
 class BootstrapCertPathTests(unittest.TestCase):
     def test_monitoring_and_management_use_shared_host_cert_path(self):
         monitoring = (ROOT / "ansible/roles/monitoring/tasks/main.yml").read_text()
-        self.assertIn("incus_server_cert_path | default('/root/.config/incus/servercerts/' ~ site_hostname ~ '.crt')", monitoring)
+        self.assertIn(
+            "incus_server_cert_path | default('/root/.config/incus/servercerts/' ~ site_hostname ~ '.crt')",
+            monitoring,
+        )
         management = (ROOT / "ansible/roles/management/tasks/main.yml").read_text()
         self.assertIn(
             'dest: "/root/.config/incus/servercerts/{{ site_hostname }}.crt"',
@@ -321,7 +323,9 @@ class BootstrapCertPathTests(unittest.TestCase):
         )
         self.assertNotIn("servercerts/atlas.crt", management)
         bootstrap = (ROOT / "scripts/bootstrap.sh").read_text()
-        self.assertIn("-e \"incus_server_cert_path=$CONF/servercerts/atlas.crt\"", bootstrap)
+        self.assertIn(
+            '-e "incus_server_cert_path=$CONF/servercerts/atlas.crt"', bootstrap
+        )
 
 
 if __name__ == "__main__":

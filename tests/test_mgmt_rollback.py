@@ -107,19 +107,18 @@ class RollbackDirtyMarkerTests(unittest.TestCase):
         self.td.cleanup()
 
     def run_impl(self):
-        with mock.patch.object(
-            ROLLBACK, "state_guest_names", return_value=[]
-        ), mock.patch.object(ROLLBACK, "incus_guests", return_value=[]), mock.patch.object(
-            ROLLBACK, "incus_exists", return_value=False
-        ), mock.patch.object(
-            ROLLBACK, "write_applied_commit"
-        ), mock.patch.object(
-            ROLLBACK, "read_applied_commit", return_value=self.baseline
-        ), mock.patch.object(
-            ROLLBACK, "PROTECTED", set()
-        ), mock.patch.object(
-            ROLLBACK.time, "sleep", return_value=None
-        ), contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(ROLLBACK, "state_guest_names", return_value=[]),
+            mock.patch.object(ROLLBACK, "incus_guests", return_value=[]),
+            mock.patch.object(ROLLBACK, "incus_exists", return_value=False),
+            mock.patch.object(ROLLBACK, "write_applied_commit"),
+            mock.patch.object(
+                ROLLBACK, "read_applied_commit", return_value=self.baseline
+            ),
+            mock.patch.object(ROLLBACK, "PROTECTED", set()),
+            mock.patch.object(ROLLBACK.time, "sleep", return_value=None),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             return ROLLBACK.main_impl(
                 self.manifest["id"],
                 self.manifest_path,

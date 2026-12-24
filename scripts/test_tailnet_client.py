@@ -352,9 +352,7 @@ fi
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument(
-        "--auth-key-file", default=str(ROOT / "secrets/tailscale-authkey")
-    )
+    ap.add_argument("--auth-key-file", default=str(ROOT / "secrets/tailscale-authkey"))
     ap.add_argument(
         "--staging-roots",
         default=str(ROOT / "test/certs/letsencrypt-staging-roots.pem"),
@@ -370,9 +368,7 @@ def main() -> int:
         help="Also test SSH, VNC and the Hermes webapp through lab DNS names",
     )
     ap.add_argument("--hermes-ip", default="10.10.0.40")
-    ap.add_argument(
-        "--ssh-key", default=str(ROOT / "out/bootstrap/hermes_ed25519")
-    )
+    ap.add_argument("--ssh-key", default=str(ROOT / "out/bootstrap/hermes_ed25519"))
     args = ap.parse_args()
 
     workdir = Path(

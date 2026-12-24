@@ -281,16 +281,17 @@ def _render_commit_outputs(commit):
         gv = _load_config_text(
             (tmp / "out" / "inventory" / "group_vars" / "all.yml").read_text()
         )
-        inv = _load_config_text(
-            (tmp / "out" / "inventory" / "hosts.yml").read_text()
-        )
+        inv = _load_config_text((tmp / "out" / "inventory" / "hosts.yml").read_text())
         return gv, inv
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _add_existing_target(scope, base_guests, head_guests, name):
-    if name in head_guests and (head_guests.get(name) or {}).get("role") != "management":
+    if (
+        name in head_guests
+        and (head_guests.get(name) or {}).get("role") != "management"
+    ):
         scope["targets"].add(name)
         if name in base_guests:
             scope["modified_from_catalog"].add(name)
@@ -306,7 +307,13 @@ def _semantic_render_scope(base, head, scope, base_cfg, head_cfg):
         return
     base_guests = (base_cfg or {}).get("guests") or {}
     head_guests = (head_cfg or {}).get("guests") or {}
-    per_guest_keys = {"guest_firewall", "guest_ips", "guest_roles", "http_services", "dns_records"}
+    per_guest_keys = {
+        "guest_firewall",
+        "guest_ips",
+        "guest_roles",
+        "http_services",
+        "dns_records",
+    }
     for key in set(gb) & set(gh):
         if key in per_guest_keys:
             continue
@@ -320,7 +327,17 @@ def _semantic_render_scope(base, head, scope, base_cfg, head_cfg):
         # Removed rendered global key: ignore it only if no remaining role or
         # playbook references it; otherwise existing guests may be affected.
         ref = subprocess.run(
-            ["git", "grep", "-q", "-F", key, head, "--", "ansible/roles", "ansible/playbooks"],
+            [
+                "git",
+                "grep",
+                "-q",
+                "-F",
+                key,
+                head,
+                "--",
+                "ansible/roles",
+                "ansible/playbooks",
+            ],
             cwd=str(REPO),
             check=False,
         )
@@ -348,17 +365,17 @@ def _semantic_render_scope(base, head, scope, base_cfg, head_cfg):
         for name, guest in head_guests.items():
             if (guest or {}).get("role") == "dns":
                 _add_existing_target(scope, base_guests, head_guests, name)
-    bh = ((ib.get("all") or {}).get("hosts") or {})
-    hh = ((ih.get("all") or {}).get("hosts") or {})
+    bh = (ib.get("all") or {}).get("hosts") or {}
+    hh = (ih.get("all") or {}).get("hosts") or {}
     for name in set(bh) | set(hh):
         if bh.get(name) != hh.get(name):
             _add_existing_target(scope, base_guests, head_guests, name)
-    bg = ((ib.get("all") or {}).get("children") or {})
-    hg = ((ih.get("all") or {}).get("children") or {})
+    bg = (ib.get("all") or {}).get("children") or {}
+    hg = (ih.get("all") or {}).get("children") or {}
     for group in set(bg) | set(hg):
         if bg.get(group) != hg.get(group):
             if group.startswith("role_"):
-                role = group[len("role_"):]
+                role = group[len("role_") :]
                 if role == "management":
                     scope["manual_mgmt"] = True
                 else:
@@ -379,18 +396,36 @@ def _semantic_site_scope(base, head, scope, base_cfg, head_cfg):
     try:
         base_doc = [
             x
-            for x in (_load_config_text(run(["git", "show", f"{base}:ansible/playbooks/site.yml"])) or [])
+            for x in (
+                _load_config_text(
+                    run(["git", "show", f"{base}:ansible/playbooks/site.yml"])
+                )
+                or []
+            )
         ]
         head_doc = [
             x
-            for x in (_load_config_text(run(["git", "show", f"{head}:ansible/playbooks/site.yml"])) or [])
+            for x in (
+                _load_config_text(
+                    run(["git", "show", f"{head}:ansible/playbooks/site.yml"])
+                )
+                or []
+            )
         ]
     except Exception as exc:  # noqa: BLE001
         scope["shared_all"] = True
         scope["notes"].append(f"site.yml could not be compared: {exc}")
         return
-    bmap = {_site_play_key(p): json.dumps(p, sort_keys=True) for p in base_doc if isinstance(p, dict)}
-    hmap = {_site_play_key(p): json.dumps(p, sort_keys=True) for p in head_doc if isinstance(p, dict)}
+    bmap = {
+        _site_play_key(p): json.dumps(p, sort_keys=True)
+        for p in base_doc
+        if isinstance(p, dict)
+    }
+    hmap = {
+        _site_play_key(p): json.dumps(p, sort_keys=True)
+        for p in head_doc
+        if isinstance(p, dict)
+    }
     if bmap == hmap:
         return
     base_guests = (base_cfg or {}).get("guests") or {}
@@ -398,7 +433,14 @@ def _semantic_site_scope(base, head, scope, base_cfg, head_cfg):
     for key in set(bmap) | set(hmap):
         if bmap.get(key) == hmap.get(key):
             continue
-        p = next((p for p in (head_doc if key in hmap else base_doc) if isinstance(p, dict) and _site_play_key(p) == key), None)
+        p = next(
+            (
+                p
+                for p in (head_doc if key in hmap else base_doc)
+                if isinstance(p, dict) and _site_play_key(p) == key
+            ),
+            None,
+        )
         if not p:
             scope["shared_all"] = True
             continue
@@ -406,8 +448,13 @@ def _semantic_site_scope(base, head, scope, base_cfg, head_cfg):
         if hosts == "all:!role_management":
             scope["shared_all"] = True
             scope["notes"].append("site.yml generic service play changed")
-        elif hosts.startswith("role_") and "/" not in hosts and "," not in hosts and ":" not in hosts:
-            role = hosts[len("role_"):]
+        elif (
+            hosts.startswith("role_")
+            and "/" not in hosts
+            and "," not in hosts
+            and ":" not in hosts
+        ):
+            role = hosts[len("role_") :]
             if role == "management":
                 scope["manual_mgmt"] = True
             elif key in hmap:
@@ -519,20 +566,22 @@ def compute_change_scope(base, head):
             scope["manual_mgmt"] = True
         elif f == "config/homelab.yaml":
             scope["catalog_changed"] = True
-        elif f.startswith("tofu/"):
-            continue
-        elif f.startswith(
-            (
-                "scripts/",
-                "docs/",
-                "seed/",
-                "test/",
-                "tests/",
-                "patches/",
-                "applications/",
-                "LICENSES/",
+        elif (
+            f.startswith(
+                (
+                    "tofu/",
+                    "scripts/",
+                    "docs/",
+                    "seed/",
+                    "test/",
+                    "tests/",
+                    "patches/",
+                    "applications/",
+                    "LICENSES/",
+                )
             )
-        ) or f in KNOWN_NO_ANSIBLE_FILES:
+            or f in KNOWN_NO_ANSIBLE_FILES
+        ):
             continue
         else:
             scope["shared_all"] = True
@@ -558,7 +607,13 @@ def compute_change_scope(base, head):
                 roles.add(role)
 
     base_cfg = head_cfg = None
-    if scope["catalog_changed"] or roles or scope["shared_all"] or render_changed or site_changed:
+    if (
+        scope["catalog_changed"]
+        or roles
+        or scope["shared_all"]
+        or render_changed
+        or site_changed
+    ):
         try:
             base_cfg = _config_at(base)
             head_cfg = _config_at(head)
@@ -657,7 +712,9 @@ def merge_scopes(first, second):
 def change_summary(scope):
     return {
         "shared_all": bool(scope.get("shared_all")),
-        "targets": sorted(scope["targets"]) if scope.get("targets") is not None else "all",
+        "targets": sorted(scope["targets"])
+        if scope.get("targets") is not None
+        else "all",
         "manual_mgmt": bool(scope.get("manual_mgmt")),
         "created": sorted(scope.get("created_from_catalog") or []),
         "modified": sorted(scope.get("modified_from_catalog") or []),
@@ -778,9 +835,7 @@ def main():
                 commit, changed=False, changes=[], applied_commit=applied
             )
 
-        write_status(
-            "running", step="validate", commit=commit, applied_commit=applied
-        )
+        write_status("running", step="validate", commit=commit, applied_commit=applied)
         try:
             run(
                 [
@@ -840,13 +895,13 @@ def main():
             guest_actions = plan_guest_actions(plan_json)
             scope = compute_change_scope(applied, commit)
             for item in guest_actions:
-                if any(a in ("create", "update") for a in item["actions"]):
-                    if scope.get("targets") is not None:
-                        scope["targets"].add(item["name"])
+                if (
+                    any(a in ("create", "update") for a in item["actions"])
+                    and scope.get("targets") is not None
+                ):
+                    scope["targets"].add(item["name"])
             if dirty_commit:
-                scope = merge_scopes(
-                    scope, compute_change_scope(applied, dirty_commit)
-                )
+                scope = merge_scopes(scope, compute_change_scope(applied, dirty_commit))
         except Exception as exc:  # noqa: BLE001
             write_status(
                 "error",

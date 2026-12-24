@@ -3,7 +3,6 @@
 
 import importlib.util
 import os
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -97,7 +96,9 @@ class HardenBareRepoTests(unittest.TestCase):
         os.chmod(hook, 0o755)
         work = self.tmp / "work"
         subprocess.run(["git", "init", "-q", str(work)], check=True)
-        subprocess.run(["git", "-C", str(work), "config", "user.email", "t@e"], check=True)
+        subprocess.run(
+            ["git", "-C", str(work), "config", "user.email", "t@e"], check=True
+        )
         subprocess.run(["git", "-C", str(work), "config", "user.name", "T"], check=True)
         (work / "f").write_text("x\n")
         subprocess.run(["git", "-C", str(work), "add", "f"], check=True)
@@ -128,8 +129,8 @@ class HardenBareRepoTests(unittest.TestCase):
     def test_install_uses_hardening_script_not_recursive_deploy_chown(self):
         text = INSTALL.read_text()
         self.assertIn('"$BUNDLE/harden_bare_repo.sh" /srv/git/homelab.git', text)
-        self.assertNotIn('chgrp -R deploy /srv/git/homelab.git', text)
-        self.assertNotIn('chmod -R g+rwX /srv/git/homelab.git', text)
+        self.assertNotIn("chgrp -R deploy /srv/git/homelab.git", text)
+        self.assertNotIn("chmod -R g+rwX /srv/git/homelab.git", text)
         self.assertIn("core.hooksPath=/dev/null", HARDEN.read_text())
 
     def test_root_git_helper_forces_hooks_path(self):
@@ -172,6 +173,7 @@ class HardenBareRepoTests(unittest.TestCase):
             env=self.env,
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("commondir", p.stderr)
@@ -183,6 +185,7 @@ class HardenBareRepoTests(unittest.TestCase):
             env=self.env,
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("unexpected entry", p.stderr)
@@ -191,6 +194,7 @@ class HardenBareRepoTests(unittest.TestCase):
                 ["git", "-C", str(self.bare), "config", "core.hooksPath"],
                 capture_output=True,
                 text=True,
+                check=False,
             ).stdout.strip(),
             "",
         )
@@ -199,7 +203,7 @@ class HardenBareRepoTests(unittest.TestCase):
         text = HARDEN.read_text()
         self.assertNotIn('-C "$BARE" config', text)
         self.assertIn('git config --file "$BARE/config"', text)
-        self.assertNotIn('symbolic-ref HEAD', text)
+        self.assertNotIn("symbolic-ref HEAD", text)
 
     def test_harden_replaces_head_via_root_owned_temp_file(self):
         text = HARDEN.read_text()

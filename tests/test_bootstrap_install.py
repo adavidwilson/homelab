@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Tests for repo bundle contents and bootstrap wiring of mgmt/install.sh."""
 
-import io
 import subprocess
 import sys
 import tarfile
@@ -29,7 +28,14 @@ class RepoBundleTests(unittest.TestCase):
             (root / "mgmt" / "secrets" / "skip").write_text("nope\n")
             out = Path(td) / "repo.tar.gz"
             subprocess.run(
-                [sys.executable, str(BUNDLE_SCRIPT), "--root", str(root), "--out", str(out)],
+                [
+                    sys.executable,
+                    str(BUNDLE_SCRIPT),
+                    "--root",
+                    str(root),
+                    "--out",
+                    str(out),
+                ],
                 check=True,
                 capture_output=True,
             )
@@ -46,7 +52,7 @@ class RepoBundleTests(unittest.TestCase):
 class BootstrapWiringTests(unittest.TestCase):
     def test_bootstrap_generates_deploy_key_and_runs_install(self):
         text = BOOTSTRAP.read_text()
-        self.assertIn("-C hermes-homelab-deploy -f \"$BOOT/deploy_ed25519\"", text)
+        self.assertIn('-C hermes-homelab-deploy -f "$BOOT/deploy_ed25519"', text)
         self.assertIn(
             'incus file push "$BOOT/deploy_ed25519.pub" mgmt/root/deploy_ed25519.pub',
             text,
@@ -56,15 +62,13 @@ class BootstrapWiringTests(unittest.TestCase):
             text,
         )
         self.assertIn("/home/hermes/.ssh/mgmt_deploy_ed25519", text)
-        self.assertIn(
-            "-e \"ansible_ssh_private_key_file=$BOOT/hermes_ed25519\"", text
-        )
+        self.assertIn('-e "ansible_ssh_private_key_file=$BOOT/hermes_ed25519"', text)
 
     def test_install_supports_no_start_and_avoids_enable_now(self):
         text = INSTALL.read_text()
         self.assertIn("--no-start", text)
         self.assertIn("START_TIMERS=0", text)
-        self.assertIn("if [ \"$START_TIMERS\" = 1 ]; then", text)
+        self.assertIn('if [ "$START_TIMERS" = 1 ]; then', text)
         self.assertNotIn("enable --now", text)
 
     def test_bootstrap_finalize_starts_both_timers(self):
@@ -77,9 +81,7 @@ class BootstrapWiringTests(unittest.TestCase):
         text = BOOTSTRAP.read_text()
         self.assertIn("ENABLE_HERMES=", text)
         self.assertIn("skipping Hermes deploy key copy", text)
-        self.assertIn(
-            'incus file push "$BOOT/deploy_ed25519"', text
-        )
+        self.assertIn('incus file push "$BOOT/deploy_ed25519"', text)
         self.assertIn("hermes/tmp/mgmt-deploy-ed25519", text)
         self.assertIn(
             "install -m 600 -o hermes -g hermes /tmp/mgmt-deploy-ed25519 "

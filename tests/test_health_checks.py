@@ -2,7 +2,6 @@
 """Unit tests for health_checks.py catalog coverage and Hermes host-key pin."""
 
 import importlib.util
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,7 +54,6 @@ class HermesHostKeyTests(unittest.TestCase):
             self.assertEqual(pin.read_text().strip(), old)
 
     def test_ssh_uses_pinned_host_key_strictly(self):
-        line = "10.10.0.40 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey"
         commands = []
 
         def fake_sh(cmd, timeout=60):
@@ -65,16 +63,19 @@ class HermesHostKeyTests(unittest.TestCase):
             if cmd[0] == "ssh":
                 return (
                     0,
-                    "ssh=active\nvnc=active\nssh_listener=1\n"
-                    "vnc_listener=1\nagent=1\n",
+                    (
+                        "ssh=active\nvnc=active\nssh_listener=1\n"
+                        "vnc_listener=1\nagent=1\n"
+                    ),
                     "",
                 )
             return 1, "", ""
 
-        with mock.patch.object(hc, "sh", side_effect=fake_sh), mock.patch.object(
-            hc, "load_catalog_guests", return_value=["hermes"]
-        ), mock.patch.object(hc, "verify_hermes_host_key", return_value=True), mock.patch(
-            "sys.stdout"
+        with (
+            mock.patch.object(hc, "sh", side_effect=fake_sh),
+            mock.patch.object(hc, "load_catalog_guests", return_value=["hermes"]),
+            mock.patch.object(hc, "verify_hermes_host_key", return_value=True),
+            mock.patch("sys.stdout"),
         ):
             rc = hc.main()
         ssh_cmd = next(c for c in commands if c[0] == "ssh")

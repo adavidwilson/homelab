@@ -1,0 +1,181 @@
+# Canonical homelab developer command API (mise tasks).
+#
+# The host only needs this runner (pinned via ./bin/mise) and the minimal
+# runtime to spawn environments (rootless Podman and/or SSH). Repository
+# toolchains live in env/toolchain and run inside env/dev or the ephemeral
+# builder VM — never directly on the host OS.
+
+[bootstrap.packages]
+# Host client/builder prerequisites declared for Debian/Ubuntu (apt) and
+# Arch Linux (pacman). mise never elevates privileges itself: inspect with
+#   ./bin/mise bootstrap packages status
+#   ./bin/mise bootstrap packages apply --dry-run
+# then run `./bin/mise bootstrap packages apply` yourself.
+"apt:openssh-client" = "latest"
+"apt:python3" = "latest"
+"apt:tar" = "latest"
+"apt:curl" = "latest"
+"apt:podman" = "latest"
+"apt:qemu-system-x86" = "latest"
+"apt:qemu-utils" = "latest"
+"pacman:openssh" = "latest"
+"pacman:python" = "latest"
+"pacman:tar" = "latest"
+"pacman:curl" = "latest"
+"pacman:podman" = "latest"
+"pacman:qemu-full" = "latest"
+
+# --- diagnostics / environments -------------------------------------------
+[tasks.doctor]
+description = "Report local/remote capabilities and exact prerequisite fixes"
+tags = ["client"]
+run = "python3 scripts/dev/doctor.py"
+
+[tasks."env:build"]
+description = "Build the pinned rootless Debian 13 dev container image"
+tags = ["client", "env"]
+run = "python3 scripts/dev/env_build.py"
+
+[tasks."env:shell"]
+description = "Open a shell in the light dev environment (builder-first, or container)"
+tags = ["env"]
+run = "python3 scripts/dev/dispatch.py env:shell"
+
+# --- lint / format / test (light tier) ------------------------------------
+[tasks.lint]
+description = "Run all linters (shell, Python, YAML, Ansible, OpenTofu, Markdown)"
+tags = ["lint"]
+run = "python3 scripts/dev/dispatch.py lint"
+
+[tasks."lint:shell"]
+description = "shellcheck + shfmt check"
+tags = ["lint"]
+run = "python3 scripts/dev/dispatch.py lint:shell"
+
+[tasks."lint:python"]
+description = "ruff check + format check"
+tags = ["lint"]
+run = "python3 scripts/dev/dispatch.py lint:python"
+
+[tasks."lint:yaml"]
+description = "yamllint with the repository configuration"
+tags = ["lint"]
+run = "python3 scripts/dev/dispatch.py lint:yaml"
+
+[tasks."lint:ansible"]
+description = "ansible-lint"
+tags = ["lint"]
+run = "python3 scripts/dev/dispatch.py lint:ansible"
+
+[tasks."lint:tofu"]
+description = "OpenTofu fmt check + validate"
+tags = ["lint"]
+run = "python3 scripts/dev/dispatch.py lint:tofu"
+
+[tasks."lint:markdown"]
+description = "markdownlint-cli2"
+tags = ["lint"]
+run = "python3 scripts/dev/dispatch.py lint:markdown"
+
+[tasks.format]
+description = "Format shell + Python sources (frozen paths excluded)"
+tags = ["lint"]
+run = "python3 scripts/dev/dispatch.py format"
+
+[tasks.test]
+description = "Host-side validation (syntax, unit tests, patches, Go tests, seeds)"
+tags = ["test"]
+run = "python3 scripts/dev/dispatch.py test"
+
+[tasks.setup]
+description = "Install Ansible collections inside the execution environment"
+tags = ["env"]
+run = "python3 scripts/dev/dispatch.py setup"
+
+[tasks."secrets:check"]
+description = "Validate secrets/keys/site.env presence, format and permissions"
+tags = ["secrets"]
+run = "python3 scripts/dev/dispatch.py secrets:check"
+
+# --- build / dist / e2e (heavy tier: builder VM) --------------------------
+[tasks."build:image"]
+description = "Build the production Wi-Fi IncusOS image (version optional: [--] YYYYMMDDHHMM)"
+tags = ["build"]
+run = "python3 scripts/dev/dispatch.py build:image"
+
+[tasks."build:test-image"]
+description = "Build the test IncusOS image (probe + simulated AP; version optional)"
+tags = ["build"]
+run = "python3 scripts/dev/dispatch.py build:test-image"
+
+[tasks."build:caddy"]
+description = "Build the pinned deSEC-enabled Caddy native binary"
+tags = ["build"]
+run = "python3 scripts/dev/dispatch.py build:caddy"
+
+[tasks."dist:site"]
+description = "Build deployment ISO/IMG + SEED_DATA USB image (version optional)"
+tags = ["build"]
+run = "python3 scripts/dev/dispatch.py dist:site"
+
+[tasks."test:e2e"]
+description = "QEMU install/Wi-Fi E2E (requires a built test image)"
+tags = ["test"]
+run = "python3 scripts/dev/dispatch.py test:e2e"
+
+[tasks."test:e2e:bootstrap"]
+description = "QEMU operator-bootstrap + A/B update/rollback E2E (pass script args)"
+tags = ["test"]
+run = "python3 scripts/dev/dispatch.py test:e2e:bootstrap"
+
+# --- operator tier (light container with credentials mounted) -------------
+[tasks.bootstrap]
+description = "Operator bootstrap against atlas (pass --host <tailnet-ip>)"
+tags = ["operator"]
+run = "python3 scripts/dev/dispatch.py bootstrap"
+
+[tasks.status]
+description = "Show management guest status via deploy SSH"
+tags = ["operator"]
+run = "python3 scripts/dev/dispatch.py status"
+
+[tasks.logs]
+description = "Show management logs (optional line count)"
+tags = ["operator"]
+run = "python3 scripts/dev/dispatch.py logs"
+
+[tasks.snapshot]
+description = "Snapshot a candidate commit before applying (pass commit)"
+tags = ["operator"]
+run = "python3 scripts/dev/dispatch.py snapshot"
+
+[tasks.rollback]
+description = "Roll back a recorded change (pass change-id)"
+tags = ["operator"]
+run = "python3 scripts/dev/dispatch.py rollback"
+
+# --- client tier: ephemeral builder lifecycle ------------------------------
+[tasks."builder:create"]
+description = "Preflight host, boot and provision ephemeral Debian 13 builder VM"
+tags = ["builder"]
+run = "python3 scripts/dev/builder.py create"
+
+[tasks."builder:status"]
+description = "Show builder VM state, reachability, toolchain and durable sync status"
+tags = ["builder"]
+run = "python3 scripts/dev/builder.py status"
+
+[tasks."builder:ssh"]
+description = "Open a shell in the builder VM or run a command (pass command after --)"
+tags = ["builder"]
+run = "python3 scripts/dev/builder.py ssh"
+
+[tasks."builder:sync"]
+description = "Pull durable outputs (out/, keys/) back from the builder"
+tags = ["builder"]
+run = "python3 scripts/dev/builder.py sync"
+
+[tasks."builder:destroy"]
+description = "Destroy the builder VM (refuses unsynced durable state; --force overrides)"
+tags = ["builder"]
+run = "python3 scripts/dev/builder.py destroy"

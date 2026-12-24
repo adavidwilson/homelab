@@ -1,0 +1,18 @@
+# Never send secrets, keys, outputs, caches or VCS data into the image build
+# context.
+.git
+.mise
+.ruff_cache
+.ansible
+.yamllint-cache
+out
+keys
+secrets
+site.env
+tofu/.terraform
+**/__pycache__
+**/*.pyc
+*.qcow2
+*.raw
+*.iso
+*.img

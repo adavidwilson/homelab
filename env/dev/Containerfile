@@ -1,0 +1,22 @@
+# Light tier: rootless Debian 13 OCI dev image for lint/format/host tests and
+# operator wrappers. Built from the same pinned toolchain definition as the
+# ephemeral builder VM (env/toolchain). Build context is the repository root:
+#   podman build -f env/dev/Containerfile -t homelab-dev .
+FROM docker.io/library/debian:13-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
+
+LABEL org.opencontainers.image.title="homelab-dev" \
+      org.opencontainers.image.description="Rootless Debian 13 dev container for the homelab repository" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    HOMELAB_ENV=container \
+    ANSIBLE_COLLECTIONS_PATH=/opt/homelab/ansible/collections \
+    PATH=/opt/homelab/venv/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+COPY env/toolchain /opt/homelab/toolchain
+RUN bash /opt/homelab/toolchain/provision-debian.sh light
+
+WORKDIR /workspace
+CMD ["bash"]

@@ -1,0 +1,26 @@
+# Heavy tier (ephemeral Debian 13 builder VM): full lint/test/build/E2E/dist
+# toolchain. Root is available only inside this ephemeral VM.
+build-essential
+debian-archive-keyring
+dpkg-dev
+efitools
+fuse-overlayfs
+gnupg
+incus-client
+mtools
+ovmf
+passt
+podman
+qemu-system-x86
+qemu-utils
+sbsigntool
+swtpm
+swtpm-tools
+systemd-boot-efi
+systemd-boot-tools
+systemd-repart
+systemd-ukify
+uidmap
+xorriso
+zip
+zstd

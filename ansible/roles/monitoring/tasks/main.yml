@@ -34,23 +34,23 @@
     group: "{{ item.group }}"
     mode: "{{ item.mode }}"
   loop:
-    - { path: /etc/prometheus, owner: root, group: root, mode: "0755" }
-    - { path: /etc/prometheus/tls, owner: root, group: prometheus, mode: "0750" }
-    - { path: /var/lib/prometheus, owner: prometheus, group: prometheus, mode: "0750" }
-    - { path: /etc/loki, owner: root, group: root, mode: "0755" }
-    - { path: /var/lib/loki, owner: loki, group: loki, mode: "0750" }
-    - { path: /etc/grafana, owner: root, group: root, mode: "0755" }
-    - { path: /etc/grafana/provisioning, owner: root, group: root, mode: "0755" }
-    - { path: /etc/grafana/provisioning/datasources, owner: root, group: root, mode: "0755" }
-    - { path: /etc/grafana/provisioning/dashboards, owner: root, group: root, mode: "0755" }
-    - { path: /var/lib/grafana, owner: grafana, group: grafana, mode: "0750" }
-    - { path: /var/lib/grafana/plugins, owner: grafana, group: grafana, mode: "0750" }
-    - { path: /var/lib/grafana/dashboards, owner: root, group: root, mode: "0755" }
-    - { path: /var/log/grafana, owner: grafana, group: grafana, mode: "0750" }
-    - { path: /var/cache/homelab-monitoring, owner: root, group: root, mode: "0755" }
-    - { path: "/opt/prometheus-{{ prometheus_version }}", owner: root, group: root, mode: "0755" }
-    - { path: "/opt/grafana-{{ grafana_version }}", owner: root, group: root, mode: "0755" }
-    - { path: "/opt/loki-{{ loki_version }}", owner: root, group: root, mode: "0755" }
+    - {path: /etc/prometheus, owner: root, group: root, mode: "0755"}
+    - {path: /etc/prometheus/tls, owner: root, group: prometheus, mode: "0750"}
+    - {path: /var/lib/prometheus, owner: prometheus, group: prometheus, mode: "0750"}
+    - {path: /etc/loki, owner: root, group: root, mode: "0755"}
+    - {path: /var/lib/loki, owner: loki, group: loki, mode: "0750"}
+    - {path: /etc/grafana, owner: root, group: root, mode: "0755"}
+    - {path: /etc/grafana/provisioning, owner: root, group: root, mode: "0755"}
+    - {path: /etc/grafana/provisioning/datasources, owner: root, group: root, mode: "0755"}
+    - {path: /etc/grafana/provisioning/dashboards, owner: root, group: root, mode: "0755"}
+    - {path: /var/lib/grafana, owner: grafana, group: grafana, mode: "0750"}
+    - {path: /var/lib/grafana/plugins, owner: grafana, group: grafana, mode: "0750"}
+    - {path: /var/lib/grafana/dashboards, owner: root, group: root, mode: "0755"}
+    - {path: /var/log/grafana, owner: grafana, group: grafana, mode: "0750"}
+    - {path: /var/cache/homelab-monitoring, owner: root, group: root, mode: "0755"}
+    - {path: "/opt/prometheus-{{ prometheus_version }}", owner: root, group: root, mode: "0755"}
+    - {path: "/opt/grafana-{{ grafana_version }}", owner: root, group: root, mode: "0755"}
+    - {path: "/opt/loki-{{ loki_version }}", owner: root, group: root, mode: "0755"}
 
 - name: Download Prometheus release
   ansible.builtin.get_url:
@@ -59,10 +59,10 @@
     checksum: "sha256:{{ prometheus_sha256 }}"
     mode: "0644"
     timeout: 600
-  register: prometheus_download
+  register: monitoring_prometheus_download
   retries: 3
   delay: 5
-  until: prometheus_download is succeeded
+  until: monitoring_prometheus_download is succeeded
 
 - name: Download Grafana release
   ansible.builtin.get_url:
@@ -71,10 +71,10 @@
     checksum: "sha256:{{ grafana_sha256 }}"
     mode: "0644"
     timeout: 900
-  register: grafana_download
+  register: monitoring_grafana_download
   retries: 3
   delay: 5
-  until: grafana_download is succeeded
+  until: monitoring_grafana_download is succeeded
 
 - name: Download Loki release
   ansible.builtin.get_url:
@@ -83,10 +83,10 @@
     checksum: "sha256:{{ loki_sha256 }}"
     mode: "0644"
     timeout: 600
-  register: loki_download
+  register: monitoring_loki_download
   retries: 3
   delay: 5
-  until: loki_download is succeeded
+  until: monitoring_loki_download is succeeded
 
 - name: Extract Prometheus
   ansible.builtin.unarchive:
@@ -96,7 +96,7 @@
     extra_opts:
       - --strip-components=1
     creates: "/opt/prometheus-{{ prometheus_version }}/prometheus"
-  register: prometheus_extract
+  register: monitoring_prometheus_extract
 
 - name: Extract Grafana
   ansible.builtin.unarchive:
@@ -106,7 +106,7 @@
     extra_opts:
       - --strip-components=1
     creates: "/opt/grafana-{{ grafana_version }}/bin/grafana"
-  register: grafana_extract
+  register: monitoring_grafana_extract
 
 - name: Extract Loki
   ansible.builtin.unarchive:
@@ -114,7 +114,7 @@
     dest: "/opt/loki-{{ loki_version }}"
     remote_src: true
     creates: "/opt/loki-{{ loki_version }}/loki-linux-amd64"
-  register: loki_extract
+  register: monitoring_loki_extract
 
 - name: Make Loki binary executable
   ansible.builtin.file:
@@ -128,7 +128,7 @@
     owner: root
     group: prometheus
     mode: "0644"
-  register: prometheus_host_ca
+  register: monitoring_prometheus_host_ca
 
 - name: Check metrics TLS files
   ansible.builtin.stat:
@@ -136,7 +136,7 @@
   loop:
     - /etc/prometheus/tls/metrics.key
     - /etc/prometheus/tls/metrics.crt
-  register: metrics_tls_stat
+  register: monitoring_metrics_tls_stat
 
 - name: Generate metrics client certificate inside the guest
   ansible.builtin.shell: |
@@ -151,7 +151,8 @@
     chmod 0644 /etc/prometheus/tls/metrics.crt
   args:
     executable: /bin/bash
-  when: metrics_tls_stat.results[0].stat.exists == false or metrics_tls_stat.results[1].stat.exists == false
+  changed_when: true
+  when: not monitoring_metrics_tls_stat.results[0].stat.exists or not monitoring_metrics_tls_stat.results[1].stat.exists
 
 - name: Install Prometheus configuration
   ansible.builtin.template:
@@ -160,7 +161,7 @@
     owner: root
     group: prometheus
     mode: "0640"
-  register: prometheus_config
+  register: monitoring_prometheus_config
 
 - name: Install Prometheus systemd unit
   ansible.builtin.template:
@@ -169,13 +170,16 @@
     owner: root
     group: root
     mode: "0644"
-  register: prometheus_unit
+  register: monitoring_prometheus_unit
 
 - name: Enable and start Prometheus
   ansible.builtin.systemd_service:
     name: prometheus
     enabled: true
-    state: "{{ 'restarted' if (prometheus_unit.changed or prometheus_config.changed or prometheus_host_ca.changed or prometheus_extract.changed) else 'started' }}"
+    state: >-
+      {{ 'restarted' if (monitoring_prometheus_unit.changed or
+      monitoring_prometheus_config.changed or monitoring_prometheus_host_ca.changed or
+      monitoring_prometheus_extract.changed) else 'started' }}
     daemon_reload: true
 
 - name: Install Loki configuration
@@ -185,7 +189,7 @@
     owner: root
     group: loki
     mode: "0640"
-  register: loki_config
+  register: monitoring_loki_config
 
 - name: Install Loki systemd unit
   ansible.builtin.template:
@@ -194,13 +198,13 @@
     owner: root
     group: root
     mode: "0644"
-  register: loki_unit
+  register: monitoring_loki_unit
 
 - name: Enable and start Loki
   ansible.builtin.systemd_service:
     name: loki
     enabled: true
-    state: "{{ 'restarted' if (loki_unit.changed or loki_config.changed or loki_extract.changed) else 'started' }}"
+    state: "{{ 'restarted' if (monitoring_loki_unit.changed or monitoring_loki_config.changed or monitoring_loki_extract.changed) else 'started' }}"
     daemon_reload: true
 
 - name: Ensure Grafana admin password exists
@@ -215,8 +219,8 @@
     fi
   args:
     executable: /bin/bash
-  register: grafana_admin_pw
-  changed_when: "'created' in grafana_admin_pw.stdout"
+  register: monitoring_grafana_admin_pw
+  changed_when: "'created' in monitoring_grafana_admin_pw.stdout"
   no_log: true
 
 - name: Ensure Grafana environment file exists
@@ -231,8 +235,8 @@
     fi
   args:
     executable: /bin/bash
-  register: grafana_env
-  changed_when: "'created' in grafana_env.stdout"
+  register: monitoring_grafana_env
+  changed_when: "'created' in monitoring_grafana_env.stdout"
   no_log: true
 
 - name: Install Grafana configuration
@@ -242,7 +246,7 @@
     owner: root
     group: grafana
     mode: "0640"
-  register: grafana_config
+  register: monitoring_grafana_config
 
 - name: Install Grafana datasource provisioning
   ansible.builtin.copy:
@@ -251,7 +255,7 @@
     owner: root
     group: grafana
     mode: "0644"
-  register: grafana_datasources
+  register: monitoring_grafana_datasources
 
 - name: Install Grafana dashboard provisioning
   ansible.builtin.copy:
@@ -260,7 +264,7 @@
     owner: root
     group: grafana
     mode: "0644"
-  register: grafana_dashboard_provider
+  register: monitoring_grafana_dashboard_provider
 
 - name: Remove superseded custom Grafana dashboards
   ansible.builtin.file:
@@ -270,7 +274,7 @@
     - host.json
     - instances.json
     - incusos.json
-  register: grafana_dashboard_removed
+  register: monitoring_grafana_dashboard_removed
 
 - name: Install Grafana official Incus dashboard
   ansible.builtin.copy:
@@ -279,7 +283,7 @@
     owner: root
     group: root
     mode: "0644"
-  register: grafana_dashboard_incus
+  register: monitoring_grafana_dashboard_incus
 
 - name: Install Grafana systemd unit
   ansible.builtin.template:
@@ -288,13 +292,17 @@
     owner: root
     group: root
     mode: "0644"
-  register: grafana_unit
+  register: monitoring_grafana_unit
 
 - name: Enable and start Grafana
   ansible.builtin.systemd_service:
     name: grafana
     enabled: true
-    state: "{{ 'restarted' if (grafana_unit.changed or grafana_config.changed or grafana_datasources.changed or grafana_dashboard_provider.changed or grafana_dashboard_incus.changed or grafana_env.changed or grafana_extract.changed) else 'started' }}"
+    state: >-
+      {{ 'restarted' if (monitoring_grafana_unit.changed or
+      monitoring_grafana_config.changed or monitoring_grafana_datasources.changed or
+      monitoring_grafana_dashboard_provider.changed or monitoring_grafana_dashboard_incus.changed or
+      monitoring_grafana_env.changed or monitoring_grafana_extract.changed) else 'started' }}
     daemon_reload: true
 
 - name: Verify monitoring services respond locally

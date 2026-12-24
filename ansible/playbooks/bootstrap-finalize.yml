@@ -74,11 +74,31 @@
         trap 'rm -f "$tmp"' EXIT
         incus exec -T atlas:monitoring -- cat /etc/prometheus/tls/metrics.crt > "$tmp"
         fp="$(openssl x509 -in "$tmp" -noout -fingerprint -sha256 | sed 's/^.*=//' | tr -d ':' | tr 'A-F' 'a-f')"
-        if incus config trust list --format json | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=d if isinstance(d,list) else d.get("metadata",[]); sys.exit(0 if any(r.get("fingerprint")==sys.argv[1] and r.get("type")=="metrics" for r in rows) else 1)' "$fp"; then
+        trust_json="$(incus config trust list --format json)"
+        if printf '%s' "$trust_json" | python3 - '
+        import json, sys
+        d = json.load(sys.stdin)
+        rows = d if isinstance(d, list) else d.get("metadata", [])
+        match = any(
+            r.get("fingerprint") == sys.argv[1] and r.get("type") == "metrics" for r in rows
+        )
+        sys.exit(0 if match else 1)
+        ' "$fp"; then
           echo present
           exit 0
         fi
-        incus config trust list --format json | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=d if isinstance(d,list) else d.get("metadata",[]); print("\n".join(r["fingerprint"] for r in rows if r.get("name")=="homelab-monitoring" and r.get("fingerprint")!=sys.argv[1]))' "$fp" | while read -r old; do
+        printf '%s' "$trust_json" | python3 - '
+        import json, sys
+        d = json.load(sys.stdin)
+        rows = d if isinstance(d, list) else d.get("metadata", [])
+        print(
+            "\n".join(
+                r["fingerprint"]
+                for r in rows
+                if r.get("name") == "homelab-monitoring" and r.get("fingerprint") != sys.argv[1]
+            )
+        )
+        ' "$fp" | while read -r old; do
           if [ -n "$old" ]; then incus config trust remove "$old" >/dev/null; fi
         done
         incus config trust add-certificate "$tmp" --type=metrics \

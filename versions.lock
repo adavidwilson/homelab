@@ -5,6 +5,16 @@
 TOFU_VERSION=1.13.12
 TOFU_SHA256=8b3aaaedb04ee0744419d9af85b19f86f7c2e9573c1624bb6cadd3d7ed4634db
 
+# Incus client (must match the Incus application release on the host; the
+# management role and dev toolchain install the pinned static binary, not
+# Debian's unpinned incus-client package).
+INCUS_VERSION=7.8.0
+INCUS_CLIENT_SHA256=4234597167435d6dcf011e36f693dd0c4bd2790039c798601bf60e6018b45a5d
+
+# restic (encrypted incremental disaster-recovery backups)
+RESTIC_VERSION=0.20.0
+RESTIC_SHA256=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
+
 # Incus OpenTofu provider (registry.opentofu.org/lxc/incus)
 INCUS_PROVIDER_VERSION=1.2.1
 

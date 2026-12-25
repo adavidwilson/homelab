@@ -1,3 +1,2 @@
 # Light tier (rootless Debian 13 dev container): lint, format, host tests and
 # operator wrappers. No build/E2E toolchain here.
-incus-client

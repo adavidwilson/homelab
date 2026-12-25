@@ -48,9 +48,52 @@ done
 }
 
 export DEBIAN_FRONTEND=noninteractive
-if ! dpkg -s openssh-server sudo >/dev/null 2>&1; then
+if ! dpkg -s openssh-server sudo bzip2 >/dev/null 2>&1; then
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends openssh-server sudo
+  apt-get install -y -qq --no-install-recommends openssh-server sudo bzip2
+fi
+
+# Install pinned Incus client and restic matching versions.lock.
+VERSIONS="$BUNDLE/../versions.lock"
+if [ -f "$VERSIONS" ]; then
+  INCUS_VERSION="$(sed -n 's/^INCUS_VERSION=//p' "$VERSIONS" | tail -n 1)"
+  INCUS_SHA256="$(sed -n 's/^INCUS_CLIENT_SHA256=//p' "$VERSIONS" | tail -n 1)"
+  if [ -n "$INCUS_VERSION" ] && [ -n "$INCUS_SHA256" ]; then
+    cur="$(/usr/local/bin/incus --version 2>/dev/null || true)"
+    if [ "$cur" != "$INCUS_VERSION" ] && [ "$cur" != "${INCUS_VERSION%.0}" ]; then
+      tmp="$(mktemp -d)"
+      trap 'rm -rf "$tmp"' EXIT
+      curl -4 -fsSL --retry 6 --retry-delay 2 --retry-all-errors \
+        --connect-timeout 15 --speed-limit 10240 --speed-time 30 \
+        "https://github.com/lxc/incus/releases/download/v${INCUS_VERSION}/bin.linux.incus.x86_64" \
+        -o "$tmp/incus"
+      printf '%s  %s\n' "$INCUS_SHA256" "$tmp/incus" | sha256sum -c - >/dev/null
+      install -m 0755 "$tmp/incus" /usr/local/bin/incus
+      rm -rf "$tmp"
+      trap - EXIT
+    fi
+    if dpkg -s incus-client >/dev/null 2>&1; then
+      apt-get remove -y -qq incus-client >/dev/null
+    fi
+  fi
+  RESTIC_VERSION="$(sed -n 's/^RESTIC_VERSION=//p' "$VERSIONS" | tail -n 1)"
+  RESTIC_SHA256="$(sed -n 's/^RESTIC_SHA256=//p' "$VERSIONS" | tail -n 1)"
+  if [ -n "$RESTIC_VERSION" ] && [ -n "$RESTIC_SHA256" ]; then
+    cur="$(/usr/local/bin/restic version 2>/dev/null | awk '{print $2}' || true)"
+    if [ "$cur" != "v$RESTIC_VERSION" ] && [ "$cur" != "$RESTIC_VERSION" ]; then
+      tmp="$(mktemp -d)"
+      trap 'rm -rf "$tmp"' EXIT
+      curl -4 -fsSL --retry 6 --retry-delay 2 --retry-all-errors \
+        --connect-timeout 15 --speed-limit 10240 --speed-time 30 \
+        "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" \
+        -o "$tmp/restic.bz2"
+      printf '%s  %s\n' "$RESTIC_SHA256" "$tmp/restic.bz2" | sha256sum -c - >/dev/null
+      bzip2 -dc "$tmp/restic.bz2" > "$tmp/restic"
+      install -m 0755 "$tmp/restic" /usr/local/bin/restic
+      rm -rf "$tmp"
+      trap - EXIT
+    fi
+  fi
 fi
 
 # Deploy user + its own group

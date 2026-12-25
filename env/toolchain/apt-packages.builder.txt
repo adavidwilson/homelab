@@ -6,7 +6,6 @@ dpkg-dev
 efitools
 fuse-overlayfs
 gnupg
-incus-client
 mtools
 ovmf
 passt

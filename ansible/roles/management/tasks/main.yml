@@ -3,10 +3,10 @@
   ansible.builtin.apt:
     name:
       - ansible
+      - bzip2
       - ca-certificates
       - curl
       - git
-      - incus-client
       - jq
       - openssl
       - openssh-client
@@ -57,6 +57,52 @@
     echo "{{ tofu_sha256 }}  $tmp/tofu.zip" | sha256sum -c -
     unzip -q "$tmp/tofu.zip" -d "$tmp"
     install -m 0755 "$tmp/tofu" /usr/local/bin/tofu
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Install pinned Incus client binary matching the host Incus application
+  ansible.builtin.shell: |
+    set -euo pipefail
+    want="{{ incus_version }}"
+    cur="$(/usr/local/bin/incus --version 2>/dev/null || true)"
+    if [ "$cur" = "$want" ] || [ "$cur" = "${want%.0}" ]; then
+      exit 0
+    fi
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    url="https://github.com/lxc/incus/releases/download/v{{ incus_version }}/bin.linux.incus.x86_64"
+    curl -4 -fsSL --retry 6 --retry-delay 2 --retry-all-errors \
+      --connect-timeout 15 --speed-limit 10240 --speed-time 30 \
+      "$url" -o "$tmp/incus"
+    echo "{{ incus_client_sha256 }}  $tmp/incus" | sha256sum -c -
+    install -m 0755 "$tmp/incus" /usr/local/bin/incus
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Remove the unpinned Debian incus-client package
+  ansible.builtin.apt:
+    name: incus-client
+    state: absent
+
+- name: Install pinned restic binary for encrypted incremental backups
+  ansible.builtin.shell: |
+    set -euo pipefail
+    want="{{ restic_version }}"
+    cur="$(/usr/local/bin/restic version 2>/dev/null | awk '{print $2}' || true)"
+    if [ "$cur" = "v$want" ] || [ "$cur" = "$want" ]; then
+      exit 0
+    fi
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    url="https://github.com/restic/restic/releases/download/v{{ restic_version }}/restic_{{ restic_version }}_linux_amd64.bz2"
+    curl -4 -fsSL --retry 6 --retry-delay 2 --retry-all-errors \
+      --connect-timeout 15 --speed-limit 10240 --speed-time 30 \
+      "$url" -o "$tmp/restic.bz2"
+    echo "{{ restic_sha256 }}  $tmp/restic.bz2" | sha256sum -c -
+    bzip2 -dc "$tmp/restic.bz2" > "$tmp/restic"
+    install -m 0755 "$tmp/restic" /usr/local/bin/restic
   args:
     executable: /bin/bash
   changed_when: false

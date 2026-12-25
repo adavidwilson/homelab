@@ -83,6 +83,17 @@ fetch_verified "https://github.com/opentofu/opentofu/releases/download/v${TOFU_V
 unzip -o -q "$DOWNLOADS/tofu_${TOFU_VERSION}_linux_amd64.zip" tofu -d /usr/local/bin
 chmod 0755 /usr/local/bin/tofu
 
+echo "== installing Incus client $INCUS_VERSION"
+fetch_verified "https://github.com/lxc/incus/releases/download/v${INCUS_VERSION}/bin.linux.incus.x86_64" \
+  "$INCUS_CLIENT_SHA256" "$DOWNLOADS/bin.linux.incus.${INCUS_VERSION}"
+install -m 0755 "$DOWNLOADS/bin.linux.incus.${INCUS_VERSION}" /usr/local/bin/incus
+
+echo "== installing restic $RESTIC_VERSION"
+fetch_verified "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" \
+  "$RESTIC_SHA256" "$DOWNLOADS/restic_${RESTIC_VERSION}_linux_amd64.bz2"
+bzip2 -dc "$DOWNLOADS/restic_${RESTIC_VERSION}_linux_amd64.bz2" >/usr/local/bin/restic
+chmod 0755 /usr/local/bin/restic
+
 echo "== installing shellcheck $SHELLCHECK_VERSION"
 fetch_verified "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" \
   "$SHELLCHECK_SHA256" "$DOWNLOADS/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"

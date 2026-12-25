@@ -1,4 +1,5 @@
 # Debian 13 packages common to the light dev container and builder VM.
+bzip2
 ca-certificates
 curl
 git

@@ -9,11 +9,19 @@
       - python3
       - tigervnc-standalone-server
       - openbox
+      # Agent Screen (bot desktop): TigerVNC Xvnc + the Xfce core, without the
+      # xfce4 metapackage's screensaver, power manager and polkit agent
+      - xfce4-panel
+      - xfwm4
+      - xfdesktop4
+      - xfce4-settings
+      - xfce4-terminal
       - dbus-user-session
       - dbus-x11
       - at-spi2-core
       - x11-utils
       - x11-xserver-utils
+      - x11-xkb-utils
       - xauth
       - xdotool
       - xclip

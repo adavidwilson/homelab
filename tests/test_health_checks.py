@@ -65,7 +65,7 @@ class HermesHostKeyTests(unittest.TestCase):
                     0,
                     (
                         "ssh=active\nvnc=active\nssh_listener=1\n"
-                        "vnc_listener=1\nagent=1\n"
+                        "vnc_listener=1\nagent=1\nscreen=1\n"
                     ),
                     "",
                 )

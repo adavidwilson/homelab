@@ -864,6 +864,21 @@ def main() -> int:
                             "/home/hermes/.local/bin/hermes computer-use doctor"
                         ),
                     ],
+                    "hermes_screen_ready": [
+                        "incus",
+                        "exec",
+                        "hermes",
+                        "--",
+                        "su",
+                        "-s",
+                        "/bin/bash",
+                        "hermes",
+                        "-c",
+                        (
+                            "/home/hermes/.local/bin/hermes computer-use screen status --json "
+                            "| grep -q '\"installed\": true'"
+                        ),
+                    ],
                     "hermes_chromium_headless": [
                         "incus",
                         "exec",
@@ -1088,6 +1103,7 @@ def main() -> int:
                 "hermes_pm_doctor",
                 "hermes_computer_use_status",
                 "hermes_computer_use_doctor",
+                "hermes_screen_ready",
                 "hermes_chromium_headless",
                 "hermes_chromium_headed",
             ):

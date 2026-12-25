@@ -695,7 +695,9 @@ def main():
             "printf 'vnc=%s\\n' \"$(systemctl is-active hermes-vnc || true)\"; "
             "ss -ltn | grep -q ':22 ' && echo ssh_listener=1 || echo ssh_listener=0; "
             "ss -ltn | grep -q ':5900 ' && echo vnc_listener=1 || echo vnc_listener=0; "
-            "test -f /home/hermes/.hermes/.homelab-installed && echo agent=1 || echo agent=0"
+            "test -f /home/hermes/.hermes/.homelab-installed && echo agent=1 || echo agent=0; "
+            "if su -s /bin/bash hermes -c '/home/hermes/.local/bin/hermes computer-use screen status --json' "
+            "2>/dev/null | grep -q '\"installed\": true'; then echo screen=1; else echo screen=0; fi"
         )
         rc, out, _ = sh(
             [
@@ -735,6 +737,7 @@ def main():
         result["hermes_agent_installed"] = (
             "pass" if vals.get("agent") == "1" else "fail"
         )
+        result["hermes_screen_ready"] = "pass" if vals.get("screen") == "1" else "fail"
 
     print(json.dumps(result, indent=2))
     return 0 if all(v == "pass" for v in result.values()) else 1

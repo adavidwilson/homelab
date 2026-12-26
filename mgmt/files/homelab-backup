@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+exec /usr/bin/python3 /usr/local/lib/homelab-ops/homelab_backup.py "$@"

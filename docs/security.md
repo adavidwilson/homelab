@@ -48,6 +48,15 @@ Credentials and secrets:
   updates existing appliances trust. Private keys are never embedded; public
   certificates are validation inputs. Signed Secure Boot key updates ship as
   gzip tarballs (`docs/updates.md`).
+- Backup repositories are restic-encrypted; passwords, SFTP keys, known_hosts
+  and S3 credentials live only in operator `secrets/backup/` (0600) and root
+  runtime files on `mgmt` (`/etc/homelab/backup`, mode 0600). The
+  `dr:kit:backup` snapshot stores the operator kit encrypted in the repository;
+  keep the restic password and an offline copy of the kit outside Atlas. The
+  runtime backup code streams guest exports and never prints passwords or
+  keys. `dr:restore` pins the fresh host's TLS certificate from its API
+  endpoint before using it; do not use a shared or public target repository
+  password.
 
 Recovery-key handling: the IncusOS security API returns live LUKS, ZFS and
 drive keys alongside non-secret fields. Never dump, log or paste its raw JSON.

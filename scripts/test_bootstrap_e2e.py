@@ -79,20 +79,26 @@ def operator_path() -> str:
 
 
 def make_bootstrap_seed(
-    out_path: Path, update_v1: str | None = None, update_v2: str | None = None
+    out_path: Path,
+    update_v1: str | None = None,
+    update_v2: str | None = None,
+    site_env: str | None = None,
 ) -> None:
     base = out_path.with_suffix(".base.tar")
     seed_env = os.environ.copy()
     seed_env["TEST_UPDATE_SERVER_URL"] = "http://10.10.0.3:8080/os"
+    seed_cmd = [
+        sys.executable,
+        str(ROOT / "scripts" / "make_seed.py"),
+        "--mode",
+        "test-wifi",
+        "--out",
+        str(base),
+    ]
+    if site_env:
+        seed_cmd += ["--site-env", str(site_env)]
     subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts/make_seed.py"),
-            "--mode",
-            "test-wifi",
-            "--out",
-            str(base),
-        ],
+        seed_cmd,
         env=seed_env,
         check=True,
         capture_output=True,
@@ -246,6 +252,12 @@ def main() -> int:
     ap.add_argument("--smp", default=None)
     ap.add_argument("--target-size", default=None)
     ap.add_argument("--update-mirror", default=None)
+    ap.add_argument("--site-env", default=None)
+    ap.add_argument(
+        "--skip-update-mirror-checks",
+        action="store_true",
+        help="Use a placeholder update mirror even with --full (DR fixture prep)",
+    )
     ap.add_argument(
         "--update-v1",
         default=None,
@@ -283,6 +295,7 @@ def main() -> int:
         seed,
         update_v1=args.update_v1 if update_test else None,
         update_v2=args.update_v2 if update_test else None,
+        site_env=args.site_env,
     )
     log(f"prepared bootstrap test seed {seed.name}")
 
@@ -404,7 +417,7 @@ def main() -> int:
         time.sleep(15)
 
         test_site_env = workdir / "site.env"
-        text = (ROOT / "site.env").read_text()
+        text = (Path(args.site_env) if args.site_env else ROOT / "site.env").read_text()
         lines = [
             line
             for line in text.splitlines()
@@ -424,6 +437,7 @@ def main() -> int:
             if "=" in line and not line.startswith("#")
         )
         lab_domain = site_values.get("LAB_DOMAIN", "lab.example.com")
+        internal_acme = site_values.get("CADDY_ACME_MODE") == "internal"
         if args.real_acme:
             test_desec = ROOT / "secrets" / "desec-token"
             if not test_desec.is_file() or test_desec.stat().st_size < 10:
@@ -435,7 +449,8 @@ def main() -> int:
             test_desec.write_text("test-only-placeholder-token\n")
             os.chmod(test_desec, 0o600)
         update_mirror = None
-        if args.full or update_test:
+        real_mirror = update_test or (args.full and not args.skip_update_mirror_checks)
+        if real_mirror:
             update_mirror = Path(
                 args.update_mirror or (ROOT / "out/update-mirror")
             ).resolve()
@@ -451,7 +466,7 @@ def main() -> int:
                     f"update mirror {update_mirror} does not contain version "
                     f"{args.update_v2}"
                 )
-        if args.full:
+        if real_mirror:
             test_mirror = update_mirror
             summary["update_mirror"] = str(test_mirror)
             log(f"using real signed update mirror {test_mirror}")
@@ -497,6 +512,41 @@ def main() -> int:
         conf = workdir / "verify-incus-conf"
         write_operator_incus_conf(conf, "127.0.0.1", 8443)
         env["INCUS_CONF"] = str(conf)
+
+        # Starting the reconcile timer after OnBootSec has elapsed fires it
+        # immediately (Persistent=true). Wait for that first run to finish so
+        # the explicit reconcile probe below does not race its lock.
+        deadline = time.time() + 600
+        while time.time() < deadline:
+            p = subprocess.run(
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "mgmt",
+                    "--",
+                    "cat",
+                    "/var/lib/homelab/reconcile-status.json",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if p.returncode == 0:
+                try:
+                    st = json.loads(p.stdout)
+                except json.JSONDecodeError:
+                    st = {}
+                if st.get("state") == "healthy":
+                    break
+            time.sleep(5)
+        else:
+            raise RuntimeError(
+                "reconciliation triggered by timer start did not become healthy"
+            )
+
         verify = {}
 
         out = subprocess.run(
@@ -758,7 +808,8 @@ def main() -> int:
                         (
                             "echo | openssl s_client -connect 127.0.0.1:443 "
                             f"-servername caddy.{lab_domain} 2>/dev/null "
-                            "| openssl x509 -noout -subject -issuer"
+                            "| openssl x509 -noout -subject -issuer "
+                            "-ext subjectAltName"
                         ),
                     ],
                 }
@@ -1076,7 +1127,15 @@ def main() -> int:
                 not in verify["caddy_https_backend"]["out"]
             ):
                 raise RuntimeError("Caddy HTTPS backend route check failed")
-            if (
+            if internal_acme:
+                if (
+                    verify["caddy_staging_cert"]["rc"] != 0
+                    or f"*.{lab_domain}" not in verify["caddy_staging_cert"]["out"]
+                ):
+                    raise RuntimeError(
+                        "Caddy internal certificate subject check failed"
+                    )
+            elif (
                 verify["caddy_staging_cert"]["rc"] != 0
                 or "STAGING" not in verify["caddy_staging_cert"]["out"]
                 or f"*.{lab_domain}" not in verify["caddy_staging_cert"]["out"]
@@ -1084,7 +1143,7 @@ def main() -> int:
                 raise RuntimeError(
                     "Caddy staging certificate issuer/subject check failed"
                 )
-        if args.full:
+        if args.full and not args.skip_update_mirror_checks:
             if (
                 verify["update_server_signed_index"]["rc"] != 0
                 or '"custom"' not in verify["update_server_signed_index"]["out"]
@@ -1096,6 +1155,7 @@ def main() -> int:
                 or "multipart/signed" not in verify["update_server_signed_smime"]["out"]
             ):
                 raise RuntimeError("signed update index S/MIME envelope missing")
+        if args.full:
             for key in (
                 "hermes_ssh_active",
                 "hermes_vnc_active",

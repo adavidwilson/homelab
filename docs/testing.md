@@ -1,8 +1,8 @@
 # Testing and verification
 
 Canonical entry points are mise tasks (`./bin/mise run test`, `test:e2e`,
-`test:e2e:bootstrap`, `test:e2e:tailnet`); the scripts named below are the
-harnesses they dispatch.
+`test:e2e:bootstrap`, `test:e2e:tailnet`, `test:e2e:dr`); the scripts named
+below are the harnesses they dispatch.
 
 ## Host-side (`./bin/mise run test`)
 
@@ -35,6 +35,24 @@ absence of test-only packages, and the UKI signature with `keys/mkosi.crt` when
   activation and backup-slot rollback. `--full` enables Hermes, uses the signed
   mirror and checks Hermes SSH/VNC/webapp; `--real-acme` obtains a Let's Encrypt
   staging wildcard via deSEC DNS-01.
+- `scripts/test_dr_e2e.py` (`test:e2e:dr`) is the offline disaster-recovery
+  acceptance harness. It never runs against Atlas and its QEMU user networks
+  use `restrict=on` so the test VMs have no Internet path; only the Incus API
+  `hostfwd` and an explicit `guestfwd` proxy to a loopback SFTP test double are
+  reachable. The test site uses `lab.test` and the test-only Caddy `internal`
+  TLS mode, with no Tailscale auth key or real deSEC token. Prepare the
+  installed fixture once on the builder with
+  `./bin/mise run test:e2e:dr -- --image out/images/incusos-wifi-<ver>-test.img --prepare-fixture`
+  (add `--full` to include Hermes; this is the only network-using phase). Then
+  run the acceptance gate with `--full`: it boots the fixture as the source,
+  adds primary + mirror SFTP targets through `scripts/dr.py`, runs a backup,
+  rotates a tiny repository, removes the primary repository, installs a fresh
+  target image offline, restores the full system from the mirror, checks all
+  guests/health/reconcile status, and exercises per-file and per-guest restore.
+  Evidence lands under `out/test-e2e/dr-<stamp>/` and
+  `out/evidence/dr-e2e-summary.json`. The SFTP double appends one temporary key
+  to the builder user's `~/.ssh/authorized_keys` and restores the original file
+  on exit; no root or host networking changes are used.
 - `scripts/test_real_tailnet_e2e.py` (`test:e2e:tailnet`) joins a real tailnet
   with a `test-tailnet` seed and checks route advertisement and auth-key scrub;
   `scripts/test_tailnet_client.py` runs a disposable client in user/net

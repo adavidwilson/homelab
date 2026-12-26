@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Atlas encrypted incremental backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+OnBootSec=20min
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

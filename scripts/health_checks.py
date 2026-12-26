@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,6 +99,20 @@ def load_catalog_guests():
     return [str(name) for name in guests] if isinstance(guests, dict) else []
 
 
+def enabled_catalog_guests():
+    names = load_catalog_guests()
+    env = load_site_env()
+    hermes_enabled = str(env.get("ENABLE_HERMES", "true")).lower() not in (
+        "false",
+        "0",
+        "no",
+        "off",
+    )
+    if not hermes_enabled:
+        names = [name for name in names if name != "hermes"]
+    return names
+
+
 def catalog_guest_checks(states, catalog=None):
     names = load_catalog_guests() if catalog is None else catalog
     return {
@@ -155,7 +170,7 @@ def main():
     lines = [l.split(",") for l in out.splitlines() if l]
     states = {row[0]: row[1] for row in lines if len(row) >= 2}
 
-    result.update(catalog_guest_checks(states))
+    result.update(catalog_guest_checks(states, enabled_catalog_guests()))
 
     lab_domain = load_lab_domain()
 
@@ -192,21 +207,28 @@ def main():
             ]
         )
         result["prometheus_ready"] = "pass" if rc == 0 and "Ready" in out else "fail"
-        rc, out, _ = sh(
-            [
-                "incus",
-                "exec",
-                "-T",
-                "monitoring",
-                "--",
-                "curl",
-                "-fsS",
-                "--max-time",
-                "5",
-                "http://127.0.0.1:3100/ready",
-            ]
-        )
-        result["loki_ready"] = "pass" if rc == 0 and out.strip() == "ready" else "fail"
+        loki_ready = False
+        for attempt in range(7):
+            rc, out, _ = sh(
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "monitoring",
+                    "--",
+                    "curl",
+                    "-fsS",
+                    "--max-time",
+                    "5",
+                    "http://127.0.0.1:3100/ready",
+                ]
+            )
+            if rc == 0 and out.strip() == "ready":
+                loki_ready = True
+                break
+            if attempt < 6:
+                time.sleep(5)
+        result["loki_ready"] = "pass" if loki_ready else "fail"
         rc, out, _ = sh(
             [
                 "incus",

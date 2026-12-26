@@ -323,9 +323,24 @@ class TaskDefsDispatchTests(unittest.TestCase):
             "test:e2e",
             "test:e2e:bootstrap",
             "test:e2e:tailnet",
+            "test:e2e:dr",
         ):
             self.assertEqual(task_defs.TASKS[name].tier, "heavy", name)
-        for name in ("bootstrap", "status", "logs", "snapshot", "rollback"):
+        for name in (
+            "bootstrap",
+            "status",
+            "logs",
+            "snapshot",
+            "rollback",
+            "dr:target:add",
+            "dr:target:test",
+            "dr:target:list",
+            "dr:kit:backup",
+            "dr:rotate",
+            "dr:prune",
+            "dr:list",
+            "dr:restore",
+        ):
             self.assertEqual(task_defs.TASKS[name].tier, "operator", name)
 
     def test_build_image_command_accepts_version_or_flags(self):

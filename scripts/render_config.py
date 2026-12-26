@@ -26,6 +26,9 @@ except ImportError:
 ACME_URLS = {
     "staging": "https://acme-staging-v02.api.letsencrypt.org/directory",
     "production": "https://acme-v02.api.letsencrypt.org/directory",
+    # Test-only mode: issue a local internal CA certificate with no DNS/ACME
+    # network traffic. Never used by a real site image.
+    "internal": "",
 }
 
 

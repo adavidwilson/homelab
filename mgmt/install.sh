@@ -32,12 +32,13 @@ done
 [ "$(id -u)" = 0 ] || {
   echo "must run as root" >&2; exit 1
 }
-for f in lib.py opslib.py homelab_snapshot.py homelab_rollback.py github_sync.py \
-  git-upload-pack-deploy \
+for f in lib.py opslib.py homelab_snapshot.py homelab_rollback.py homelab_backup.py \
+  restic_target.py github_sync.py git-upload-pack-deploy \
   homelab-status homelab-logs homelab-reconcile homelab-github-sync \
-  homelab-snapshot homelab-rollback \
+  homelab-snapshot homelab-rollback homelab-backup \
   homelab-reconcile.service homelab-reconcile.timer \
-  homelab-github-sync.service homelab-github-sync.timer sudoers \
+  homelab-github-sync.service homelab-github-sync.timer \
+  homelab-backup.service homelab-backup.timer sudoers \
   00-homelab-deploy.conf deploy.gitconfig; do
   [ -f "$FILES/$f" ] || {
     echo "missing bundle file $f" >&2; exit 1
@@ -88,7 +89,7 @@ if [ -f "$VERSIONS" ]; then
         "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" \
         -o "$tmp/restic.bz2"
       printf '%s  %s\n' "$RESTIC_SHA256" "$tmp/restic.bz2" | sha256sum -c - >/dev/null
-      bzip2 -dc "$tmp/restic.bz2" > "$tmp/restic"
+      bzip2 -dc "$tmp/restic.bz2" >"$tmp/restic"
       install -m 0755 "$tmp/restic" /usr/local/bin/restic
       rm -rf "$tmp"
       trap - EXIT
@@ -159,23 +160,24 @@ systemctl enable nftables >/dev/null 2>&1 || true
 install -d -m 0755 -o root -g root /usr/local/lib/homelab-ops
 install -m 0644 -o root -g root "$FILES/lib.py" /usr/local/lib/homelab-ops/lib.py
 install -m 0644 -o root -g root "$FILES/opslib.py" /usr/local/lib/homelab-ops/opslib.py
+install -m 0644 -o root -g root "$FILES/restic_target.py" /usr/local/lib/homelab-ops/restic_target.py
 install -m 0755 -o root -g root "$FILES/git-upload-pack-deploy" \
   /usr/local/lib/homelab-ops/git-upload-pack-deploy
-for py in homelab_snapshot.py homelab_rollback.py github_sync.py; do
+for py in homelab_snapshot.py homelab_rollback.py homelab_backup.py github_sync.py; do
   install -m 0755 -o root -g root "$FILES/$py" "/usr/local/lib/homelab-ops/$py"
 done
-for w in homelab-status homelab-logs homelab-reconcile homelab-github-sync homelab-snapshot homelab-rollback; do
+for w in homelab-status homelab-logs homelab-reconcile homelab-github-sync homelab-snapshot homelab-rollback homelab-backup; do
   install -m 0755 -o root -g root "$FILES/$w" "/usr/local/sbin/$w"
 done
 install -m 0440 -o root -g root "$FILES/sudoers" /etc/sudoers.d/homelab-deploy
 visudo -cf /etc/sudoers.d/homelab-deploy >/dev/null
-for unit in homelab-reconcile.service homelab-reconcile.timer homelab-github-sync.service homelab-github-sync.timer; do
+for unit in homelab-reconcile.service homelab-reconcile.timer homelab-github-sync.service homelab-github-sync.timer homelab-backup.service homelab-backup.timer; do
   install -m 0644 -o root -g root "$FILES/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable homelab-reconcile.timer homelab-github-sync.timer
+systemctl enable homelab-reconcile.timer homelab-github-sync.timer homelab-backup.timer
 if [ "$START_TIMERS" = 1 ]; then
-  systemctl start homelab-reconcile.timer homelab-github-sync.timer
+  systemctl start homelab-reconcile.timer homelab-github-sync.timer homelab-backup.timer
 fi
 
 echo "mgmt setup installed from $BUNDLE"

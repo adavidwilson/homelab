@@ -1,0 +1,13 @@
+[Unit]
+Description=Atlas encrypted incremental disaster-recovery backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-backup create
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=21600
+Nice=10
+IOSchedulingClass=best-effort

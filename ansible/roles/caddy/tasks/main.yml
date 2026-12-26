@@ -96,7 +96,10 @@
     set -a
     . /etc/caddy/desec.env
     set +a
-    /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+    chown -R caddy:caddy /var/lib/caddy
+    su -s /bin/bash -p -c \
+      '/usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
+      caddy
   args:
     executable: /bin/bash
   changed_when: false

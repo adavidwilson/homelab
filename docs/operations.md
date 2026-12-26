@@ -72,3 +72,15 @@ manually and undo them before any rollback.
 `scripts/health_checks.py` checks catalog guests and monitoring readiness,
 datasources, dashboard, TLS files, retention, listeners, host API blocking,
 metrics authentication and Incus logs in Loki.
+
+## Backups and disaster recovery
+
+`homelab-backup.timer` runs the versioned restic backup from `mgmt` daily at
+02:30 (pausing reconciliation/GitHub sync and stopping each guest for its
+export), copies snapshots to configured mirrors, and keeps 7 daily, 4 weekly
+and 12 monthly snapshots. Target setup, offsite copy, rotated drives and the
+full restore runbooks are in
+[disaster-recovery.md](disaster-recovery.md). `homelab-status` on
+`mgmt` reports the last backup state from
+`/var/lib/homelab/backup-status.json`; the backup is independent of the
+existing snapshot/rollback helpers used for ordinary change approvals.

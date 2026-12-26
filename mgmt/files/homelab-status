@@ -2,7 +2,7 @@
 set -u
 echo "== date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "== hostname: $(hostname)"
-for t in homelab-reconcile.timer homelab-github-sync.timer; do
+for t in homelab-reconcile.timer homelab-github-sync.timer homelab-backup.timer; do
   printf '== %s: active=%s enabled=%s\n' "$t" "$(systemctl is-active "$t" 2>&1)" "$(systemctl is-enabled "$t" 2>&1)"
 done
 systemctl list-timers --all --no-pager 2>/dev/null | grep -E 'NEXT|homelab' || true
@@ -59,6 +59,18 @@ incus list --format csv -c ns 2>&1 | sed 's/^/  /'
 echo "== reconcile status"
 if [ -f /var/lib/homelab/reconcile-status.json ]; then
   sed 's/^/  /' /var/lib/homelab/reconcile-status.json
+else
+  echo "  (none)"
+fi
+echo "== backup status"
+if [ -f /var/lib/homelab/backup-status.json ]; then
+  python3 - <<'PY' 2>/dev/null || sed 's/^/  /' /var/lib/homelab/backup-status.json
+import json
+d = json.load(open('/var/lib/homelab/backup-status.json'))
+print(f"  state={d.get('state')} run_id={d.get('run_id')} target={d.get('target')} duration_s={d.get('duration_s')}")
+if d.get('error'):
+    print(f"  error={str(d.get('error'))[-300:]}")
+PY
 else
   echo "  (none)"
 fi

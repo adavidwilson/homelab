@@ -65,6 +65,14 @@ applies host monitoring settings and starts the timers. Re-running is
 idempotent and reuses state/credentials; use the reconciliation loop for day-2
 changes, not bootstrap.
 
+Bootstrap also enables `homelab-backup.timer`, but no backup runs until an
+operator configures a target with `dr:target:add` (the timer exits with status
+`disabled`). Configure the ODROID/SFTP primary, offsite mirror and optional
+rotated drive from `docs/disaster-recovery.md`; `dr:kit:backup` should follow
+target setup. For a fresh-host disaster recovery, do **not** run this bootstrap
+script: install the host image/seed and use `dr:restore` as described in
+`docs/disaster-recovery.md`.
+
 ## Target hardware (Intel N100)
 
 Target: N100 mini-PC (16 GB RAM, 512 GB NVMe, UEFI, TPM 2.0/Intel PTT, Wi-Fi

@@ -175,6 +175,12 @@ tags = ["test"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py test:e2e:tailnet"
 
+[tasks."test:e2e:dr"]
+description = "Offline QEMU disaster-recovery backup/restore E2E (pass script args)"
+tags = ["test"]
+raw_args = true
+run = "python3 scripts/dev/dispatch.py test:e2e:dr"
+
 # --- operator tier (light container with credentials mounted) -------------
 [tasks.bootstrap]
 description = "Operator bootstrap against atlas (frozen scripts unchanged)"
@@ -205,6 +211,54 @@ description = "Roll back a recorded change"
 tags = ["operator"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py rollback"
+
+[tasks."dr:target:add"]
+description = "Configure a restic backup target (ODROID SFTP, S3, or local)"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/dr.py target add"
+
+[tasks."dr:target:test"]
+description = "Test a configured backup target"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/dr.py target test"
+
+[tasks."dr:target:list"]
+description = "List configured backup targets"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/dr.py target list"
+
+[tasks."dr:kit:backup"]
+description = "Snapshot the operator recovery kit into the encrypted repository"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/dr.py kit backup"
+
+[tasks."dr:rotate"]
+description = "Copy versioned snapshots to a rotated encrypted drive"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/dr.py rotate"
+
+[tasks."dr:prune"]
+description = "Apply retention to a backup repository (e.g. offsite)"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/dr.py prune"
+
+[tasks."dr:list"]
+description = "List backup runs in a repository"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/dr.py list"
+
+[tasks."dr:restore"]
+description = "Restore the full system, a guest, or files from backups"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/dr.py restore"
 
 # --- client tier: ephemeral builder lifecycle ------------------------------
 [tasks."builder:host:setup"]

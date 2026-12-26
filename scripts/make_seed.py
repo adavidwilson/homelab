@@ -278,9 +278,15 @@ def main():
         help="allow real mode with placeholder credentials",
     )
     parser.add_argument(
+        "--site-env", default=None, help="site.env path (default: ./site.env)"
+    )
+    parser.add_argument(
         "--show-files", action="store_true", help="print rendered non-secret files"
     )
     args = parser.parse_args()
+    if args.site_env:
+        global SITE_ENV
+        SITE_ENV = Path(args.site_env)
 
     if args.mode == "real" and not args.allow_placeholder:
         ssid = read_secret("wifi-ssid")

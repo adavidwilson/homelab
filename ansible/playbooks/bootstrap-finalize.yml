@@ -21,14 +21,32 @@
         mode: "0600"
       when: tofu_lock_path is defined
 
+    - name: Configure offline OpenTofu provider mirror on management guest
+      ansible.builtin.copy:
+        dest: /etc/homelab/tofu-offline.tfrc
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          provider_installation {
+            filesystem_mirror {
+              path    = "/srv/homelab/tofu/.terraform/providers"
+              include = ["registry.opentofu.org/*/*"]
+            }
+          }
+
     - name: Initialize OpenTofu provider metadata on management guest
       ansible.builtin.command:
         cmd: tofu -chdir=/srv/homelab/tofu init -input=false -no-color
+      environment:
+        TF_CLI_CONFIG_FILE: /etc/homelab/tofu-offline.tfrc
       changed_when: false
 
     - name: Validate OpenTofu configuration on management guest
       ansible.builtin.command:
         cmd: tofu -chdir=/srv/homelab/tofu validate -no-color
+      environment:
+        TF_CLI_CONFIG_FILE: /etc/homelab/tofu-offline.tfrc
       changed_when: false
 
     - name: Verify management guest sees all guests through its own Incus certificate
@@ -75,7 +93,7 @@
         incus exec -T atlas:monitoring -- cat /etc/prometheus/tls/metrics.crt > "$tmp"
         fp="$(openssl x509 -in "$tmp" -noout -fingerprint -sha256 | sed 's/^.*=//' | tr -d ':' | tr 'A-F' 'a-f')"
         trust_json="$(incus config trust list --format json)"
-        if printf '%s' "$trust_json" | python3 - '
+        if printf '%s' "$trust_json" | python3 -c '
         import json, sys
         d = json.load(sys.stdin)
         rows = d if isinstance(d, list) else d.get("metadata", [])
@@ -87,7 +105,7 @@
           echo present
           exit 0
         fi
-        printf '%s' "$trust_json" | python3 - '
+        printf '%s' "$trust_json" | python3 -c '
         import json, sys
         d = json.load(sys.stdin)
         rows = d if isinstance(d, list) else d.get("metadata", [])
@@ -108,6 +126,26 @@
         executable: /bin/bash
       register: host_metrics_cert
       changed_when: "'added' in host_metrics_cert.stdout"
+
+    - name: Refresh monitoring guest pinned host Incus certificate
+      ansible.builtin.shell: |
+        set -euo pipefail
+        host_cert="/root/.config/incus/servercerts/{{ site_hostname }}.crt"
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        incus exec -T atlas:monitoring -- cat /etc/prometheus/tls/incus-host.crt > "$tmp" 2>/dev/null || : > "$tmp"
+        if cmp -s "$tmp" "$host_cert"; then
+          echo present
+        else
+          incus file push -p --mode=0644 "$host_cert" atlas:monitoring/etc/prometheus/tls/incus-host.crt
+          incus exec -T atlas:monitoring -- systemctl restart prometheus
+          echo changed
+        fi
+      args:
+        executable: /bin/bash
+      register: monitoring_host_cert
+      changed_when: "'changed' in monitoring_host_cert.stdout"
+      when: "'monitoring' in groups.get('role_monitoring', [])"
 
     - name: Configure Incus native logging to Loki
       ansible.builtin.shell: |
@@ -132,7 +170,7 @@
       register: host_loki_logging
       changed_when: "'changed' in host_loki_logging.stdout"
 
-    - name: Enable and start reconciliation and GitHub sync timers
+    - name: Enable and start reconciliation, GitHub sync and backup timers
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         enabled: true
@@ -141,6 +179,7 @@
       loop:
         - homelab-reconcile.timer
         - homelab-github-sync.timer
+        - homelab-backup.timer
 
     - name: Record bootstrap completion marker
       ansible.builtin.copy:

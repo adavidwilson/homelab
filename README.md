@@ -49,6 +49,7 @@ Installation, seed and USB steps are in
 - [docs/development.md](docs/development.md) — tooling, host/builder setup, image build and signing keys.
 - [docs/provisioning.md](docs/provisioning.md) — seeds, USB install, bootstrap and N100 hardware notes.
 - [docs/operations.md](docs/operations.md) — reconciliation, approvals, rollback and monitoring.
+- [docs/disaster-recovery.md](docs/disaster-recovery.md) — encrypted restic backups, target setup, offsite/rotated copies and restore runbooks.
 - [docs/updates.md](docs/updates.md) — custom update channel, publishing, A/B staging and recovery.
 - [docs/security.md](docs/security.md) — security model, credential handling and signing keys.
 - [docs/testing.md](docs/testing.md) — test layers, QEMU harnesses and hardware limits.

@@ -33,6 +33,10 @@ container; `lint` runs all linters; `format` formats shell/Python; `test` runs
 printing values. `./bin/mise run <task> --help` prints options. Light tasks use
 the builder when reachable, otherwise the container; heavy tasks require a
 builder; operator tasks always use the light container with `~/.ssh` read-only.
+Disaster-recovery operator tasks are `dr:target:add`, `dr:target:test`,
+`dr:target:list`, `dr:kit:backup`, `dr:rotate`, `dr:prune`, `dr:list` and
+`dr:restore`; they run `scripts/dr.py` on the operator checkout and are
+documented in `docs/disaster-recovery.md`.
 Override only with `HOMELAB_TARGET=builder|container`.
 
 Builder state is client-local (`~/.local/state/homelab/builder/state.json` and

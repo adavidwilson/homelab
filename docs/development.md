@@ -88,8 +88,9 @@ replays `patches/*.patch` as a commit stack onto the target revision
 (`origin/main` by default, or `--commit SHA`/`--ref REF`) in
 `out/cache/upstream-update/repo`, exports the replayed stack back to
 `patches/`, bumps `upstream.lock` and runs `scripts/validate_project.sh`. On a
-clean checkout it commits the result to an `upstream/incusos-<sha>` topic
-branch. The task runs in the local dev container because it edits the checkout.
+clean checkout it commits the result to a local `upstream/incusos-<sha>`
+branch; merge that into `main` when ready (GitHub carries only `main`). The
+task runs in the local dev container because it edits the checkout.
 
 On conflicts the rebase stops and lists the patch and files. Resolve them in
 `out/cache/upstream-update/repo`, `git add` each file,

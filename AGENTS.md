@@ -32,8 +32,8 @@ Task options: `./bin/mise run <task> --help`. Builder tasks: `builder:create`,
 - Never print, echo, commit or bake secret values; `secrets/`, `keys/`,
   `out/`, `site.env`, `.mise/` are gitignored. Do not add large binaries,
   images, caches or artifacts to git.
-- Work on short-lived topic branches; never push `main` without David's
-  approval, and keep `main` linear and intact.
+- Work on short-lived local topic branches; GitHub carries only `main`. Never
+  push `main` without David's approval, and keep `main` linear and intact.
 - Commit metadata: Author `David Wilson
   <66395161+adavidwilson@users.noreply.github.com>`, Committer `Hermes Agent
   <hermes@adavidwilson.com>`, trailers `Co-authored-by: Hermes Agent

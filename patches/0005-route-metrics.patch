@@ -1,0 +1,367 @@
+diff --git a/incus-osd/api/system_network.go b/incus-osd/api/system_network.go
+index 785a1116..1ffb48f5 100644
+--- a/incus-osd/api/system_network.go
++++ b/incus-osd/api/system_network.go
+@@ -83,6 +83,7 @@ type SystemNetworkInterface struct {
+ 	Name              string                      `json:"name"                          yaml:"name"`
+ 	RequiredForOnline string                      `json:"required_for_online,omitempty" yaml:"required_for_online,omitempty"`
+ 	Roles             []string                    `json:"roles,omitempty"               yaml:"roles,omitempty"`
++	RouteMetric       int                         `json:"route_metric,omitempty"        yaml:"route_metric,omitempty"`
+ 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
+ 	StrictHwaddr      bool                        `json:"strict_hwaddr,omitempty"       yaml:"strict_hwaddr,omitempty"`
+ 	VLANTags          []int                       `json:"vlan_tags,omitempty"           yaml:"vlan_tags,omitempty"`
+@@ -114,6 +115,7 @@ type SystemNetworkBond struct {
+ 	Options           *SystemNetworkBondOptions   `json:"options,omitempty"             yaml:"options,omitempty"`
+ 	RequiredForOnline string                      `json:"required_for_online,omitempty" yaml:"required_for_online,omitempty"`
+ 	Roles             []string                    `json:"roles,omitempty"               yaml:"roles,omitempty"`
++	RouteMetric       int                         `json:"route_metric,omitempty"        yaml:"route_metric,omitempty"`
+ 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
+ 	VLANTags          []int                       `json:"vlan_tags,omitempty"           yaml:"vlan_tags,omitempty"`
+ }
+@@ -139,6 +141,7 @@ type SystemNetworkVLAN struct {
+ 	Parent            string                      `json:"parent"                        yaml:"parent"`
+ 	RequiredForOnline string                      `json:"required_for_online,omitempty" yaml:"required_for_online,omitempty"`
+ 	Roles             []string                    `json:"roles,omitempty"               yaml:"roles,omitempty"`
++	RouteMetric       int                         `json:"route_metric,omitempty"        yaml:"route_metric,omitempty"`
+ 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
+ }
+ 
+@@ -205,6 +208,7 @@ type SystemNetworkRoute struct {
+ 	To     string `json:"to"               yaml:"to"`
+ 	Via    string `json:"via"              yaml:"via"`
+ 	OnLink bool   `json:"onlink,omitempty" yaml:"onlink,omitempty"`
++	Metric int    `json:"metric,omitempty" yaml:"metric,omitempty"`
+ }
+ 
+ // SystemNetworkDNS defines DNS configuration options.
+diff --git a/incus-osd/internal/network/metric_test.go b/incus-osd/internal/network/metric_test.go
+new file mode 100644
+index 00000000..477c2aeb
+--- /dev/null
++++ b/incus-osd/internal/network/metric_test.go
+@@ -0,0 +1,115 @@
++package network
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/lxc/incus-os/incus-osd/api"
++)
++
++func TestRouteMetricConfigGeneration(t *testing.T) {
++	t.Parallel()
++
++	cfg := api.SystemNetworkConfig{
++		Interfaces: []api.SystemNetworkInterface{
++			{
++				Name:        "eth0",
++				Hwaddr:      "AA:BB:CC:DD:EE:01",
++				Addresses:   []string{"dhcp4"},
++				RouteMetric: 50,
++			},
++			{
++				Name:        "wifi0",
++				Hwaddr:      "AA:BB:CC:DD:EE:02",
++				Addresses:   []string{"dhcp4", "slaac"},
++				RouteMetric: 600,
++				Routes: []api.SystemNetworkRoute{
++					{To: "0.0.0.0/0", Via: "dhcp4", Metric: 550},
++				},
++				Wireless: &api.SystemNetworkWireless{
++					SSID:       "HomeNet",
++					Passphrase: "supersecret",
++				},
++			},
++		},
++	}
++
++	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
++
++	cfgs, err := generateNetworkFileContents(context.TODO(), cfg)
++	require.NoError(t, err)
++
++	contents := map[string]string{}
++	for _, c := range cfgs {
++		contents[c.Name] = c.Contents
++	}
++
++	eth := contents["20-_veth0.network"]
++	require.Contains(t, eth, "[DHCP]\nClientIdentifier=mac\nRouteMetric=50\nUseMTU=true\n")
++	require.NotContains(t, eth, "[IPv6AcceptRA]")
++
++	wifi := contents["20-wireless-wifi0.network"]
++	require.Contains(t, wifi, "[DHCP]\nClientIdentifier=mac\nRouteMetric=600\nUseMTU=true\n")
++	require.Contains(t, wifi, "[DHCPv6]\nWithoutRA=solicit\nRouteMetric=600\n")
++	require.Contains(t, wifi, "IPv6AcceptRA=true\n[IPv6AcceptRA]\nRouteMetric=600\n")
++	require.Contains(t, wifi, "Destination=0.0.0.0/0\n")
++	require.Contains(t, wifi, "Metric=550\n")
++	require.True(t, strings.Index(wifi, "Metric=550") < strings.Index(wifi, "Destination=0.0.0.0/0"))
++}
++
++func TestRouteMetricDefaults(t *testing.T) {
++	t.Parallel()
++
++	cfg := api.SystemNetworkConfig{
++		Interfaces: []api.SystemNetworkInterface{
++			{
++				Name:      "eth0",
++				Hwaddr:    "AA:BB:CC:DD:EE:01",
++				Addresses: []string{"dhcp4"},
++			},
++		},
++	}
++
++	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
++
++	cfgs, err := generateNetworkFileContents(context.TODO(), cfg)
++	require.NoError(t, err)
++	for _, c := range cfgs {
++		require.NotContains(t, c.Contents, "Metric=0")
++		if strings.HasPrefix(c.Name, "20-_v") {
++			require.Contains(t, c.Contents, "RouteMetric=100\n")
++			require.NotContains(t, c.Contents, "[IPv6AcceptRA]")
++		}
++	}
++}
++
++func TestRouteMetricValidation(t *testing.T) {
++	t.Parallel()
++
++	base := func() api.SystemNetworkConfig {
++		return api.SystemNetworkConfig{
++			Interfaces: []api.SystemNetworkInterface{
++				{
++					Name:      "eth0",
++					Hwaddr:    "AA:BB:CC:DD:EE:01",
++					Addresses: []string{"dhcp4"},
++				},
++			},
++		}
++	}
++
++	cfg := base()
++	cfg.Interfaces[0].RouteMetric = -1
++	require.ErrorContains(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "route metric out of range")
++
++	cfg = base()
++	cfg.Interfaces[0].RouteMetric = 4294967296
++	require.ErrorContains(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "route metric out of range")
++
++	cfg = base()
++	cfg.Interfaces[0].Routes = []api.SystemNetworkRoute{{To: "0.0.0.0/0", Via: "10.0.0.1", Metric: -1}}
++	require.ErrorContains(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "'Metric' route metric out of range")
++}
+diff --git a/incus-osd/internal/network/network_templates.go b/incus-osd/internal/network/network_templates.go
+index 7087b1f6..c60d48d8 100644
+--- a/incus-osd/internal/network/network_templates.go
++++ b/incus-osd/internal/network/network_templates.go
+@@ -50,6 +50,16 @@ type networkFileVariables struct {
+ 	RouteTable        int
+ 	RulePriority      int
+ 	VLANTags          []int
++	RouteMetric       int
++}
++
++// RouteMetricValue returns the configured route metric, defaulting to systemd-networkd's 100.
++func (v networkFileVariables) RouteMetricValue() int {
++	if v.RouteMetric > 0 {
++		return v.RouteMetric
++	}
++
++	return 100
+ }
+ 
+ // NextRulePriority returns the priority following RulePriority.
+diff --git a/incus-osd/internal/network/networkd.go b/incus-osd/internal/network/networkd.go
+index da68889c..7a902117 100644
+--- a/incus-osd/internal/network/networkd.go
++++ b/incus-osd/internal/network/networkd.go
+@@ -2055,6 +2055,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
+ 				TimeConfig:        networkCfg.Time,
+ 				Addresses:         i.Addresses,
+ 				Routes:            i.Routes,
++				RouteMetric:       i.RouteMetric,
+ 			})
+ 			if err != nil {
+ 				return nil, err
+@@ -2093,6 +2094,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
+ 			TimeConfig:        networkCfg.Time,
+ 			Addresses:         i.Addresses,
+ 			Routes:            i.Routes,
++			RouteMetric:       i.RouteMetric,
+ 		})
+ 		if err != nil {
+ 			return nil, err
+@@ -2226,6 +2228,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
+ 			TimeConfig:        networkCfg.Time,
+ 			Addresses:         b.Addresses,
+ 			Routes:            b.Routes,
++			RouteMetric:       b.RouteMetric,
+ 		})
+ 		if err != nil {
+ 			return nil, err
+@@ -2319,6 +2322,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
+ 			TimeConfig:        networkCfg.Time,
+ 			Addresses:         v.Addresses,
+ 			Routes:            v.Routes,
++			RouteMetric:       v.RouteMetric,
+ 		})
+ 		if err != nil {
+ 			return nil, err
+diff --git a/incus-osd/internal/network/networkd_validate.go b/incus-osd/internal/network/networkd_validate.go
+index 442f2dbd..c09c86ad 100644
+--- a/incus-osd/internal/network/networkd_validate.go
++++ b/incus-osd/internal/network/networkd_validate.go
+@@ -30,6 +30,11 @@ func validateInterfaces(ctx context.Context, interfaces []api.SystemNetworkInter
+ 			return fmt.Errorf("interface %d %s", index, err.Error())
+ 		}
+ 
++		err = validateRouteMetric(iface.RouteMetric)
++		if err != nil {
++			return fmt.Errorf("interface %d %s", index, err.Error())
++		}
++
+ 		err = validateRoles(iface.Roles)
+ 		if err != nil {
+ 			return fmt.Errorf("interface %d %s", index, err.Error())
+@@ -67,6 +72,11 @@ func validateInterfaces(ctx context.Context, interfaces []api.SystemNetworkInter
+ 			if err != nil {
+ 				return fmt.Errorf("interface %d route %d 'Via' %s", index, routeIndex, err.Error())
+ 			}
++
++			err = validateRouteMetric(route.Metric)
++			if err != nil {
++				return fmt.Errorf("interface %d route %d 'Metric' %s", index, routeIndex, err.Error())
++			}
+ 		}
+ 
+ 		err = validateHwaddr(iface.Hwaddr, requireValidMAC)
+@@ -168,6 +178,11 @@ func validateBonds(ctx context.Context, bonds []api.SystemNetworkBond, requireVa
+ 			return fmt.Errorf("bond %d %s", index, err.Error())
+ 		}
+ 
++		err = validateRouteMetric(bond.RouteMetric)
++		if err != nil {
++			return fmt.Errorf("bond %d %s", index, err.Error())
++		}
++
+ 		err = validateRoles(bond.Roles)
+ 		if err != nil {
+ 			return fmt.Errorf("bond %d %s", index, err.Error())
+@@ -205,6 +220,11 @@ func validateBonds(ctx context.Context, bonds []api.SystemNetworkBond, requireVa
+ 			if err != nil {
+ 				return fmt.Errorf("bond %d route %d 'Via' %s", index, routeIndex, err.Error())
+ 			}
++
++			err = validateRouteMetric(route.Metric)
++			if err != nil {
++				return fmt.Errorf("bond %d route %d 'Metric' %s", index, routeIndex, err.Error())
++			}
+ 		}
+ 
+ 		// A bond configuration may not explicitly define a MAC, so only check if one is present.
+@@ -336,6 +356,11 @@ func validateVLANs(cfg *api.SystemNetworkConfig) error {
+ 			return fmt.Errorf("vlan %d %s", index, err.Error())
+ 		}
+ 
++		err = validateRouteMetric(vlan.RouteMetric)
++		if err != nil {
++			return fmt.Errorf("vlan %d %s", index, err.Error())
++		}
++
+ 		err = validateRoles(vlan.Roles)
+ 		if err != nil {
+ 			return fmt.Errorf("vlan %d %s", index, err.Error())
+@@ -373,6 +398,11 @@ func validateVLANs(cfg *api.SystemNetworkConfig) error {
+ 			if err != nil {
+ 				return fmt.Errorf("vlan %d route %d 'Via' %s", index, routeIndex, err.Error())
+ 			}
++
++			err = validateRouteMetric(route.Metric)
++			if err != nil {
++				return fmt.Errorf("vlan %d route %d 'Metric' %s", index, routeIndex, err.Error())
++			}
+ 		}
+ 	}
+ 
+@@ -436,6 +466,11 @@ func validateWireguard(cfg *api.SystemNetworkConfig) error {
+ 			if err != nil {
+ 				return fmt.Errorf("wireguard %d route %d 'Via' %s", index, routeIndex, err.Error())
+ 			}
++
++			err = validateRouteMetric(route.Metric)
++			if err != nil {
++				return fmt.Errorf("wireguard %d route %d 'Metric' %s", index, routeIndex, err.Error())
++			}
+ 		}
+ 
+ 		for peerIndex, peer := range wg.Peers {
+@@ -681,6 +716,14 @@ func validateMTU(mtu int) error {
+ 	return nil
+ }
+ 
++func validateRouteMetric(metric int) error {
++	if metric < 0 || metric > 4294967295 {
++		return errors.New("route metric out of range")
++	}
++
++	return nil
++}
++
+ func validateAddress(address string) error {
+ 	if address == "" {
+ 		return errors.New("has empty address")
+diff --git a/incus-osd/internal/network/templates/network-common.txt b/incus-osd/internal/network/templates/network-common.txt
+index 2046a2c7..4b5c51b5 100644
+--- a/incus-osd/internal/network/templates/network-common.txt
++++ b/incus-osd/internal/network/templates/network-common.txt
+@@ -26,11 +26,12 @@ MTUBytes={{.MTU}}
+ {{if ne .Type "wireguard"}}
+ [DHCP]
+ ClientIdentifier=mac
+-RouteMetric=100
++RouteMetric={{.RouteMetricValue}}
+ UseMTU=true
+ 
+ [DHCPv6]
+-WithoutRA=solicit
++WithoutRA=solicit{{if .RouteMetric}}
++RouteMetric={{.RouteMetric}}{{end}}
+ {{end}}
+ [Network]
+ {{- range .VLANs}}
+@@ -80,7 +81,9 @@ Address={{.}}
+   {{- end}}
+ {{- end}}
+ {{- if $acceptIPv6RA}}
+-IPv6AcceptRA=true
++IPv6AcceptRA=true{{if .RouteMetric}}
++[IPv6AcceptRA]
++RouteMetric={{.RouteMetric}}{{end}}
+ {{- else}}
+ IPv6AcceptRA=false
+ {{- end}}
+@@ -104,6 +107,9 @@ Gateway={{.Via}}
+ {{- if .OnLink}}
+ GatewayOnLink=yes
+ {{- end}}
++{{- if .Metric}}
++Metric={{.Metric}}
++{{- end}}
+ Destination={{.To}}
+ {{end}}
+ {{- range .DefaultRoutes}}
+@@ -112,6 +118,9 @@ Gateway={{.Via}}
+ {{- if .OnLink}}
+ GatewayOnLink=yes
+ {{- end}}
++{{- if .Metric}}
++Metric={{.Metric}}
++{{- end}}
+ Destination={{.To}}
+ Table={{$.RouteTable}}
+ {{end}}

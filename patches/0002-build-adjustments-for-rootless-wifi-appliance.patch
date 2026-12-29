@@ -1,5 +1,5 @@
 diff --git a/app-build/build-applications.py b/app-build/build-applications.py
-index 3d5c0858..8ed6907d 100755
+index 128f47b0..d887546a 100755
 --- a/app-build/build-applications.py
 +++ b/app-build/build-applications.py
 @@ -61,6 +61,18 @@ images = [

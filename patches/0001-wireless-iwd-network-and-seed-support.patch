@@ -181,10 +181,10 @@ index 57ce2b62..7087b1f6 100644
  	MTU               int
  	VLANs             []api.SystemNetworkVLAN
 diff --git a/incus-osd/internal/network/networkd.go b/incus-osd/internal/network/networkd.go
-index 0753f41d..62b72bd2 100644
+index 920de4d7..da68889c 100644
 --- a/incus-osd/internal/network/networkd.go
 +++ b/incus-osd/internal/network/networkd.go
-@@ -132,6 +132,18 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
+@@ -142,6 +142,18 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
  		return err
  	}
  
@@ -203,17 +203,17 @@ index 0753f41d..62b72bd2 100644
  	err = waitForUdevInterfaceRename(ctx, expectedNewPhysicalDevices, 5*time.Second)
  	if err != nil {
  		return err
-@@ -170,15 +182,48 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
+@@ -180,19 +192,51 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
  		}
  	}
  
 -	// Wait for the network to apply.
--	err = waitForNetworkOnline(ctx, networkCfg, timeout)
--	if err != nil {
--		return err
+-	onlineErr := waitForNetworkOnline(ctx, networkCfg, missingDevices, timeout)
 +	// Wait for wireless association to complete before waiting for addressing.
 +	wirelessReady := true
-+
+ 
+-	// Keep the host MAC addresses on the bridge side of their veth devices, even if the network isn't online.
+-	pinHostMACs(ctx, networkCfg)
 +	if wirelessConfigured {
 +		remaining := time.Until(networkDeadline)
 +		if remaining < time.Second {
@@ -225,12 +225,14 @@ index 0753f41d..62b72bd2 100644
 +			if !isDaemonStartup {
 +				return err
 +			}
-+
+ 
+-	if onlineErr != nil {
+-		return onlineErr
 +			slog.WarnContext(ctx, "Wireless network not associated yet, continuing startup; iwd will keep retrying", "err", err)
 +			wirelessReady = false
 +		}
-+	}
-+
+ 	}
+ 
 +	// Wait for the network to apply. At boot, a Wi-Fi network that isn't up yet must not
 +	// prevent the local API and console from starting; iwd and networkd keep retrying.
 +	if wirelessReady || !isDaemonStartup {
@@ -239,17 +241,20 @@ index 0753f41d..62b72bd2 100644
 +			networkTimeout = max(time.Until(networkDeadline), time.Second)
 +		}
 +
-+		err = waitForNetworkOnline(ctx, networkCfg, networkTimeout)
-+		if err != nil {
++		onlineErr := waitForNetworkOnline(ctx, networkCfg, missingDevices, networkTimeout)
++		if onlineErr != nil {
 +			if !isDaemonStartup || !wirelessConfigured {
-+				return err
++				return onlineErr
 +			}
 +
-+			slog.WarnContext(ctx, "Network not online yet, continuing startup; connectivity will recover automatically", "err", err)
++			slog.WarnContext(ctx, "Network not online yet, continuing startup; connectivity will recover automatically", "err", onlineErr)
 +			wirelessReady = false
 +		}
- 	}
- 
++	}
++
++	// Keep the host MAC addresses on the bridge side of their veth devices, even if the network isn't online.
++	pinHostMACs(ctx, networkCfg)
++
  	// Wait for network services (currently DNS and NTP) to become available unless
  	// IgnoreServiceChecks is set to true in the network configuration.
 -	if !networkCfg.IgnoreServiceChecks {
@@ -257,7 +262,7 @@ index 0753f41d..62b72bd2 100644
  		// Wait for DNS to be functional.
  		err := waitForDNS(ctx, timeout)
  		if err != nil {
-@@ -201,6 +246,11 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
+@@ -215,6 +259,11 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
  		if err != nil {
  			slog.WarnContext(ctx, "systemd-timesyncd failed to perform NTP synchronization, system time may be incorrect")
  		}
@@ -269,7 +274,7 @@ index 0753f41d..62b72bd2 100644
  	} else {
  		slog.WarnContext(ctx, "IgnoreServiceChecks is set to true, not waiting for DNS and NTP before continuing system boot")
  
-@@ -350,6 +400,12 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
+@@ -364,6 +413,12 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
  		return err
  	}
  
@@ -282,7 +287,7 @@ index 0753f41d..62b72bd2 100644
  	err = validateWireguard(networkCfg)
  	if err != nil {
  		return err
-@@ -390,6 +446,39 @@ func UpdateNetworkState(ctx context.Context, n *api.SystemNetwork) error {
+@@ -404,6 +459,39 @@ func UpdateNetworkState(ctx context.Context, n *api.SystemNetwork) error {
  
  	// State update for interfaces.
  	for _, i := range n.Config.Interfaces {
@@ -322,7 +327,7 @@ index 0753f41d..62b72bd2 100644
  		iState, err := getInterfaceState(ctx, "interface", i.Name, i.Hwaddr, "", nil)
  		if err != nil {
  			return err
-@@ -579,9 +668,31 @@ func ResolveLinkDevice(cfg *api.SystemNetworkConfig, name string) (string, error
+@@ -593,9 +681,31 @@ func ResolveLinkDevice(cfg *api.SystemNetworkConfig, name string) (string, error
  
  		for _, iface := range cfg.Interfaces {
  			if iface.Name == name {
@@ -354,7 +359,7 @@ index 0753f41d..62b72bd2 100644
  			macs = append(macs, iface.Hwaddr)
  		}
  
-@@ -944,7 +1055,7 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
+@@ -958,7 +1068,7 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
  	switch ifaceType {
  	case "interface", "bond_member":
  		underlyingDevice = "_p" + strings.ToLower(strings.ReplaceAll(hwaddr, ":", ""))
@@ -363,16 +368,16 @@ index 0753f41d..62b72bd2 100644
  		underlyingDevice = iface
  	case "vlan":
  		if hwaddr == "" {
-@@ -1361,7 +1472,7 @@ func waitForUdevInterfaceRename(ctx context.Context, expectedInterfaces []expPhy
+@@ -1375,7 +1485,7 @@ func waitForUdevInterfaceRename(ctx context.Context, expectedInterfaces []expPhy
  // bonds, and vlans to configure their IP address(es) and come online.
- func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConfig, timeout time.Duration) error {
+ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConfig, missingDevices []string, timeout time.Duration) error {
  	isOnline := func(name string) (bool, bool) {
 -		output, err := subprocess.RunCommandContext(ctx, "networkctl", "status", resolveBridge(name))
 +		output, err := subprocess.RunCommandContext(ctx, "networkctl", "status", interfaceDeviceName(networkCfg, name))
  		if err != nil {
  			return false, true
  		}
-@@ -1370,7 +1481,7 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
+@@ -1384,7 +1494,7 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
  	}
  
  	hasAtLeastOneConfiguredIP := func(iface string) bool {
@@ -381,7 +386,19 @@ index 0753f41d..62b72bd2 100644
  
  		return len(ips) > 0
  	}
-@@ -1539,6 +1650,10 @@ func generateLinkFileContents(ctx context.Context, networkCfg api.SystemNetworkC
+@@ -1570,6 +1680,11 @@ func getHostFDBPins(networkCfg *api.SystemNetworkConfig) []hostFDBPin {
+ 	pins := make([]hostFDBPin, 0, len(networkCfg.Interfaces)+len(networkCfg.Bonds))
+ 
+ 	for _, i := range networkCfg.Interfaces {
++		// Wireless interfaces are used directly as L3 interfaces; no bridge exists to pin.
++		if i.Wireless != nil {
++			continue
++		}
++
+ 		pins = append(pins, newHostFDBPin(i.Name, i.Hwaddr, i.VLANTags, networkCfg.VLANs))
+ 	}
+ 
+@@ -1631,6 +1746,10 @@ func generateLinkFileContents(ctx context.Context, networkCfg api.SystemNetworkC
  	var buf bytes.Buffer
  
  	for _, i := range networkCfg.Interfaces {
@@ -392,7 +409,7 @@ index 0753f41d..62b72bd2 100644
  		maxMTU, err := getMaxMTUForMAC(ctx, i.Hwaddr, i.MTU)
  		if err != nil {
  			return nil, err
-@@ -1609,8 +1724,13 @@ func generateNetdevFileContents(networkCfg api.SystemNetworkConfig) ([]networkdC
+@@ -1701,8 +1820,13 @@ func generateNetdevFileContents(networkCfg api.SystemNetworkConfig) ([]networkdC
  
  	var buf bytes.Buffer
  
@@ -407,7 +424,7 @@ index 0753f41d..62b72bd2 100644
  		// Bridge.
  		buf.Reset()
  
-@@ -1816,6 +1936,42 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
+@@ -1908,6 +2032,42 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
  
  	// Create networks for each interface and its bridge.
  	for _, i := range networkCfg.Interfaces {
@@ -450,7 +467,7 @@ index 0753f41d..62b72bd2 100644
  		maxMTU, err := getMaxMTUForMAC(ctx, i.Hwaddr, i.MTU)
  		if err != nil {
  			return nil, err
-@@ -2191,7 +2347,12 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
+@@ -2283,7 +2443,12 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
  
  		// If not found, remove the existing interface (either deleted, or the device is now a bond or vlan).
  		if newIndex < 0 {
@@ -464,17 +481,17 @@ index 0753f41d..62b72bd2 100644
  
  			continue
  		}
-@@ -2199,31 +2360,40 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
+@@ -2291,31 +2456,40 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
  		// Check if the interface's configuration has changed, ignoring fields which don't affect the devices.
  		// LLDP only changes the physical device's network file, which systemd-networkd re-applies.
  		oldIface := oldCfg.Interfaces[oldIndex]
 -		oldIface.FirewallRules, oldIface.Roles, oldIface.VLANTags = nil, nil, nil
 -		oldIface.LLDP, oldIface.LLDPReceiveOnly = false, false
- 
+-
 -		newIface := newCfg.Interfaces[newIndex]
 -		newIface.FirewallRules, newIface.Roles, newIface.VLANTags = nil, nil, nil
 -		newIface.LLDP, newIface.LLDPReceiveOnly = false, false
--
+ 
 -		oldConfig, err := json.Marshal(oldIface)
 -		if err != nil {
 -			return err
@@ -524,7 +541,7 @@ index 0753f41d..62b72bd2 100644
  		}
  	}
  
-@@ -2393,6 +2563,20 @@ func resolveMACs(ctx context.Context, config *api.SystemNetworkConfig) error {
+@@ -2485,6 +2659,20 @@ func resolveMACs(ctx context.Context, config *api.SystemNetworkConfig) error {
  	hwaddrhRegex := regexp.MustCompile(`^[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}$`)
  
  	for i := range len(config.Interfaces) {
@@ -545,7 +562,7 @@ index 0753f41d..62b72bd2 100644
  		if !hwaddrhRegex.MatchString(config.Interfaces[i].Hwaddr) {
  			hwaddr, err := getMacForInterface(ctx, config.Interfaces[i].Hwaddr)
  			if err != nil {
-@@ -2500,8 +2684,12 @@ func getExpectedNewPhysicalDevices(ctx context.Context, config *api.SystemNetwor
+@@ -2592,8 +2780,12 @@ func getExpectedNewPhysicalDevices(ctx context.Context, config *api.SystemNetwor
  	ret := []expPhysDev{}
  
  	// Get a list of all the expected "_p" physical devices referenced by the interfaces or bond
@@ -675,7 +692,7 @@ index 1ac663c4..442f2dbd 100644
  	for index, vlan := range cfg.VLANs {
  		err := validateName(vlan.Name)
 diff --git a/incus-osd/internal/network/templates/network-common.txt b/incus-osd/internal/network/templates/network-common.txt
-index 382e08d2..b71d82ae 100644
+index 382e08d2..2046a2c7 100644
 --- a/incus-osd/internal/network/templates/network-common.txt
 +++ b/incus-osd/internal/network/templates/network-common.txt
 @@ -1,5 +1,9 @@
@@ -1314,7 +1331,7 @@ index 00000000..71d055cb
 +	}
 +}
 diff --git a/incus-osd/internal/nftables/nft.go b/incus-osd/internal/nftables/nft.go
-index 66d4e745..4d1988ec 100644
+index 66d4e745..09b21e9d 100644
 --- a/incus-osd/internal/nftables/nft.go
 +++ b/incus-osd/internal/nftables/nft.go
 @@ -3,7 +3,10 @@ package nftables
@@ -1524,7 +1541,7 @@ index 92fc4d56..969825d0 100644
  			slog.Warn("Skipping network interface without a permanent MAC address", "name", attrs.Name)
 diff --git a/incus-osd/internal/seed/wifi.go b/incus-osd/internal/seed/wifi.go
 new file mode 100644
-index 00000000..4d4eb129
+index 00000000..d3f414be
 --- /dev/null
 +++ b/incus-osd/internal/seed/wifi.go
 @@ -0,0 +1,404 @@

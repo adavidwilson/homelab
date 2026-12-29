@@ -1,8 +1,8 @@
 diff --git a/incus-osd/cmd/incus-osd/main.go b/incus-osd/cmd/incus-osd/main.go
-index e8f15871..17beba57 100644
+index 17beba57..b30ec71d 100644
 --- a/incus-osd/cmd/incus-osd/main.go
 +++ b/incus-osd/cmd/incus-osd/main.go
-@@ -756,6 +756,14 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
+@@ -764,6 +764,14 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
  		return err
  	}
  
@@ -164,24 +164,6 @@ index 00000000..5137098a
 +
 +	return os.Symlink(dst, link)
 +}
-diff --git a/incus-osd/internal/nftables/nft.go b/incus-osd/internal/nftables/nft.go
-index 755e9ecf..4d1988ec 100644
---- a/incus-osd/internal/nftables/nft.go
-+++ b/incus-osd/internal/nftables/nft.go
-@@ -246,6 +246,13 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
- 		return err
- 	}
- 
-+	// Allow the operator-bootstrapped management guest to reach the Incus/IncusOS API
-+	// directly over the private homelab bridge (duplicates patch 0001; harmless). All other non-tailnet access stays dropped.
-+	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "homelab0", "ip", "saddr", "10.10.0.2", "tcp", "dport", "8443", "accept")
-+	if err != nil {
-+		return err
-+	}
-+
- 	// Restrict management API access (Incus and the IncusOS API proxied through it) to the
- 	// private tailnet (_tailscale0) and loopback. This applies even when no per-interface firewall rules
- 	// are configured and covers Incus-managed bridges such as incusbr0.
 diff --git a/incus-osd/internal/seed/baked.go b/incus-osd/internal/seed/baked.go
 new file mode 100644
 index 00000000..8194b6dc

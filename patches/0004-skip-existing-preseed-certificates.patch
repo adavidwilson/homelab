@@ -1,6 +1,8 @@
+diff --git a/incus-osd/internal/applications/app_incus.go b/incus-osd/internal/applications/app_incus.go
+index 126393f6..2b05e109 100644
 --- a/incus-osd/internal/applications/app_incus.go
 +++ b/incus-osd/internal/applications/app_incus.go
-@@ -2,7 +2,10 @@
+@@ -2,7 +2,10 @@ package applications
  
  import (
  	"context"
@@ -11,7 +13,7 @@
  	"errors"
  	"fmt"
  	"io"
-@@ -304,6 +307,11 @@
+@@ -304,6 +307,11 @@ func (a *incus) Initialize(ctx context.Context) error {
  	if incusSeed.Preseed != nil {
  		a.skipExistingLocalStorage(ctx, incusSeed.Preseed)
  
@@ -23,7 +25,7 @@
  		err = c.ApplyServerPreseed(*incusSeed.Preseed)
  		if err != nil {
  			return err
-@@ -751,6 +759,64 @@
+@@ -751,6 +759,64 @@ func (*incus) safeLogsVolumePath(ctx context.Context) (string, bool) {
  	return logsPath, true
  }
  

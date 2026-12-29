@@ -88,13 +88,11 @@
   ansible.builtin.shell:
     cmd: |
       set +e
-      echo "cpu:"; grep -m1 'model name' /proc/cpuinfo
-      echo "dev-dri:"; ls -la /dev/dri 2>&1
-      echo "sys-drm:"; ls -l /sys/class/drm 2>&1
-      echo "modules:"; ls /sys/module 2>&1 | grep -E '^(i915|xe|drm)$'
-      echo "pci:"; for d in /sys/bus/pci/devices/*; do printf '%s %s %s %s\n' "$d" "$(cat "$d/vendor" 2>/dev/null)" "$(cat "$d/device" 2>/dev/null)" "$(cat "$d/class" 2>/dev/null)"; done | grep -E '0x0300|0x0380|0x8086'
-      echo "cmdline:"; cat /proc/cmdline
-      echo "dmesg:"; dmesg 2>&1 | tail -5
+      echo "cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)"
+      echo "drm=$(ls /sys/class/drm 2>&1 | tr '\n' ' ')"
+      echo "modules=$(ls /sys/module 2>&1 | grep -E '^(i915|xe|drm)$' | tr '\n' ' ')"
+      echo "display=$(for d in /sys/bus/pci/devices/*; do c=$(cat "$d/class" 2>/dev/null); case "$c" in 0x0300*|0x0380*) echo "$d:$c:$(cat "$d/vendor"):$(cat "$d/device")";; esac; done)"
+      echo "dev=$(ls /dev/dri 2>&1 | tr '\n' ' ')"
     executable: /bin/bash
   register: jellyfin_gpu_diag
   changed_when: false

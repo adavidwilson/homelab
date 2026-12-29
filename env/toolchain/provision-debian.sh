@@ -43,7 +43,7 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 OPT=/opt/homelab
-DOWNLOADS="$OPT/downloads"
+DOWNLOADS="/var/tmp/homelab-downloads"
 mkdir -p "$OPT" "$DOWNLOADS" "$OPT/bin" "$OPT/src"
 
 echo "== installing Debian packages (profile: $PROFILE)"

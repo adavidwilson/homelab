@@ -113,7 +113,7 @@ TASKS: dict[str, TaskDef] = {
     ),
     "setup": TaskDef(
         "light",
-        "ansible-galaxy collection install -r ansible/requirements.yml",
+        "ansible-galaxy collection install --no-deps -r ansible/requirements.yml",
         MISE_DESCRIPTIONS["setup"],
     ),
     "secrets:check": TaskDef(

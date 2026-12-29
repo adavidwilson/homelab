@@ -1,8 +1,14 @@
 ---
 # Exact collection pins installed into both toolchain profiles and live
-# deployment (ansible/requirements.yml points here).
+# deployment (ansible/requirements.yml points here). Installed from pinned
+# Git tags with --no-deps so builds do not depend on Ansible Galaxy uptime.
 collections:
-  - name: community.general
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
     version: 14.1.0
-  - name: ansible.posix
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
     version: 2.2.2
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 1.1.5

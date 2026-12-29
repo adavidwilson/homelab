@@ -146,7 +146,7 @@ fi
 
 echo "== installing pinned Ansible collections"
 mkdir -p "$OPT/ansible/collections"
-"$OPT/venv/bin/ansible-galaxy" collection install \
+"$OPT/venv/bin/ansible-galaxy" collection install --no-deps \
   -r "$SCRIPT_DIR/ansible-collections.yml" -p "$OPT/ansible/collections" >/dev/null
 
 cat >/etc/profile.d/homelab-toolchain.sh <<'PROFILE_SH'

@@ -73,7 +73,7 @@ for bin in tofu ansible-playbook ansible-galaxy incus openssl ssh-keygen python3
   }
 done
 ansible-galaxy collection list community.general >/dev/null 2>&1 || {
-  echo "ERROR: Ansible collection community.general missing; run: ansible-galaxy collection install -r ansible/requirements.yml" >&2
+  echo "ERROR: Ansible collection community.general missing; run: ansible-galaxy collection install --no-deps -r ansible/requirements.yml" >&2
   exit 1
 }
 

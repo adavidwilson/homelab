@@ -127,7 +127,7 @@
 
 - name: Install Ansible collections for local reconciliation
   ansible.builtin.command:
-    cmd: ansible-galaxy collection install -r /srv/homelab/ansible/requirements.yml
+    cmd: ansible-galaxy collection install --no-deps -r /srv/homelab/ansible/requirements.yml
     creates: /root/.ansible/collections/ansible_collections/community/general
 
 - name: Upload site environment file

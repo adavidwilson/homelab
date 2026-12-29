@@ -47,6 +47,7 @@ USR_ARTIFACT_PATTERNS = {
     ),
 }
 TEST_ONLY_PACKAGES = {"hostapd"}
+RELEASE_RE = re.compile(r"^\d{12}$")
 
 
 def validate_release_artifacts(out: Path, version: str) -> None:
@@ -73,6 +74,20 @@ def validate_release_artifacts(out: Path, version: str) -> None:
             )
 
 
+def prune_mirror(mirror: Path, keep: int) -> None:
+    """Keep the newest keep-1 existing releases; the new release is added next."""
+    if keep < 1:
+        raise SystemExit("--keep must be at least 1")
+    releases = sorted(
+        (p for p in mirror.iterdir() if p.is_dir() and RELEASE_RE.fullmatch(p.name)),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    for stale in releases[max(keep - 1, 0) :]:
+        print(f"   pruning old release {stale.name}")
+        shutil.rmtree(stale)
+
+
 def ensure_release_absent(mirror: Path, version: str) -> None:
     """image-publisher skips an existing release directory without regenerating the index."""
     if (mirror / version).exists():
@@ -85,6 +100,12 @@ def ensure_release_absent(mirror: Path, version: str) -> None:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True)
+    ap.add_argument(
+        "--keep",
+        type=int,
+        default=2,
+        help="releases to keep in the mirror including the new one (default: 2)",
+    )
     ap.add_argument("--mirror", default=str(ROOT / "out" / "update-mirror"))
     ap.add_argument("--src", default=str(ROOT / "out" / "src" / "incus-os"))
     ap.add_argument("--channel", default="custom")
@@ -111,6 +132,7 @@ def main():
     mirror = Path(args.mirror).resolve()
     mirror.mkdir(parents=True, exist_ok=True)
     ensure_release_absent(mirror, args.version)
+    prune_mirror(mirror, args.keep)
     tools = Path.home() / ".local" / "tools" / "usr" / "bin"
     env = dict(os.environ)
     env["PATH"] = ":".join(

@@ -70,6 +70,20 @@ class PublishGuardTests(unittest.TestCase):
         self.assertIn("mirror already contains", str(ctx.exception))
         PUBLISH.ensure_release_absent(mirror, "202612292000")
 
+    def test_prune_mirror_keeps_newest_and_ignores_other_dirs(self):
+        mirror = Path(self.tempdir.name) / "mirror"
+        for name in ("202612201200", "202612211200", "202612221200"):
+            (mirror / name).mkdir(parents=True)
+        (mirror / "not-a-release").mkdir()
+        (mirror / "index.json").touch()
+        PUBLISH.prune_mirror(mirror, 2)
+        self.assertEqual(
+            sorted(p.name for p in mirror.iterdir()),
+            ["202612221200", "index.json", "not-a-release"],
+        )
+        PUBLISH.prune_mirror(mirror, 1)
+        self.assertFalse((mirror / "202612221200").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

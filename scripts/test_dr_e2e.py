@@ -1048,7 +1048,7 @@ def run_acceptance(args) -> int:
     target_vm = None
     sftp = None
     api_port = free_port()
-    proxy = workdir / "sftp-proxy.py"
+    proxy = workdir / "sftp-proxy.sh"
     rc = 1
     try:
         proxy.parent.mkdir(parents=True, exist_ok=True)

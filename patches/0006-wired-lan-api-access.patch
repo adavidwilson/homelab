@@ -1,0 +1,119 @@
+diff --git a/incus-osd/internal/network/networkd.go b/incus-osd/internal/network/networkd.go
+index 7a902117..94c1c266 100644
+--- a/incus-osd/internal/network/networkd.go
++++ b/incus-osd/internal/network/networkd.go
+@@ -2663,13 +2663,24 @@ func resolveMACs(ctx context.Context, config *api.SystemNetworkConfig) error {
+ 	hwaddrhRegex := regexp.MustCompile(`^[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}:[[:xdigit:]]{2}$`)
+ 
+ 	for i := range len(config.Interfaces) {
+-		// "auto" picks the single wireless device present on the system. This lets a
+-		// portable seed describe a wireless interface without hard-coding a MAC or
++		// "auto" picks the single device of the right kind present on the system: the
++		// wireless device for wireless interfaces, the wired Ethernet device otherwise.
++		// This lets a portable seed describe an interface without hard-coding a MAC or
+ 		// predictable interface name.
+-		if config.Interfaces[i].Hwaddr == "auto" && config.Interfaces[i].Wireless != nil {
+-			hwaddr, err := uniqueWirelessMAC()
+-			if err != nil {
+-				return fmt.Errorf("interface %d failed to auto-detect wireless MAC: %s", i, err.Error())
++		if config.Interfaces[i].Hwaddr == "auto" {
++			var hwaddr string
++			var err error
++
++			if config.Interfaces[i].Wireless != nil {
++				hwaddr, err = uniqueWirelessMAC()
++				if err != nil {
++					return fmt.Errorf("interface %d failed to auto-detect wireless MAC: %s", i, err.Error())
++				}
++			} else {
++				hwaddr, err = uniqueEthernetMAC()
++				if err != nil {
++					return fmt.Errorf("interface %d failed to auto-detect Ethernet MAC: %s", i, err.Error())
++				}
+ 			}
+ 
+ 			config.Interfaces[i].Hwaddr = hwaddr
+diff --git a/incus-osd/internal/network/wireless.go b/incus-osd/internal/network/wireless.go
+index 876f3cd8..d4b1b27f 100644
+--- a/incus-osd/internal/network/wireless.go
++++ b/incus-osd/internal/network/wireless.go
+@@ -118,6 +118,45 @@ func uniqueWirelessMAC() (string, error) {
+ 	return macs[0], nil
+ }
+ 
++// uniqueEthernetMAC returns the permanent MAC address of the single wired Ethernet device present.
++func uniqueEthernetMAC() (string, error) {
++	links, err := netlink.LinkList()
++	if err != nil {
++		return "", err
++	}
++
++	macs := []string{}
++
++	for _, link := range links {
++		attrs := link.Attrs()
++
++		if attrs.EncapType != "ether" || isWirelessDevice(attrs.Name) {
++			continue
++		}
++
++		// Physical devices have a /sys/class/net/<name>/device symlink; virtual devices do not.
++		_, err := os.Stat(filepath.Join("/sys/class/net", attrs.Name, "device"))
++		if err != nil {
++			continue
++		}
++
++		mac := attrs.PermHWAddr.String()
++		if mac == "" || mac == "00:00:00:00:00:00" {
++			mac = attrs.HardwareAddr.String()
++		}
++
++		if mac != "" {
++			macs = append(macs, strings.ToLower(mac))
++		}
++	}
++
++	if len(macs) != 1 {
++		return "", fmt.Errorf("expected exactly one wired Ethernet device, found %d", len(macs))
++	}
++
++	return macs[0], nil
++}
++
+ // interfaceDeviceName resolves an IncusOS interface name to the kernel device backing it.
+ func interfaceDeviceName(cfg *api.SystemNetworkConfig, name string) string {
+ 	if cfg != nil {
+diff --git a/incus-osd/internal/nftables/nft.go b/incus-osd/internal/nftables/nft.go
+index 09b21e9d..58577fcd 100644
+--- a/incus-osd/internal/nftables/nft.go
++++ b/incus-osd/internal/nftables/nft.go
+@@ -253,14 +253,6 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+ 		return err
+ 	}
+ 
+-	// Restrict management API access (Incus and the IncusOS API proxied through it) to the
+-	// private tailnet (_tailscale0) and loopback. This applies even when no per-interface firewall rules
+-	// are configured and covers Incus-managed bridges such as incusbr0.
+-	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "!=", "lo", "iifname", "!=", "_tailscale0", "tcp", "dport", "8443", "drop")
+-	if err != nil {
+-		return err
+-	}
+-
+ 	// Apply the filters.
+ 	applyFirewall := func(iface string, firewallRules []api.SystemNetworkFirewallRule) error {
+ 		// Baseline rules.
+@@ -383,5 +375,14 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
+ 		}
+ 	}
+ 
++	// Restrict management API access (Incus and the IncusOS API proxied through it) to the
++	// private tailnet (_tailscale0), loopback and interfaces whose firewall rules explicitly
++	// accept 8443 (applied above). This stays in force for interfaces without matching rules
++	// and covers Incus-managed bridges such as incusbr0.
++	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "input", "iifname", "!=", "lo", "iifname", "!=", "_tailscale0", "tcp", "dport", "8443", "drop")
++	if err != nil {
++		return err
++	}
++
+ 	return nil
+ }

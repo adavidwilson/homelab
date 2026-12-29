@@ -46,9 +46,12 @@ trade-off.
 
 First boot merges `wifi.yaml`, writes the iwd profile, DHCPs on `wlan0`, scrubs
 credentials from the target seed partition, installs baked apps, creates Incus
-defaults and joins Tailscale if configured. Manual steps: firmware settings,
-approving the `10.10.0.0/24` Tailscale subnet route, and storing the LUKS
-recovery key offline as described in `docs/security.md`.
+defaults and joins Tailscale if configured. The real seed also expects the wired
+Ethernet port (`ethernet`, `hwaddr: auto`): it DHCPs when a cable is present and
+takes routing priority over Wi-Fi (`route_metric` 100 vs 600), and serves as the
+LAN recovery endpoint described in `docs/operations.md`. Manual steps: firmware
+settings, approving the `10.10.0.0/24` Tailscale subnet route, and storing the
+LUKS recovery key offline as described in `docs/security.md`.
 
 ## Operator bootstrap
 
@@ -87,6 +90,6 @@ sole NVMe ≥50 GiB and existing partition tables are refused unless force-insta
 is configured.
 
 Still hardware-specific and manual: physical Secure Boot enrollment on
-restrictive firmware, WPA3/chipset/firmware capture, LAN-side 8443 isolation,
-recovery-key restore, firmware boot-menu rollback, TUI footer, and
-power/transcode checks.
+restrictive firmware, WPA3/chipset/firmware capture, wired-ethernet DHCP
+recovery testing on the N100, recovery-key restore, firmware boot-menu
+rollback, TUI footer, and power/transcode checks.

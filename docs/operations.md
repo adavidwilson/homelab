@@ -73,6 +73,34 @@ manually and undo them before any rollback.
 datasources, dashboard, TLS files, retention, listeners, host API blocking,
 metrics authentication and Incus logs in Loki.
 
+## Wired LAN recovery (Wi-Fi down)
+
+The real seed also configures the single wired Ethernet port as `ethernet`
+(`hwaddr: auto`, DHCP, `route_metric: 100`, `required_for_online: no`), while
+Wi-Fi uses `route_metric: 600`: plugging in a cable makes Ethernet the
+preferred default route automatically and unplugging it returns to Wi-Fi. Its
+firewall rules accept TCP 8443 from RFC1918 sources, so on a small offline LAN
+with a DHCP server (a travel router or laptop connection sharing) the IncusOS
+API is reachable there with the operator client certificate. The seed is only
+merged on first installed boot; an existing host keeps its stored network
+configuration across OS updates and needs the complete config `PUT` once to add
+the wired interface and metrics.
+
+1. Plug the host into the recovery LAN and find its DHCP lease.
+2. Talk to the API with `keys/admin-client.{crt,key}` and the host's pinned
+   certificate, resolving the certificate name to the LAN address:
+
+   ```bash
+   curl --cert keys/admin-client.crt --key keys/admin-client.key \
+     --cacert <pinned-atlas-cert> --resolve atlas:8443:<lan-ip> \
+     https://atlas:8443/os/1.0/system/network
+   ```
+
+3. `PUT` the complete `{"config": ...}` document with the updated Wi-Fi
+   `wireless` SSID/passphrase; if a `confirmation_timeout` is set, confirm with
+   `POST /os/1.0/system/network/:confirm` before it expires.
+4. Verify the Wi-Fi interface reconnects and the cable can be removed.
+
 ## Backups and disaster recovery
 
 `homelab-backup.timer` runs the versioned restic backup from `mgmt` daily at

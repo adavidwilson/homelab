@@ -99,6 +99,8 @@ def network_yaml(mode: str, env: dict) -> str:
         "    hwaddr: auto",
         "    addresses:",
         "      - dhcp4",
+        "    # Higher metric than the wired port: Ethernet wins whenever it is plugged in.",
+        "    route_metric: 600",
         "    required_for_online: ipv4",
         "    firewall_rules:",
         "      # Tailscale WireGuard direct connections (authenticated, encrypted)",
@@ -108,6 +110,31 @@ def network_yaml(mode: str, env: dict) -> str:
         "      # Drop everything else from the LAN; management is tailnet-only",
         "      - action: drop",
     ]
+    if mode == "real":
+        lines += [
+            "  - name: ethernet",
+            "    hwaddr: auto",
+            "    addresses:",
+            "      - dhcp4",
+            "    route_metric: 100",
+            '    required_for_online: "no"',
+            "    firewall_rules:",
+            "      # Wired LAN recovery path for reconfiguring Wi-Fi; the API still requires",
+            "      # a trusted client certificate. RFC1918 sources only.",
+            "      - action: accept",
+            "        source: 192.168.0.0/16",
+            "        protocol: tcp",
+            "        port: 8443",
+            "      - action: accept",
+            "        source: 10.0.0.0/8",
+            "        protocol: tcp",
+            "        port: 8443",
+            "      - action: accept",
+            "        source: 172.16.0.0/12",
+            "        protocol: tcp",
+            "        port: 8443",
+            "      - action: drop",
+        ]
     return "\n".join(lines) + "\n"
 
 

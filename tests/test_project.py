@@ -265,9 +265,28 @@ class SeedTests(unittest.TestCase):
             )
             net = yaml.safe_load(files["network.yaml"])
             self.assertEqual(net["interfaces"][0]["hwaddr"], "auto")
+            self.assertEqual(net["interfaces"][0]["route_metric"], 600)
             self.assertEqual(
                 [r["action"] for r in net["interfaces"][0]["firewall_rules"]],
                 ["accept", "drop"],
+            )
+            eth = net["interfaces"][1]
+            self.assertEqual(eth["name"], "ethernet")
+            self.assertEqual(eth["hwaddr"], "auto")
+            self.assertEqual(eth["addresses"], ["dhcp4"])
+            self.assertEqual(eth["route_metric"], 100)
+            self.assertEqual(eth["required_for_online"], "no")
+            self.assertEqual(
+                [
+                    (r["action"], r.get("source"), r.get("protocol"), r.get("port"))
+                    for r in eth["firewall_rules"]
+                ],
+                [
+                    ("accept", "192.168.0.0/16", "tcp", 8443),
+                    ("accept", "10.0.0.0/8", "tcp", 8443),
+                    ("accept", "172.16.0.0/12", "tcp", 8443),
+                    ("drop", None, None, None),
+                ],
             )
             svc = yaml.safe_load(files["services.yaml"])
             self.assertTrue(svc["tailscale"]["enabled"])

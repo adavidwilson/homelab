@@ -39,8 +39,12 @@ nftables table `inet incus-osd`.
 
 ## Networking, firewall and monitoring
 
-- Port 8443 unreachable from the LAN is intentional (see
-  `docs/architecture.md`); check `nft list chain inet incus-osd input`.
+- Port 8443 unreachable from the LAN is intentional on Wi-Fi (see
+  `docs/architecture.md`); check `nft list chain inet incus-osd input`. The
+  wired `ethernet` interface accepts 8443 from RFC1918 sources as the recovery
+  path; if it is unreachable there, confirm the cable/DHCP lease, that the
+  interface has its `accept ... port: 8443` rules, and that the client presents
+  a trusted certificate.
 - Tailscale not connecting: `services.yaml` applies only on the first installed
   boot; verify auth key, outbound UDP 41641, NTP/time, and `tailscale status` /
   `tailscale netcheck`. Update a live key via `PUT /os/1.0/services/tailscale`.

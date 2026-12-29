@@ -19,7 +19,7 @@ stored in this repository: query `homelab-status`,
 
 Upstream IncusOS assumes every physical interface is Ethernet, owns L3 with
 systemd-networkd, exposes an mTLS API on 8443, and updates signed A/B slots from
-an update provider. This project keeps that model and adds four patches:
+an update provider. This project keeps that model and adds six patches:
 
 - `0001`: Wi-Fi via iwd (association only) plus networkd L3, `wireless`/`wifi.yaml`
   seed support with post-apply scrubbing, API-8443 firewall restriction, and
@@ -29,6 +29,12 @@ an update provider. This project keeps that model and adds four patches:
 - `0003`: baked signed `incus` and `gpu-support` sysexts in seed-data.
 - `0004`: skip already-trusted preseed certificates when a baked-app version
   change re-applies the Incus preseed.
+- `0005`: route metrics: `route_metric` on interfaces, bonds and VLANs sets the
+  DHCP, DHCPv6 and IPv6 RA route metric (default 100), and a route's `metric`
+  emits `Metric=` for explicit routes.
+- `0006`: wired LAN fallback: `hwaddr: auto` also selects the single wired
+  Ethernet device, and the global 8443 drop runs after the per-interface
+  firewall rules so an interface can explicitly accept the API.
 
 `test/overlay/` is copied only into test builds; production images contain no
 probe, bootstrap service or secret.
@@ -68,10 +74,12 @@ subnet-router SNAT rewrites tailnet sources to `10.10.0.1`, so guest firewalls
 allow both `10.10.0.1/32` and `100.64.0.0/10`.
 
 The host API/UI port 8443 is dropped on every interface except `lo`,
-`_tailscale0` and `mgmt` (`10.10.0.2` on `homelab0`). Baseline input accepts
-DHCP replies; `wlan0` accepts only Tailscale WireGuard UDP 41641 from the LAN,
-then drops. Each guest gets a default-deny nftables input policy from the
-catalog.
+`_tailscale0`, `mgmt` (`10.10.0.2` on `homelab0`) and interfaces whose own
+firewall rules explicitly accept 8443 (the real seed's wired `ethernet`
+interface accepts it from RFC1918 sources as the Wi-Fi recovery path). Baseline
+input accepts DHCP replies; `wlan0` accepts only Tailscale WireGuard UDP 41641
+from the LAN, then drops. Each guest gets a default-deny nftables input policy
+from the catalog.
 
 Adding a service: add a guest entry to `config/homelab.yaml`, any
 `http_services`/`dns_records`, a role under `ansible/roles/`, and

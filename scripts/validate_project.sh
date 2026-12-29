@@ -159,6 +159,25 @@ PYCHECK
     else
       fail "services seed scrub ordering/location regression"
     fi
+    if grep -q 'RouteMetric={{.RouteMetricValue}}' "$SRC/incus-osd/internal/network/templates/network-common.txt" &&
+      grep -q 'Metric={{.Metric}}' "$SRC/incus-osd/internal/network/templates/network-common.txt" &&
+      grep -q 'func validateRouteMetric' "$SRC/incus-osd/internal/network/networkd_validate.go" &&
+      grep -q 'func uniqueEthernetMAC' "$SRC/incus-osd/internal/network/wireless.go"; then
+      pass "route metric and wired auto-MAC support present"
+    else
+      fail "route metric or wired auto-MAC support missing"
+    fi
+    if python3 - "$SRC/incus-osd/internal/nftables/nft.go" <<'PYCHECK'
+import sys
+from pathlib import Path
+nft = Path(sys.argv[1]).read_text()
+assert nft.index("for _, iface := range networkCfg.Wireguard") < nft.index('"tcp", "dport", "8443", "drop"'), "global 8443 drop must follow per-interface firewall rules"
+PYCHECK
+    then
+      pass "8443 drop rule runs after per-interface firewall rules"
+    else
+      fail "8443 drop rule ordering regression"
+    fi
   fi
   git -C "$MIRROR" worktree remove --force "$SRC" >/dev/null 2>&1 || true
 else

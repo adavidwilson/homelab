@@ -408,6 +408,77 @@ TASKS: dict[str, TaskDef] = {
             "bin/mise run dr:restore -- --host <tailnet-ip> --repo /run/media/david/atlas-drive --password-file secrets/backup/odroid.pass",
         ),
     ),
+    "update:stage": TaskDef(
+        "operator",
+        "python3 scripts/atlas_update.py stage",
+        MISE_DESCRIPTIONS["update:stage"],
+        usage="--host HOST [--version VER] [OPTIONS]",
+        options=(
+            "--host HOST              Atlas Incus API host (default: $ATLAS_HOST)",
+            "--version VER            release version (default: newest local mirror)",
+            "--mirror DIR             local update mirror (default: out/update-mirror)",
+            "--no-hash                skip local sha256 verification",
+        ),
+        examples=("bin/mise run update:stage -- --host atlas",),
+    ),
+    "update:apply": TaskDef(
+        "operator",
+        "python3 scripts/atlas_update.py apply",
+        MISE_DESCRIPTIONS["update:apply"],
+        usage="--host HOST [--version VER] [OPTIONS]",
+        options=(
+            "--host HOST              Atlas Incus API host (default: $ATLAS_HOST)",
+            "--version VER            expected release (default: newest on server)",
+            "--timeout SECONDS        wait timeout (default: 900)",
+            "--interval SECONDS       poll interval (default: 10)",
+            "--settle SECONDS         health-check settle time (default: 240)",
+            "--no-verify              skip post-update verification",
+        ),
+        examples=("bin/mise run update:apply -- --host atlas",),
+    ),
+    "update:verify": TaskDef(
+        "operator",
+        "python3 scripts/atlas_update.py verify",
+        MISE_DESCRIPTIONS["update:verify"],
+        usage="--host HOST [--version VER] [OPTIONS]",
+        options=(
+            "--host HOST              Atlas Incus API host (default: $ATLAS_HOST)",
+            "--version VER            expected os_version",
+            "--wait SECONDS           retry health checks up to this long",
+        ),
+        examples=("bin/mise run update:verify -- --host atlas",),
+    ),
+    "update:rollout": TaskDef(
+        "operator",
+        "python3 scripts/atlas_update.py rollout",
+        MISE_DESCRIPTIONS["update:rollout"],
+        usage="--host HOST [--version VER] [OPTIONS]",
+        options=(
+            "--host HOST              Atlas Incus API host (default: $ATLAS_HOST)",
+            "--version VER            release version (default: newest local mirror)",
+            "--mirror DIR             local update mirror (default: out/update-mirror)",
+            "--no-hash                skip local sha256 verification",
+            "--timeout SECONDS        wait timeout (default: 900)",
+            "--interval SECONDS       poll interval (default: 10)",
+            "--settle SECONDS         health-check settle time (default: 240)",
+            "--no-verify              skip post-update verification",
+        ),
+        examples=("bin/mise run update:rollout -- --host atlas",),
+    ),
+    "network:apply": TaskDef(
+        "operator",
+        "python3 scripts/atlas_update.py network",
+        MISE_DESCRIPTIONS["network:apply"],
+        usage="--host HOST [--dry-run]",
+        options=(
+            "--host HOST              Atlas Incus API host (default: $ATLAS_HOST)",
+            "--dry-run                show the planned interfaces without applying",
+        ),
+        examples=(
+            "bin/mise run network:apply -- --host atlas --dry-run",
+            "bin/mise run network:apply -- --host atlas",
+        ),
+    ),
 }
 
 

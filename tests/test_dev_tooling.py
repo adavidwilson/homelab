@@ -341,6 +341,11 @@ class TaskDefsDispatchTests(unittest.TestCase):
             "dr:prune",
             "dr:list",
             "dr:restore",
+            "update:stage",
+            "update:apply",
+            "update:verify",
+            "update:rollout",
+            "network:apply",
         ):
             self.assertEqual(task_defs.TASKS[name].tier, "operator", name)
 

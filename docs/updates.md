@@ -44,9 +44,46 @@ streams assets through a gzip reader), and calls upstream `image-publisher sync`
 signing with the `update-E1` leaf chained to `root-E1`. Mirror layout is
 `index.json`, `index.sjson`, `index.html`, then `<version>/update.json`,
 `update.sjson`, `SecureBootKeys_<version>.tar.gz` and `<version>/x86_64/*.gz`.
+`publish:update` keeps the newest two releases by default (`--keep N`
+overrides): older `<mirror>/<version>` directories are pruned before
+`image-publisher sync` regenerates the index.
+
 The `update-server` guest serves `/srv/update-mirror` on 8080; bootstrap stages
 `out/update-mirror/` into `/srv/update-mirror/os`. Reconciliation does not
-restage it — re-run bootstrap or copy files into the guest.
+restage it — use `update:stage` to push a published release and its index into
+the guest.
+
+## Rollout
+
+Operator tasks drive staging and application from the checkout; they build an
+isolated Incus client config from `keys/admin-client.*` and the host's pinned
+TLS certificate (same as the `dr:*` tasks) and default `--host` to `$ATLAS_HOST`.
+
+```bash
+./bin/mise run update:stage -- --host atlas      # push newest local release + index, verify
+./bin/mise run update:apply -- --host atlas      # full update check, wait for reboot, verify
+./bin/mise run update:verify -- --host atlas     # read-only update/guest/health check
+./bin/mise run update:rollout -- --host atlas    # stage then apply
+```
+
+`update:stage` verifies the local `update.json` (single usr/verity/signature
+set, file sizes and sha256), removes remote releases no longer in the local
+mirror, pushes the version directory and root index files with per-file
+progress, then compares remote sizes and checks the HTTP-served index and
+`update.json` from `mgmt`. `update:apply` triggers `POST
+/os/1.0/system/update/:check` with `{}`, waits for `os_version` to become the
+target release (`--timeout`, `--interval`), and runs `update:verify` with
+health-check retries (`--settle`; `--no-verify` skips). `update:verify` checks
+`os_version`/update state/incus app, all guests RUNNING and
+`scripts/health_checks.py` on `mgmt`.
+
+The wired recovery interface and route metrics are applied to an existing
+install with:
+
+```bash
+./bin/mise run network:apply -- --host atlas --dry-run
+./bin/mise run network:apply -- --host atlas
+```
 
 ## Staging, rollback and recovery
 

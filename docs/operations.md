@@ -84,7 +84,9 @@ with a DHCP server (a travel router or laptop connection sharing) the IncusOS
 API is reachable there with the operator client certificate. The seed is only
 merged on first installed boot; an existing host keeps its stored network
 configuration across OS updates and needs the complete config `PUT` once to add
-the wired interface and metrics.
+the wired interface and metrics. Apply it with
+`./bin/mise run network:apply -- --host atlas` (idempotent; `--dry-run` shows
+the planned interfaces). To do it by hand:
 
 1. Plug the host into the recovery LAN and find its DHCP lease.
 2. Talk to the API with `keys/admin-client.{crt,key}` and the host's pinned

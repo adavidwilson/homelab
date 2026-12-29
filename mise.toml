@@ -267,6 +267,36 @@ tags = ["operator"]
 raw_args = true
 run = "python3 scripts/dr.py restore"
 
+[tasks."update:stage"]
+description = "Push a published update release to update-server and verify it"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/atlas_update.py stage"
+
+[tasks."update:apply"]
+description = "Trigger an Atlas OS update, wait for the reboot, verify"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/atlas_update.py apply"
+
+[tasks."update:verify"]
+description = "Check Atlas update, guest and health state"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/atlas_update.py verify"
+
+[tasks."update:rollout"]
+description = "Stage and apply a published update release"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/atlas_update.py rollout"
+
+[tasks."network:apply"]
+description = "Apply the wired recovery interface and route metrics to Atlas"
+tags = ["operator"]
+raw_args = true
+run = "python3 scripts/atlas_update.py network"
+
 # --- client tier: ephemeral builder lifecycle ------------------------------
 [tasks."builder:host:setup"]
 description = "Generate/verify a dedicated least-privilege builder-host SSH user (prints root setup steps)"

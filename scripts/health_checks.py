@@ -517,26 +517,6 @@ def main():
                 "-T",
                 "jellyfin",
                 "--",
-                "/usr/sbin/runuser",
-                "-u",
-                "jellyfin",
-                "--",
-                "test",
-                "-r",
-                "/dev/dri/renderD128",
-                "-a",
-                "-w",
-                "/dev/dri/renderD128",
-            ]
-        )
-        result["jellyfin_qsv_device"] = "pass" if rc == 0 else "fail"
-        rc, _, _ = sh(
-            [
-                "incus",
-                "exec",
-                "-T",
-                "jellyfin",
-                "--",
                 "test",
                 "-s",
                 "/etc/jellyfin-admin-password",

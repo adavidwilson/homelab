@@ -29,6 +29,13 @@ covered in
 [development.md](development.md#updating-upstream-incusos); a new upstream
 revision needs a fresh image and a new published version.
 
+Never reuse one version for a test and a production build: `mkosi.output`
+accumulates both `IncusOS_<version>.usr-*.raw` sets, and the test overlay's
+manifest carries test-only packages. `publish_update.py` refuses duplicate
+usr/verity artifacts, test-only manifest packages and an existing
+`<mirror>/<version>` directory (the publisher would otherwise skip it without
+regenerating the index).
+
 `scripts/publish_update.py` runs `generate-manifests`, packages deterministic
 gzip artifacts in `image-<version>-amd64.zip`, builds
 `SecureBootKeys_<version>.tar.gz` from

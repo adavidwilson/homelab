@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import gzip
+import json
 import os
 import re
 import shutil
@@ -36,6 +37,49 @@ def add_to_zip(zf: zipfile.ZipFile, name: str, data: bytes):
     info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
     info.compress_type = zipfile.ZIP_STORED
     zf.writestr(info, data)
+
+
+USR_ARTIFACT_PATTERNS = {
+    "usr image": re.compile(r"\.usr-(x86-64|arm64)\.[0-9a-f]+\.raw$"),
+    "usr verity": re.compile(r"\.usr-(x86-64|arm64)-verity\.[0-9a-f]+\.raw$"),
+    "usr verity signature": re.compile(
+        r"\.usr-(x86-64|arm64)-verity-sig\.[0-9a-f]+\.raw$"
+    ),
+}
+TEST_ONLY_PACKAGES = {"hostapd"}
+
+
+def validate_release_artifacts(out: Path, version: str) -> None:
+    """Refuse a version whose build artifacts are mixed or contain test-only parts."""
+    usr_files = sorted(out.glob(f"IncusOS_{version}.usr-*.raw"))
+    for label, pattern in USR_ARTIFACT_PATTERNS.items():
+        matches = [p for p in usr_files if pattern.search(p.name)]
+        if len(matches) != 1:
+            raise SystemExit(
+                f"expected exactly one {label} for {version}, found {len(matches)}: "
+                + ", ".join(p.name for p in matches)
+            )
+
+    manifest = out / f"IncusOS_{version}.manifest.json"
+    if manifest.exists():
+        packages = json.loads(manifest.read_text()).get("packages", [])
+        names = {p.get("name") for p in packages if isinstance(p, dict)}
+        bad = sorted(names & TEST_ONLY_PACKAGES)
+        if bad:
+            raise SystemExit(
+                f"refusing to publish {version}: manifest contains test-only packages "
+                + ", ".join(bad)
+                + " (test and production builds probably shared a version)"
+            )
+
+
+def ensure_release_absent(mirror: Path, version: str) -> None:
+    """image-publisher skips an existing release directory without regenerating the index."""
+    if (mirror / version).exists():
+        raise SystemExit(
+            f"mirror already contains {version}; move {mirror / version} aside "
+            "and re-run (the publisher does not regenerate the index for an existing release)"
+        )
 
 
 def main():
@@ -66,6 +110,7 @@ def main():
     out = src / "mkosi.output"
     mirror = Path(args.mirror).resolve()
     mirror.mkdir(parents=True, exist_ok=True)
+    ensure_release_absent(mirror, args.version)
     tools = Path.home() / ".local" / "tools" / "usr" / "bin"
     env = dict(os.environ)
     env["PATH"] = ":".join(
@@ -103,6 +148,8 @@ def main():
     for p in needed:
         if not p.exists():
             raise SystemExit(f"missing build artifact: {p}")
+
+    validate_release_artifacts(out, args.version)
 
     stage = Path(tempfile.mkdtemp(prefix="incusos-publish-"))
     zip_path = stage / f"image-{args.version}-amd64.zip"

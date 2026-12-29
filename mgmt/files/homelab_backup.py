@@ -58,6 +58,7 @@ ROLE_START_RANK = {
     "hermes": 6,
 }
 DEFAULT_POLICY = {"keep_daily": 7, "keep_weekly": 4, "keep_monthly": 12}
+PROGRESS_INTERVAL = 30
 
 
 class BackupError(RuntimeError):
@@ -565,11 +566,48 @@ def restic_backup_command(
         ",".join(tags),
         "--",
     ] + list(command)
-    p = rt.run_restic(target, args, timeout=timeout)
+    started = time.monotonic()
+    last_log = started
+    summary = {}
+
+    def on_json(obj):
+        nonlocal last_log, summary
+        if obj.get("message_type") == "summary":
+            summary = obj
+            return
+        if obj.get("message_type") != "status":
+            return
+        bytes_done = obj.get("bytes_done")
+        if not isinstance(bytes_done, (int, float)):
+            return
+        now = time.monotonic()
+        if now - last_log < PROGRESS_INTERVAL:
+            return
+        elapsed = max(now - started, 0.001)
+        log(
+            f"backup {filename}: {bytes_done / 1048576:.1f} MiB read "
+            f"in {elapsed:.0f}s ({bytes_done / elapsed / 1048576:.1f} MiB/s)"
+        )
+        last_log = now
+
+    p = rt.run_restic_stream(target, args, timeout=timeout, on_json=on_json)
     out = rt.decode_output(p)
-    snapshot_id = _snapshot_id_from_output(out)
+    snapshot_id = _snapshot_id_from_output(out) or summary.get("snapshot_id")
     if not snapshot_id:
         raise BackupError(f"restic did not report a snapshot id for {filename}")
+    elapsed = max(time.monotonic() - started, 0.001)
+    details = [f"done in {elapsed:.1f}s"]
+    processed = summary.get("total_bytes_processed")
+    if isinstance(processed, (int, float)):
+        details.append(f"{processed / 1048576:.1f} MiB read")
+        details.append(f"{processed / elapsed / 1048576:.1f} MiB/s")
+    added = summary.get("data_added")
+    if isinstance(added, (int, float)):
+        details.append(f"{added / 1048576:.1f} MiB added")
+    packed = summary.get("data_added_packed")
+    if isinstance(packed, (int, float)):
+        details.append(f"{packed / 1048576:.1f} MiB stored")
+    log(f"backup {filename}: " + ", ".join(details))
     return snapshot_id
 
 

@@ -8,9 +8,11 @@ files and is only referenced by path; this module never logs that material.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 FORMAT = "atlas-dr-target/1"
@@ -200,6 +202,81 @@ def run_restic(
             f"restic command failed ({p.returncode}): {' '.join(cmd)}\n{err}"
         )
     return p
+
+
+def run_restic_stream(
+    cfg,
+    args,
+    *,
+    timeout=3600,
+    check=True,
+    extra_global=None,
+    extra_env=None,
+    on_json=None,
+):
+    """Run restic while streaming its JSON stdout lines to a callback."""
+    cmd = restic_cmd(cfg, args, extra_global=extra_global)
+    env = target_env(cfg)
+    if extra_env:
+        env.update(extra_env)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as exc:
+        raise TargetError(f"failed to start restic: {exc}") from exc
+    stdout_chunks = []
+    stderr_chunks = []
+
+    def read_stdout():
+        for line in iter(proc.stdout.readline, b""):
+            stdout_chunks.append(line)
+            if on_json is None:
+                continue
+            text = line.decode(errors="replace").strip()
+            if not text.startswith("{"):
+                continue
+            try:
+                obj = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            with contextlib.suppress(Exception):
+                on_json(obj)
+
+    def read_stderr():
+        stderr_chunks.extend(iter(proc.stderr.readline, b""))
+
+    t_out = threading.Thread(target=read_stdout, daemon=True)
+    t_err = threading.Thread(target=read_stderr, daemon=True)
+    t_out.start()
+    t_err.start()
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        proc.wait()
+        t_out.join(timeout=5)
+        t_err.join(timeout=5)
+        raise TargetError(
+            f"restic command timed out after {timeout}s: {' '.join(cmd)}"
+        ) from exc
+    t_out.join()
+    t_err.join()
+    for stream in (proc.stdout, proc.stderr):
+        if stream is not None:
+            stream.close()
+    stdout = b"".join(stdout_chunks)
+    stderr = b"".join(stderr_chunks)
+    result = subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+    if check and returncode != 0:
+        err = stderr.decode(errors="replace")[-2000:]
+        raise TargetError(
+            f"restic command failed ({returncode}): {' '.join(cmd)}\n{err}"
+        )
+    return result
 
 
 def decode_output(p):

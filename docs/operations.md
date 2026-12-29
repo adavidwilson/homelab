@@ -82,5 +82,9 @@ and 12 monthly snapshots. Target setup, offsite copy, rotated drives and the
 full restore runbooks are in
 [disaster-recovery.md](disaster-recovery.md). `homelab-status` on
 `mgmt` reports the last backup state from
-`/var/lib/homelab/backup-status.json`; the backup is independent of the
-existing snapshot/rollback helpers used for ordinary change approvals.
+`/var/lib/homelab/backup-status.json`; each guest export logs progress and an
+average transfer rate every 30 seconds plus completion totals to
+`/var/lib/homelab/backup.log` (follow with
+`incus exec -T atlas:mgmt -- tail -f /var/lib/homelab/backup.log`). The backup
+is independent of the existing snapshot/rollback helpers used for ordinary
+change approvals.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import sys
 import tarfile
 import tempfile
@@ -226,6 +227,46 @@ class ResticTargetTests(unittest.TestCase):
             self.assertEqual(args[0], "init")
             self.assertIn("--from-repo", args)
             self.assertIn("--copy-chunker-params", args)
+
+    def test_run_restic_stream_emits_json_and_captures_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pass_file = root / "pass"
+            pass_file.write_text("secret\n")
+            cfg = {
+                "format": RT.FORMAT,
+                "name": "local",
+                "kind": "local",
+                "role": "primary",
+                "repo": str(root / "repo"),
+                "password_file": str(pass_file),
+            }
+            script = root / "restic"
+            script.write_text(
+                r"""#!/bin/sh
+if [ "$1" = "fail" ]; then echo boom >&2; exit 3; fi
+printf '%s\n' '{"message_type":"status","bytes_done":1048576}'
+printf '%s\n' '{"message_type":"summary","snapshot_id":"abc"}'
+printf 'warning\n' >&2
+"""
+            )
+            script.chmod(0o755)
+            env = {"PATH": f"{root}{os.pathsep}{os.environ.get('PATH', '')}"}
+            seen = []
+            result = RT.run_restic_stream(
+                cfg,
+                ["backup"],
+                extra_env=env,
+                on_json=seen.append,
+            )
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(
+                [obj["message_type"] for obj in seen], ["status", "summary"]
+            )
+            self.assertIn(b'"snapshot_id":"abc"', result.stdout)
+            self.assertEqual(result.stderr, b"warning\n")
+            with self.assertRaises(RT.TargetError):
+                RT.run_restic_stream(cfg, ["fail"], extra_env=env)
 
     def test_repo_initialized_handles_missing_repository(self):
         missing = SimpleNamespace(
@@ -553,6 +594,70 @@ class BackupOrchestratorTests(unittest.TestCase):
             rc = BACKUP.cmd_target_init(SimpleNamespace(name="offsite"))
         self.assertEqual(rc, 0)
         self.assertEqual(init_mock.call_args.kwargs["source_cfg"]["name"], "odroid")
+
+
+class BackupProgressTests(unittest.TestCase):
+    def test_restic_backup_command_logs_progress_and_completion(self):
+        with tempfile.TemporaryDirectory() as td:
+            pass_file, _key, _known = make_target_files(td)
+            cfg = {
+                "format": RT.FORMAT,
+                "name": "local",
+                "kind": "local",
+                "role": "primary",
+                "repo": str(Path(td) / "repo"),
+                "password_file": str(pass_file),
+            }
+            snapshot = "a" * 64
+            summary = {
+                "message_type": "summary",
+                "snapshot_id": snapshot,
+                "total_bytes_processed": 40 * 1048576,
+                "data_added": 12 * 1048576,
+                "data_added_packed": 10 * 1048576,
+            }
+
+            def fake_stream(target, args, *, timeout=3600, on_json=None):
+                if on_json is not None:
+                    on_json({"message_type": "status", "bytes_done": 10 * 1048576})
+                    on_json({"message_type": "status", "bytes_done": 20 * 1048576})
+                    on_json(summary)
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=(json.dumps(summary) + "\n").encode(),
+                    stderr=b"",
+                )
+
+            with (
+                mock.patch.object(RT, "run_restic_stream", side_effect=fake_stream),
+                mock.patch.object(BACKUP, "PROGRESS_INTERVAL", 0),
+                mock.patch.object(BACKUP, "log") as log_mock,
+            ):
+                sid = BACKUP.restic_backup_command(
+                    cfg,
+                    "guests/demo.tar",
+                    ["true"],
+                    run_id="20260101T000000Z",
+                    host="atlas",
+                    extra_tag="guest:demo",
+                )
+            self.assertEqual(sid, snapshot)
+            messages = [call.args[0] for call in log_mock.call_args_list]
+            self.assertTrue(
+                any(
+                    "backup guests/demo.tar: 10.0 MiB read" in m and "MiB/s" in m
+                    for m in messages
+                )
+            )
+            self.assertTrue(
+                any(
+                    "backup guests/demo.tar: done in" in m
+                    and "40.0 MiB read" in m
+                    and "12.0 MiB added" in m
+                    and "10.0 MiB stored" in m
+                    for m in messages
+                )
+            )
 
 
 if __name__ == "__main__":

@@ -66,6 +66,27 @@ guests:
     disk: 30GiB
     role: monitoring
     deploy_test: true
+  jellyfin:
+    ipv4: 10.10.0.30
+    image: images:debian/13
+    type: container
+    cpu: '2'
+    memory: 2GiB
+    disk: 16GiB
+    role: jellyfin
+    deploy_test: false
+    devices:
+      gpu:
+        type: gpu
+        properties:
+          gid: "991"
+          mode: "0660"
+      # Roku on the LAN reaches Jellyfin HTTP without exposing Caddy's domain.
+      lan-jellyfin:
+        type: proxy
+        properties:
+          listen: tcp:0.0.0.0:8096
+          connect: tcp:10.10.0.30:8096
 http_services:
   - name: caddy
     host: caddy
@@ -90,6 +111,12 @@ http_services:
     backend_port: 3000
     deploy_test: true
     health_path: /api/health
+  - name: jellyfin
+    host: jellyfin
+    guest: jellyfin
+    backend_port: 8096
+    deploy_test: false
+    health_path: /health
 # Extra private-zone A records for non-HTTP endpoints. HTTP services get
 # <host>.<lab_domain> -> Caddy automatically from http_services above.
 dns_records:

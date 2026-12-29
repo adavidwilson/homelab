@@ -48,3 +48,8 @@ GRAFANA_INCUS_DASHBOARD_SHA256=dfe7f5d6fdea7d398cea9a02c235009509b264db3d5f44f07
 # Builder tools used by the existing Wi-Fi image build
 MKOSI_VERSION=27.1
 GO_VERSION=1.27.5
+
+# Jellyfin media server (official Debian trixie repository)
+JELLYFIN_VERSION=12.4+deb13
+JELLYFIN_FFMPEG_VERSION=8.1.4-1-trixie
+JELLYFIN_REPO_KEY_SHA256=a0cde241ae297fa6f0265c0bf15ce9eb9ee97c008904a59ab367a67d59532839

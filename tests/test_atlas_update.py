@@ -80,6 +80,23 @@ class AtlasUpdateTests(unittest.TestCase):
         updated = atlas_update.transform_network_config(config)
         self.assertNotIn("route_metric", config["interfaces"][0])
         self.assertEqual(updated["interfaces"][0]["route_metric"], 600)
+        wifi_rules = updated["interfaces"][0]["firewall_rules"]
+        self.assertEqual(
+            [
+                (
+                    rule["action"],
+                    rule.get("source"),
+                    rule.get("protocol"),
+                    rule.get("port"),
+                )
+                for rule in wifi_rules
+            ],
+            [
+                ("accept", None, "udp", 41641),
+                ("accept", "192.168.1.0/24", "tcp", 8096),
+                ("drop", None, None, None),
+            ],
+        )
         ethernet = updated["interfaces"][1]
         self.assertEqual(ethernet["name"], "ethernet")
         self.assertEqual(ethernet["hwaddr"], "auto")

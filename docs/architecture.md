@@ -61,6 +61,8 @@ Caddy runs the pinned native deSEC-enabled binary inside its container (no
 nested runtime) and terminates HTTPS for catalog services with a wildcard
 certificate; `dns` is authoritative for `*.lab.<domain>` and points names at
 Caddy except private `dns_records`. Monitoring runs Prometheus/Grafana/Loki;
+Jellyfin runs on `jellyfin` (`10.10.0.30`) with the N100 GPU passed through
+for Quick Sync transcodes and its own host proxy on TCP 8096 for the LAN Roku;
 Hermes runs SSH/VNC behind private DNS records and webapp on port 9120;
 `update-server` serves the signed mirror on 8080; `test-app` verifies proxying
 and isolation.
@@ -77,9 +79,10 @@ The host API/UI port 8443 is dropped on every interface except `lo`,
 `_tailscale0`, `mgmt` (`10.10.0.2` on `homelab0`) and interfaces whose own
 firewall rules explicitly accept 8443 (the real seed's wired `ethernet`
 interface accepts it from RFC1918 sources as the Wi-Fi recovery path). Baseline
-input accepts DHCP replies; `wlan0` accepts only Tailscale WireGuard UDP 41641
-from the LAN, then drops. Each guest gets a default-deny nftables input policy
-from the catalog.
+input accepts DHCP replies; `wlan0` accepts Tailscale WireGuard UDP 41641 and
+Jellyfin TCP 8096 from `192.168.1.0/24` (the host proxy device for the Roku),
+then drops. Each guest gets a default-deny nftables input policy from the
+catalog.
 
 Adding a service: add a guest entry to `config/homelab.yaml`, any
 `http_services`/`dns_records`, a role under `ansible/roles/`, and

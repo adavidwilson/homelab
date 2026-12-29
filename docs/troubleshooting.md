@@ -59,6 +59,14 @@ nftables table `inet incus-osd`.
   certificate (`incus config trust list`) and host certificate SAN described in
   `docs/operations.md`; Grafana's password is `/etc/grafana/admin-password`
   (0600 root). Host-only settings must be applied and undone manually.
+- Jellyfin: `incus exec -T jellyfin -- systemctl status jellyfin` (or
+  `journalctl -u jellyfin`), check `/dev/dri/renderD128` is readable by the
+  `jellyfin` user and the ffmpeg QSV test in the role; if the Roku cannot
+  connect, confirm the host network config has the LAN TCP 8096 accept rule
+  (`./bin/mise run network:apply` on the operator machine) and that the
+  `lan-jellyfin` proxy device listens on the host (`incus config device show
+  jellyfin`). The generated admin password is in the guest at
+  `/etc/jellyfin-admin-password`.
 
 ## Install, boot and updates
 

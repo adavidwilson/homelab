@@ -47,6 +47,13 @@
     - base
     - monitoring
 
+- name: Provision Jellyfin media server guest
+  hosts: role_jellyfin
+  become: false
+  roles:
+    - base
+    - jellyfin
+
 - name: Provision Hermes VM
   hosts: role_hermes
   become: false

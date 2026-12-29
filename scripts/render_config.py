@@ -155,6 +155,21 @@ def firewall_rules_for(name, guest, cfg):
                 "comment": "Incus server logging to Loki",
             },
         ]
+    elif role == "jellyfin":
+        rules += [
+            {
+                "proto": "tcp",
+                "port": 8096,
+                "source": f"{caddy_ip}/32",
+                "comment": "Caddy proxy only",
+            },
+            {
+                "proto": "tcp",
+                "port": 8096,
+                "source": "10.10.0.1/32",
+                "comment": "LAN Roku proxy on host",
+            },
+        ]
     elif role == "management":
         rules.append(
             {
@@ -378,6 +393,9 @@ def main():
         "grafana_sha256": versions.get("grafana_sha256", ""),
         "loki_version": versions.get("loki_version", ""),
         "loki_sha256": versions.get("loki_sha256", ""),
+        "jellyfin_version": versions.get("jellyfin_version", ""),
+        "jellyfin_ffmpeg_version": versions.get("jellyfin_ffmpeg_version", ""),
+        "jellyfin_repo_key_sha256": versions.get("jellyfin_repo_key_sha256", ""),
         "hermes_ssh_public_key": hermes_pubkey,
         "homelab_network": "homelab0",
         "management_name": mgmt_name or "mgmt",

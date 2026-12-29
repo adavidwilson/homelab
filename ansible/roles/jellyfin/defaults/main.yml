@@ -1,0 +1,9 @@
+---
+jellyfin_admin_user: david
+jellyfin_media_root: /mnt/media
+jellyfin_repo_url: https://repo.jellyfin.org/debian
+jellyfin_repo_suite: trixie
+jellyfin_repo_key_url: https://repo.jellyfin.org/jellyfin_team.gpg.key
+jellyfin_ffmpeg_bin: /usr/lib/jellyfin-ffmpeg/ffmpeg
+jellyfin_render_device: /dev/dri/renderD128
+jellyfin_expected_render_gid: "991"

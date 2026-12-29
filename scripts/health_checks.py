@@ -494,6 +494,76 @@ def main():
         ):
             result[check] = "fail"
 
+    if "jellyfin" in states:
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "jellyfin",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "http://127.0.0.1:8096/health",
+            ]
+        )
+        result["jellyfin_health"] = "pass" if rc == 0 and "Healthy" in out else "fail"
+        rc, _, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "jellyfin",
+                "--",
+                "/usr/sbin/runuser",
+                "-u",
+                "jellyfin",
+                "--",
+                "test",
+                "-r",
+                "/dev/dri/renderD128",
+                "-a",
+                "-w",
+                "/dev/dri/renderD128",
+            ]
+        )
+        result["jellyfin_qsv_device"] = "pass" if rc == 0 else "fail"
+        rc, _, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "jellyfin",
+                "--",
+                "test",
+                "-s",
+                "/etc/jellyfin-admin-password",
+            ]
+        )
+        result["jellyfin_admin_password_generated"] = "pass" if rc == 0 else "fail"
+        if "caddy" in states:
+            rc, out, _ = sh(
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "caddy",
+                    "--",
+                    "curl",
+                    "-ksS",
+                    "--max-time",
+                    "5",
+                    "--resolve",
+                    f"jellyfin.{lab_domain}:443:127.0.0.1",
+                    f"https://jellyfin.{lab_domain}/health",
+                ]
+            )
+            result["jellyfin_via_caddy"] = (
+                "pass" if rc == 0 and "Healthy" in out else "fail"
+            )
+
     if "update-server" in states:
         rc, _, _ = sh(
             [
@@ -529,6 +599,7 @@ def main():
         for check_name, label in (
             ("dns_query_caddy", "caddy"),
             ("dns_query_test", "test"),
+            ("dns_query_jellyfin", "jellyfin"),
             ("dns_query_wildcard", "wildcard-probe"),
         ):
             rc, out, _ = sh(

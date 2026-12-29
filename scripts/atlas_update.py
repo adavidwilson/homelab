@@ -58,6 +58,12 @@ ETHERNET_INTERFACE = {
     ],
 }
 WIFI_ROUTE_METRIC = 600
+JELLYFIN_LAN_RULE = {
+    "action": "accept",
+    "source": "192.168.1.0/24",
+    "protocol": "tcp",
+    "port": 8096,
+}
 
 
 class UpdateError(RuntimeError):
@@ -543,6 +549,21 @@ def transform_network_config(config: dict) -> dict:
             found = True
         elif iface.get("wireless") is not None:
             iface["route_metric"] = WIFI_ROUTE_METRIC
+            rules = [
+                rule
+                for rule in iface.get("firewall_rules") or []
+                if not (
+                    rule.get("action") == "accept"
+                    and rule.get("protocol") == "tcp"
+                    and str(rule.get("port")) == "8096"
+                )
+            ]
+            drop_at = next(
+                (i for i, rule in enumerate(rules) if rule.get("action") == "drop"),
+                len(rules),
+            )
+            rules.insert(drop_at, dict(JELLYFIN_LAN_RULE))
+            iface["firewall_rules"] = rules
     if not found:
         interfaces.append(json.loads(json.dumps(ETHERNET_INTERFACE)))
     result["interfaces"] = interfaces

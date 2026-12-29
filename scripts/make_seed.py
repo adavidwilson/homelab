@@ -107,6 +107,11 @@ def network_yaml(mode: str, env: dict) -> str:
         "      - action: accept",
         "        protocol: udp",
         "        port: 41641",
+        "      # Jellyfin HTTP for the LAN Roku client via the host proxy device",
+        "      - action: accept",
+        "        source: 192.168.1.0/24",
+        "        protocol: tcp",
+        "        port: 8096",
         "      # Drop everything else from the LAN; management is tailnet-only",
         "      - action: drop",
     ]

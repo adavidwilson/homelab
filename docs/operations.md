@@ -52,6 +52,26 @@ are installed by hand or bootstrap, not by reconciliation. `deploy` may only
 push to the bare repo (objects/refs only; config and hooks root-owned with
 hooks disabled) and run the wrappers through sudo.
 
+## Jellyfin
+
+`jellyfin` (`10.10.0.30`) runs pinned `jellyfin-server`/`jellyfin-web` and
+`jellyfin-ffmpeg8` from the official Debian repository. The Incus `gpu` device
+passes `/dev/dri/renderD128` with gid 991 (`render`); the role configures
+Quick Sync, H.264/HEVC/VP9/AV1 decode and HEVC/H.264 encode (Low-Power on) and
+smoke-tests a QSV encode. Libraries are `Movies` at `/mnt/media/movies` and
+`TV Shows` at `/mnt/media/tv`. The admin user is `david`; its generated
+password is `/etc/jellyfin-admin-password` in the guest (0600 root):
+
+```fish
+incus exec -T atlas:jellyfin -- cat /etc/jellyfin-admin-password
+```
+
+Tailnet clients use `https://jellyfin.<lab_domain>` through Caddy. The Roku
+reaches the guest's HTTP listener at `http://<atlas-lan-ip>:8096` through the
+`lan-jellyfin` Incus proxy device; the host `wlan0` firewall accepts TCP 8096
+from the LAN. Streaming files go under `/mnt/media`; the lossless archive stays
+off Atlas. `/usr/local/sbin/jellyfin-admin refresh` triggers a library scan.
+
 ## Monitoring
 
 `monitoring` (`10.10.0.20`) runs pinned Prometheus, Grafana and Loki from
@@ -69,9 +89,10 @@ certificate, Loki logging) are codified in
 `ansible/playbooks/bootstrap-finalize.yml`; for live changes apply and undo them
 manually and undo them before any rollback.
 
-`scripts/health_checks.py` checks catalog guests and monitoring readiness,
+`scripts/health_checks.py` checks catalog guests, monitoring readiness,
 datasources, dashboard, TLS files, retention, listeners, host API blocking,
-metrics authentication and Incus logs in Loki.
+metrics authentication and Incus logs in Loki, plus Jellyfin health, GPU device
+access and its Caddy route.
 
 ## Wired LAN recovery (Wi-Fi down)
 

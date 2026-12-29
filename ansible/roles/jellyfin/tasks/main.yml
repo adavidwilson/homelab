@@ -1,0 +1,172 @@
+---
+- name: Force IPv4 for apt in the guest
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99homelab-force-ipv4
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Acquire::ForceIPv4 "true";
+
+- name: Install Jellyfin prerequisites
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - python3
+      - ocl-icd-libopencl1
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create apt keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download Jellyfin repository signing key
+  ansible.builtin.get_url:
+    url: "{{ jellyfin_repo_key_url }}"
+    dest: /etc/apt/keyrings/jellyfin.asc
+    checksum: "sha256:{{ jellyfin_repo_key_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure Jellyfin apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/jellyfin.list
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      deb [signed-by=/etc/apt/keyrings/jellyfin.asc] {{ jellyfin_repo_url }} {{ jellyfin_repo_suite }} main
+
+- name: Install pinned Jellyfin packages
+  ansible.builtin.apt:
+    name:
+      - "jellyfin-server={{ jellyfin_version }}"
+      - "jellyfin-web={{ jellyfin_version }}"
+      - "jellyfin-ffmpeg8={{ jellyfin_ffmpeg_version }}"
+    state: present
+    update_cache: true
+  register: jellyfin_packages
+
+- name: Read the guest render group
+  ansible.builtin.command:
+    cmd: getent group render
+  register: jellyfin_render_group
+  changed_when: false
+
+- name: Require the GPU device gid to match the guest render group
+  ansible.builtin.assert:
+    that:
+      - jellyfin_render_group.stdout.split(':')[2] == jellyfin_expected_render_gid
+    fail_msg: >-
+      Guest render group gid {{ jellyfin_render_group.stdout.split(':')[2] }} does
+      not match the catalog gpu device gid {{ jellyfin_expected_render_gid }}.
+
+- name: Add the Jellyfin service user to the GPU groups
+  ansible.builtin.user:
+    name: jellyfin
+    groups:
+      - render
+      - video
+    append: true
+  register: jellyfin_user_groups
+
+- name: Check for the Quick Sync render device
+  ansible.builtin.stat:
+    path: "{{ jellyfin_render_device }}"
+  register: jellyfin_render_stat
+
+- name: Require the Quick Sync render device on production hosts
+  ansible.builtin.assert:
+    that:
+      - jellyfin_render_stat.stat.exists
+    fail_msg: >-
+      {{ jellyfin_render_device }} is missing; the container needs the gpu device
+      and the IncusOS gpu-support sysext.
+  when: not (test_profile | default(false) | bool)
+
+- name: Create Jellyfin media directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: jellyfin
+    group: jellyfin
+    mode: "0755"
+  loop:
+    - "{{ jellyfin_media_root }}"
+    - "{{ jellyfin_media_root }}/movies"
+    - "{{ jellyfin_media_root }}/tv"
+    - "{{ jellyfin_media_root }}/.incoming"
+
+- name: Generate Jellyfin admin password
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      umask 077
+      python3 -c 'import secrets; print(secrets.token_urlsafe(18), end="")' > /etc/jellyfin-admin-password
+      chmod 0600 /etc/jellyfin-admin-password
+    executable: /bin/bash
+    creates: /etc/jellyfin-admin-password
+  no_log: true
+
+- name: Record the Jellyfin admin username
+  ansible.builtin.copy:
+    dest: /etc/jellyfin-admin-user
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ jellyfin_admin_user }}\n"
+
+- name: Install the Jellyfin admin helper
+  ansible.builtin.copy:
+    src: jellyfin-admin.py
+    dest: /usr/local/sbin/jellyfin-admin
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure the Jellyfin service is enabled and running
+  ansible.builtin.systemd_service:
+    name: jellyfin
+    enabled: true
+    state: "{{ 'restarted' if (jellyfin_packages.changed or jellyfin_user_groups.changed) else 'started' }}"
+    daemon_reload: true
+
+- name: Wait for the Jellyfin HTTP listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 8096
+    timeout: 120
+
+- name: Bootstrap the Jellyfin account, libraries and Quick Sync
+  ansible.builtin.command:
+    cmd: >-
+      /usr/local/sbin/jellyfin-admin bootstrap
+      --admin-user {{ jellyfin_admin_user }}
+      --media-root {{ jellyfin_media_root }}
+      {{ ('--qsv-device ' ~ jellyfin_render_device) if jellyfin_render_stat.stat.exists else '--disable-qsv' }}
+  register: jellyfin_bootstrap
+  changed_when: "'changed' in jellyfin_bootstrap.stdout"
+
+- name: Verify Quick Sync hardware encoding
+  ansible.builtin.command:
+    cmd: >-
+      /usr/sbin/runuser -u jellyfin -- {{ jellyfin_ffmpeg_bin }}
+      -hide_banner -loglevel error -nostdin
+      -qsv_device {{ jellyfin_render_device }}
+      -init_hw_device qsv=hw -filter_hw_device hw
+      -f lavfi -i testsrc2=size=320x240:rate=10
+      -frames:v 10
+      -vf format=nv12,hwupload=extra_hw_frames=64,format=qsv
+      -c:v hevc_qsv -preset veryfast -global_quality 28 -f null -
+  changed_when: false
+  timeout: 60
+  when: jellyfin_render_stat.stat.exists

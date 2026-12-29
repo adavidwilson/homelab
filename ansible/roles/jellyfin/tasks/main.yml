@@ -84,6 +84,18 @@
     path: "{{ jellyfin_render_device }}"
   register: jellyfin_render_stat
 
+- name: Collect GPU diagnostics
+  ansible.builtin.shell:
+    cmd: |
+      set +e
+      echo "dev-dri:"; ls -la /dev/dri 2>&1
+      echo "sys-drm:"; ls -l /sys/class/drm 2>&1
+      echo "cmdline:"; cat /proc/cmdline
+      echo "dmesg:"; dmesg 2>&1 | grep -iE 'i915|xe|drm' | tail -20
+    executable: /bin/bash
+  register: jellyfin_gpu_diag
+  changed_when: false
+
 - name: Require the Quick Sync render device on production hosts
   ansible.builtin.assert:
     that:
@@ -91,6 +103,7 @@
     fail_msg: >-
       {{ jellyfin_render_device }} is missing; the container needs the gpu device
       and the IncusOS gpu-support sysext.
+      DIAG: {{ jellyfin_gpu_diag.stdout }}
   when: not (test_profile | default(false) | bool)
 
 - name: Create Jellyfin media directories

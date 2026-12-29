@@ -120,6 +120,13 @@ tags = ["secrets"]
 raw_args = true
 run = "python3 scripts/dev/dispatch.py secrets:admin-cert"
 
+# --- upstream tracking (runs in the local dev container; edits the checkout) ----
+[tasks."upstream:update"]
+description = "Rebase local patches onto a newer upstream IncusOS revision"
+tags = ["build"]
+raw_args = true
+run = "python3 scripts/dev/dispatch.py upstream:update"
+
 # --- build / dist / e2e (heavy tier: builder VM) --------------------------
 [tasks."build:image"]
 description = "Build production Wi-Fi IncusOS image"

@@ -30,6 +30,7 @@ class TaskDef:
     usage: str = ""
     options: tuple[str, ...] = ()
     examples: tuple[str, ...] = ()
+    local: bool = False  # always run in the local dev container (edits the checkout)
 
 
 SHELL_GLOBS = (
@@ -134,6 +135,27 @@ TASKS: dict[str, TaskDef] = {
         MISE_DESCRIPTIONS["env:shell"],
         interactive=True,
         examples=("bin/mise run env:shell",),
+    ),
+    "upstream:update": TaskDef(
+        "light",
+        "python3 scripts/upstream_update.py",
+        MISE_DESCRIPTIONS["upstream:update"],
+        usage="[OPTIONS]",
+        options=(
+            "--check                  report upstream drift and patch applicability only",
+            "--commit SHA             target upstream commit (default: origin/main)",
+            "--ref REF                target upstream ref (default: origin/main)",
+            "--resume                 finish after resolving conflicts in the stack worktree",
+            "--export                 regenerate patches/ from the current stack worktree",
+            "--no-verify              skip scripts/validate_project.sh",
+            "--no-commit              leave the patch and lock changes uncommitted",
+        ),
+        examples=(
+            "bin/mise run upstream:update",
+            "bin/mise run upstream:update -- --check",
+            "bin/mise run upstream:update -- --resume",
+        ),
+        local=True,
     ),
     # heavy tier (builder only)
     "build:image": TaskDef(

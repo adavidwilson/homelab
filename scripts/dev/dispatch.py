@@ -58,7 +58,9 @@ def podman_hint() -> str:
     return install_command(pm, packages_for(pm)["podman"])
 
 
-def choose_environment(tier: str, task: str) -> tuple[str, dict | None]:
+def choose_environment(
+    tier: str, task: str, *, local: bool = False
+) -> tuple[str, dict | None]:
     override = os.environ.get("HOMELAB_TARGET", "").strip().lower()
     if override and override not in ("builder", "container"):
         raise DispatchError(
@@ -69,6 +71,19 @@ def choose_environment(tier: str, task: str) -> tuple[str, dict | None]:
     except BuilderError as exc:
         raise DispatchError(str(exc)) from exc
     podman_ok = podman_usable()
+
+    if local:
+        if override == "builder":
+            raise DispatchError(
+                f"task '{task}' must run in the local dev container because it edits the checkout"
+            )
+        if not podman_ok:
+            raise DispatchError(
+                f"task '{task}' needs the rootless dev container, but Podman is not usable on this client.\n"
+                f"Install/verify: {podman_hint()}\n"
+                "Run `bin/mise run doctor` for the full capability report."
+            )
+        return "container", state
 
     if tier == "operator":
         if override == "builder":
@@ -229,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     definition = TASKS[task]
     command = command_for(task, args)
     try:
-        env, state = choose_environment(definition.tier, task)
+        env, state = choose_environment(definition.tier, task, local=definition.local)
         if env == "container":
             return run_container(
                 command,

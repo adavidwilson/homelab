@@ -75,3 +75,30 @@ with `git diff --binary` into `patches/`, then rebuild.
 Pinned tool and upstream versions live in `versions.lock`, `upstream.lock` and
 `env/toolchain/`. Network fetches stay behind environment provisioning and
 `builder:create`.
+
+## Updating upstream IncusOS
+
+```bash
+./bin/mise run upstream:update -- --check   # upstream drift + patch applicability
+./bin/mise run upstream:update              # rebase, export, validate, commit
+```
+
+`scripts/upstream_update.py` fetches upstream into `out/cache/upstream.git`,
+replays `patches/*.patch` as a commit stack onto the target revision
+(`origin/main` by default, or `--commit SHA`/`--ref REF`) in
+`out/cache/upstream-update/repo`, exports the replayed stack back to
+`patches/`, bumps `upstream.lock` and runs `scripts/validate_project.sh`. On a
+clean checkout it commits the result to an `upstream/incusos-<sha>` topic
+branch. The task runs in the local dev container because it edits the checkout.
+
+On conflicts the rebase stops and lists the patch and files. Resolve them in
+`out/cache/upstream-update/repo`, `git add` each file,
+`GIT_EDITOR=true git rebase --continue` until the rebase completes, then run
+`./bin/mise run upstream:update -- --resume`. To change an existing patch,
+amend its commit in that worktree and run `--export`; commit a new patch on
+the `atlas` branch with a `NNNN-name` subject and `--export` adds
+`patches/NNNN-*.patch`.
+
+A new upstream revision only reaches Atlas after the normal release flow:
+`build:image`, `publish:update`, stage the mirror on `update-server`, then
+run an update check from `mgmt` (see [updates.md](updates.md)).

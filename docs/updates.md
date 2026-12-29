@@ -24,6 +24,11 @@ manual API checks run once it is reachable.
 ./bin/mise run publish:update -- --version <VER>
 ```
 
+Rebasing the local patches onto a newer upstream revision and rebuilding is
+covered in
+[development.md](development.md#updating-upstream-incusos); a new upstream
+revision needs a fresh image and a new published version.
+
 `scripts/publish_update.py` runs `generate-manifests`, packages deterministic
 gzip artifacts in `image-<version>-amd64.zip`, builds
 `SecureBootKeys_<version>.tar.gz` from

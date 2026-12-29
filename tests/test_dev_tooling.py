@@ -311,6 +311,7 @@ class TaskDefsDispatchTests(unittest.TestCase):
             "secrets:admin-cert",
             "env:shell",
             "setup",
+            "upstream:update",
         ):
             self.assertEqual(task_defs.TASKS[name].tier, "light", name)
         for name in (
@@ -407,7 +408,9 @@ class TaskDefsDispatchTests(unittest.TestCase):
         ):
             self.assertIn(needle, cmd)
 
-    def _choose(self, tier, *, state=None, podman=False, reachable=False, target=""):
+    def _choose(
+        self, tier, *, state=None, podman=False, reachable=False, target="", local=False
+    ):
         env = {"HOMELAB_TARGET": target} if target else {}
         with mock.patch.dict(os.environ, env, clear=False):
             if not target:
@@ -419,7 +422,7 @@ class TaskDefsDispatchTests(unittest.TestCase):
                     dispatch, "builder_reachable", return_value=reachable
                 ),
             ):
-                return dispatch.choose_environment(tier, "task")
+                return dispatch.choose_environment(tier, "task", local=local)
 
     def test_dispatch_prefers_builder_for_light_when_reachable(self):
         state = {"host": "desktop", "ready": True}
@@ -446,6 +449,18 @@ class TaskDefsDispatchTests(unittest.TestCase):
         state = {"host": "desktop", "ready": True}
         env, _ = self._choose("heavy", state=state, reachable=True)
         self.assertEqual(env, "builder")
+
+    def test_local_task_always_uses_container(self):
+        self.assertTrue(task_defs.TASKS["upstream:update"].local)
+        state = {"host": "desktop", "ready": True}
+        env, _ = self._choose(
+            "light", state=state, podman=True, reachable=True, local=True
+        )
+        self.assertEqual(env, "container")
+        with self.assertRaises(dispatch.DispatchError):
+            self._choose("light", podman=False, local=True)
+        with self.assertRaises(dispatch.DispatchError):
+            self._choose("light", podman=True, target="builder", local=True)
 
     def test_operator_stays_in_container_even_with_builder(self):
         state = {"host": "desktop", "ready": True}
@@ -596,6 +611,7 @@ class RepoIntegrationTests(unittest.TestCase):
             '[tasks."secrets:check"]',
             '[tasks."env:build"]',
             '[tasks."publish:update"]',
+            '[tasks."upstream:update"]',
             '[tasks."builder:host:setup"]',
         ):
             self.assertIn(task, config)

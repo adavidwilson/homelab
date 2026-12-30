@@ -131,23 +131,6 @@
     group: root
     mode: "0755"
 
-- name: Reset Jellyfin application state when requested
-  when: jellyfin_reset_state | default(false) | bool
-  block:
-    - name: Stop Jellyfin before resetting state
-      ansible.builtin.systemd_service:
-        name: jellyfin
-        state: stopped
-    - name: Remove Jellyfin database and legacy config
-      ansible.builtin.shell:
-        cmd: >-
-          rm -f /var/lib/jellyfin/data/jellyfin.db
-          /var/lib/jellyfin/data/jellyfin.db-shm
-          /var/lib/jellyfin/data/jellyfin.db-wal
-          /etc/jellyfin/system.xml
-        executable: /bin/bash
-      changed_when: true
-
 - name: Ensure the Jellyfin service is enabled and running
   ansible.builtin.systemd_service:
     name: jellyfin

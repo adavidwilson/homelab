@@ -58,7 +58,9 @@ hooks disabled) and run the wrappers through sudo.
 `jellyfin-ffmpeg8` from the official Debian repository. The Incus `gpu` device
 passes `/dev/dri/renderD128` with gid 991 (`render`); the role configures
 Quick Sync, H.264/HEVC/VP9/AV1 decode and HEVC/H.264 encode (Low-Power on) and
-smoke-tests a QSV encode. Libraries are `Movies` at `/mnt/media/movies` and
+smoke-tests a QSV encode. If `/dev/dri` is absent the role leaves Jellyfin on
+software transcoding instead of failing. Libraries are `Movies` at
+`/mnt/media/movies` and
 `TV Shows` at `/mnt/media/tv`. The admin user is `david`; its generated
 password is `/etc/jellyfin-admin-password` in the guest (0600 root):
 

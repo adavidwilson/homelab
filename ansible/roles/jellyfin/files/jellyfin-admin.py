@@ -139,7 +139,7 @@ def bootstrap(args):
     changed = False
     completed = info.get("StartupWizardCompleted", info.get("startupWizardCompleted"))
     if not completed:
-        api(
+        status, _ = api(
             "POST",
             "/Startup/Configuration",
             body={
@@ -149,11 +149,24 @@ def bootstrap(args):
                 "PreferredMetadataLanguage": "en",
             },
         )
-        api(
+        if status not in (200, 204):
+            raise RuntimeError(f"startup configuration: HTTP {status}")
+        # Fetching the initial user initializes it; POST returns 404 until then.
+        for attempt in range(10):
+            try:
+                get_json("/Startup/User")
+                break
+            except RuntimeError:
+                if attempt == 9:
+                    raise
+                time.sleep(1)
+        status, _ = api(
             "POST",
             "/Startup/User",
             body={"Name": args.admin_user, "Password": password},
         )
+        if status not in (200, 204):
+            raise RuntimeError(f"startup user: HTTP {status}")
         api("POST", "/Startup/Complete")
         changed = True
         time.sleep(1)

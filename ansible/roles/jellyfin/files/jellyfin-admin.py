@@ -46,14 +46,17 @@ def get_json(path, *, token=None):
     return json.loads(raw)
 
 
-def wait_for_server(timeout=60):
+def wait_for_server(timeout=120):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            return get_json("/System/Info/Public")
+            status, raw = api("GET", "/health")
+            if status == 200 and "Healthy" in raw:
+                return get_json("/System/Info/Public")
         except (RuntimeError, json.JSONDecodeError):
-            time.sleep(1)
-    raise RuntimeError("Jellyfin did not answer on 127.0.0.1:8096")
+            pass
+        time.sleep(1)
+    raise RuntimeError("Jellyfin did not become ready on 127.0.0.1:8096")
 
 
 def authenticate(username, password):

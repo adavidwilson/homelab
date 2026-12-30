@@ -22,7 +22,7 @@ http://{{ lab_domain }}, http://*.{{ lab_domain }} {
 {% else %}
     tls {
         dns desec "{$DESEC_TOKEN}"
-        propagation_delay 90s
+        propagation_delay 5m
         propagation_timeout 10m
     }
 {% endif %}
@@ -49,7 +49,7 @@ https://{{ svc.fqdn }}:{{ svc.lan_https_port }} {
 {% else %}
     tls {
         dns desec "{$DESEC_TOKEN}"
-        propagation_delay 90s
+        propagation_delay 5m
         propagation_timeout 10m
     }
 {% endif %}

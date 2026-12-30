@@ -55,6 +55,14 @@ nftables table `inet incus-osd`.
 - Guest service unreachable: inspect `/etc/nftables.conf` rendered from the
   catalog; Caddy is the only HTTP ingress, `mgmt` SSH allows only Hermes, and
   monitoring admits Grafana only from Caddy and Loki only from the host.
+- Stale `_acme-challenge` TXT records: deSEC's authoritative servers can lag
+  behind API writes by a couple of minutes, so the Caddy TLS blocks wait 5m
+  (`propagation_delay 5m`) before asking Let's Encrypt to validate. Failed
+  issuance attempts can leave old TXT values behind; delete the entire
+  `_acme-challenge.<lab_domain>` TXT RRset in the deSEC zone. Issued
+  certificates are cached in the `caddy` guest (`/var/lib/caddy`) and are
+  unaffected; renewal creates a fresh record. Cleanup errors appear as
+  `cleaning up solver` in `journalctl -u caddy`.
 - Monitoring target down: check the host settings, trusted `metrics`-type
   certificate (`incus config trust list`) and host certificate SAN described in
   `docs/operations.md`; Grafana's password is `/etc/grafana/admin-password`

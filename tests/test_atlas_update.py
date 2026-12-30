@@ -72,6 +72,12 @@ class AtlasUpdateTests(unittest.TestCase):
                     "wireless": {"ssid": "HomeNet", "passphrase": "secret"},
                     "firewall_rules": [
                         {"action": "accept", "protocol": "udp", "port": 41641},
+                        {
+                            "action": "accept",
+                            "source": "192.168.1.0/24",
+                            "protocol": "tcp",
+                            "port": 8096,
+                        },
                         {"action": "drop"},
                     ],
                 }
@@ -93,7 +99,7 @@ class AtlasUpdateTests(unittest.TestCase):
             ],
             [
                 ("accept", None, "udp", 41641),
-                ("accept", "192.168.1.0/24", "tcp", 8096),
+                ("accept", "192.168.1.0/24", "tcp", 443),
                 ("drop", None, None, None),
             ],
         )

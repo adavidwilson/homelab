@@ -543,6 +543,25 @@ def main():
             result["jellyfin_via_caddy"] = (
                 "pass" if rc == 0 and "Healthy" in out else "fail"
             )
+            rc, out, _ = sh(
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "caddy",
+                    "--",
+                    "curl",
+                    "-ksS",
+                    "--max-time",
+                    "5",
+                    "--resolve",
+                    f"jellyfin.{lab_domain}:9443:127.0.0.1",
+                    f"https://jellyfin.{lab_domain}:9443/health",
+                ]
+            )
+            result["jellyfin_lan_tls"] = (
+                "pass" if rc == 0 and "Healthy" in out else "fail"
+            )
 
     if "update-server" in states:
         rc, _, _ = sh(

@@ -30,6 +30,14 @@ guests:
     disk: 4GiB
     role: caddy
     deploy_test: true
+    devices:
+      # Roku/JellyRock HTTPS on the LAN: host TCP 443 to Caddy's Jellyfin-only
+      # TLS listener. No cleartext HTTP ingress is exposed to the LAN.
+      lan-jellyfin-tls:
+        type: proxy
+        properties:
+          listen: tcp:0.0.0.0:443
+          connect: tcp:10.10.0.10:9443
   dns:
     ipv4: 10.10.0.53
     image: images:debian/13
@@ -81,12 +89,6 @@ guests:
         properties:
           gid: "991"
           mode: "0660"
-      # Roku on the LAN reaches Jellyfin HTTP without exposing Caddy's domain.
-      lan-jellyfin:
-        type: proxy
-        properties:
-          listen: tcp:0.0.0.0:8096
-          connect: tcp:10.10.0.30:8096
 http_services:
   - name: caddy
     host: caddy
@@ -117,6 +119,8 @@ http_services:
     backend_port: 8096
     deploy_test: false
     health_path: /health
+    # Plain HTTP stays inside the homelab bridge; the LAN Roku uses Caddy TLS.
+    lan_https_port: 9443
 # Extra private-zone A records for non-HTTP endpoints. HTTP services get
 # <host>.<lab_domain> -> Caddy automatically from http_services above.
 dns_records:

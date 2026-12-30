@@ -68,10 +68,13 @@ password is `/etc/jellyfin-admin-password` in the guest (0600 root):
 incus exec -T atlas:jellyfin -- cat /etc/jellyfin-admin-password
 ```
 
-Tailnet clients use `https://jellyfin.<lab_domain>` through Caddy. The Roku
-reaches the guest's HTTP listener at `http://<atlas-lan-ip>:8096` through the
-`lan-jellyfin` Incus proxy device; the host `wlan0` firewall accepts TCP 8096
-from the LAN. Streaming files go under `/mnt/media`; the lossless archive stays
+Tailnet clients use `https://jellyfin.<lab_domain>` through Caddy. LAN Rokus use
+the same HTTPS name through the `lan-jellyfin-tls` proxy device on `caddy`
+(host TCP 443 to Caddy's Jellyfin-only TCP 9443 listener); the host `wlan0`
+firewall accepts TCP 443 from the LAN. Plain HTTP 8096 stays on `homelab0` and
+is reachable only from Caddy. The router must resolve `jellyfin.<lab_domain>` to
+Atlas's LAN IP; casting from an HTTPS server also needs the JellyRock Companion
+plugin. Streaming files go under `/mnt/media`; the lossless archive stays
 off Atlas. `/usr/local/sbin/jellyfin-admin refresh` triggers a library scan.
 
 ## Monitoring

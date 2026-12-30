@@ -62,7 +62,7 @@ JELLYFIN_LAN_RULE = {
     "action": "accept",
     "source": "192.168.1.0/24",
     "protocol": "tcp",
-    "port": 8096,
+    "port": 443,
 }
 
 
@@ -555,7 +555,7 @@ def transform_network_config(config: dict) -> dict:
                 if not (
                     rule.get("action") == "accept"
                     and rule.get("protocol") == "tcp"
-                    and str(rule.get("port")) == "8096"
+                    and str(rule.get("port")) in {"8096", "443"}
                 )
             ]
             drop_at = next(

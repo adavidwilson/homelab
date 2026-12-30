@@ -40,3 +40,19 @@ http://{{ lab_domain }}, http://*.{{ lab_domain }} {
         respond "Not found" 404
     }
 }
+{% for svc in lan_https_services | default([]) %}
+
+# LAN HTTPS ingress for {{ svc.fqdn }} only; no cleartext listener.
+https://{{ svc.fqdn }}:{{ svc.lan_https_port }} {
+{% if caddy_acme_mode == 'internal' %}
+    tls internal
+{% else %}
+    tls {
+        dns desec "{$DESEC_TOKEN}"
+        propagation_delay 90s
+        propagation_timeout 10m
+    }
+{% endif %}
+    reverse_proxy {{ svc.backend_ip }}:{{ svc.backend_port }}
+}
+{% endfor %}

@@ -62,10 +62,12 @@ nftables table `inet incus-osd`.
 - Jellyfin: `incus exec -T jellyfin -- systemctl status jellyfin` (or
   `journalctl -u jellyfin`), check `/dev/dri/renderD128` is readable by the
   `jellyfin` user and the ffmpeg QSV test in the role; if the Roku cannot
-  connect, confirm the host network config has the LAN TCP 8096 accept rule
-  (`./bin/mise run network:apply` on the operator machine) and that the
-  `lan-jellyfin` proxy device listens on the host (`incus config device show
-  jellyfin`). The generated admin password is in the guest at
+  connect, confirm the host network config has the LAN TCP 443 accept rule
+  (`./bin/mise run network:apply`), the router resolves
+  `jellyfin.<lab_domain>` to Atlas's LAN IP, and the `lan-jellyfin-tls` proxy
+  device on `caddy` listens on host 443 (`incus config device show caddy`).
+  Plain HTTP 8096 is intentionally confined to `homelab0`; do not expose it on
+  the LAN. The generated admin password is in the guest at
   `/etc/jellyfin-admin-password`.
 
 ## Install, boot and updates

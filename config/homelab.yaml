@@ -80,7 +80,7 @@ guests:
     type: container
     cpu: '2'
     memory: 2GiB
-    disk: 16GiB
+    disk: 50GiB
     role: jellyfin
     deploy_test: false
     devices:

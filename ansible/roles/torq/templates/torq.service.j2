@@ -1,0 +1,32 @@
+[Unit]
+Description=torq vehicle maintenance tracker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=torq
+Group=torq
+Environment=TZ={{ site_timezone }}
+Environment=TORQ_DATA_DIR=/var/lib/torq
+Environment=TORQ_BASE_URL=https://torq.{{ lab_domain }}
+Environment=TORQ_TRUSTED_PROXIES={{ caddy_ipv4 }}/32
+Environment=TORQ_BACKUP_INTERVAL=24h
+Environment=TORQ_BACKUP_KEEP=7
+Environment=TORQ_CATALOG_ONLINE_UPDATES=false
+ExecStart=/usr/local/bin/torq
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/torq
+
+[Install]
+WantedBy=multi-user.target

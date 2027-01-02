@@ -563,6 +563,62 @@ def main():
                 "pass" if rc == 0 and "Healthy" in out else "fail"
             )
 
+    if "torq" in states:
+        rc, out, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "torq",
+                "--",
+                "systemctl",
+                "is-active",
+                "torq",
+            ]
+        )
+        result["torq_service"] = (
+            "pass" if rc == 0 and out.strip() == "active" else "fail"
+        )
+        rc, _, _ = sh(
+            [
+                "incus",
+                "exec",
+                "-T",
+                "torq",
+                "--",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                "http://127.0.0.1:8080/healthz",
+            ]
+        )
+        result["torq_health"] = "pass" if rc == 0 else "fail"
+        if "caddy" in states:
+            rc, out, _ = sh(
+                [
+                    "incus",
+                    "exec",
+                    "-T",
+                    "caddy",
+                    "--",
+                    "curl",
+                    "-ksS",
+                    "--max-time",
+                    "5",
+                    "-o",
+                    "/dev/null",
+                    "-w",
+                    "%{http_code}",
+                    "--resolve",
+                    f"torq.{lab_domain}:443:127.0.0.1",
+                    f"https://torq.{lab_domain}/healthz",
+                ]
+            )
+            result["torq_via_caddy"] = (
+                "pass" if rc == 0 and out.strip() == "200" else "fail"
+            )
+
     if "update-server" in states:
         rc, _, _ = sh(
             [

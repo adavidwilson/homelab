@@ -64,7 +64,9 @@ Caddy except private `dns_records`. Monitoring runs Prometheus/Grafana/Loki;
 Jellyfin runs on `jellyfin` (`10.10.0.30`) with the N100 GPU passed through
 for Quick Sync transcodes; LAN Rokus use Caddy's Jellyfin-only HTTPS listener
 through the `lan-jellyfin-tls` proxy on the `caddy` guest (host TCP 443 to
-Caddy TCP 9443, no cleartext LAN listener);
+Caddy TCP 9443, no cleartext LAN listener); torq runs on `torq`
+(`10.10.0.31`) as the pinned static binary from its container image, with
+SQLite and attachments in `/var/lib/torq`;
 Hermes runs SSH/VNC behind private DNS records and webapp on port 9120;
 `update-server` serves the signed mirror on 8080; `test-app` verifies proxying
 and isolation.

@@ -170,6 +170,15 @@ def firewall_rules_for(name, guest, cfg):
                 "comment": "Caddy proxy only",
             },
         ]
+    elif role == "torq":
+        rules.append(
+            {
+                "proto": "tcp",
+                "port": 8080,
+                "source": f"{caddy_ip}/32",
+                "comment": "Caddy proxy only",
+            }
+        )
     elif role == "management":
         rules.append(
             {
@@ -396,6 +405,9 @@ def main():
         "jellyfin_version": versions.get("jellyfin_version", ""),
         "jellyfin_ffmpeg_version": versions.get("jellyfin_ffmpeg_version", ""),
         "jellyfin_repo_key_sha256": versions.get("jellyfin_repo_key_sha256", ""),
+        "torq_version": versions.get("torq_version", ""),
+        "torq_image_digest": versions.get("torq_image_digest", ""),
+        "torq_binary_sha256": versions.get("torq_binary_sha256", ""),
         "hermes_ssh_public_key": hermes_pubkey,
         "homelab_network": "homelab0",
         "management_name": mgmt_name or "mgmt",

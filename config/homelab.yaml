@@ -89,6 +89,15 @@ guests:
         properties:
           gid: "991"
           mode: "0660"
+  torq:
+    ipv4: 10.10.0.31
+    image: images:debian/13
+    type: container
+    cpu: '1'
+    memory: 512MiB
+    disk: 4GiB
+    role: torq
+    deploy_test: true
 http_services:
   - name: caddy
     host: caddy
@@ -121,6 +130,12 @@ http_services:
     health_path: /health
     # Plain HTTP stays inside the homelab bridge; the LAN Roku uses Caddy TLS.
     lan_https_port: 9443
+  - name: torq
+    host: torq
+    guest: torq
+    backend_port: 8080
+    deploy_test: true
+    health_path: /healthz
 # Extra private-zone A records for non-HTTP endpoints. HTTP services get
 # <host>.<lab_domain> -> Caddy automatically from http_services above.
 dns_records:

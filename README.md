@@ -6,7 +6,7 @@ OpenTofu/Ansible service stack on an Intel N100 mini-PC.
 
 **Status:** reference/experimental. Host-side checks and QEMU E2E cover the
 image and bootstrap flow ([docs/testing.md](docs/testing.md)). Monitoring and
-the seven-guest catalog have no recorded end-to-end QEMU or N100 run. Live
+the guest catalog have no recorded end-to-end QEMU or N100 run. Live
 status is queried on `mgmt`, not tracked in this repository.
 
 ## Quick start

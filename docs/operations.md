@@ -96,8 +96,16 @@ manually and undo them before any rollback.
 
 `scripts/health_checks.py` checks catalog guests, monitoring readiness,
 datasources, dashboard, TLS files, retention, listeners, host API blocking,
-metrics authentication and Incus logs in Loki, plus Jellyfin health, GPU device
-access and its Caddy route.
+metrics authentication and Incus logs in Loki, plus Jellyfin and torq health,
+GPU device access and their Caddy routes.
+
+## torq
+
+`torq` (`10.10.0.31`) runs the pinned static binary extracted from the torq
+container image; SQLite, attachments and daily backup archives (7 kept) live in
+`/var/lib/torq`. It is reachable only at `https://torq.<lab_domain>` through
+Caddy with local password sign-in; create the administrator account on the
+first visit and configure reminders through the ntfy webhook.
 
 ## Wired LAN recovery (Wi-Fi down)
 

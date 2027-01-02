@@ -54,6 +54,13 @@
     - base
     - jellyfin
 
+- name: Provision torq vehicle maintenance guest
+  hosts: role_torq
+  become: false
+  roles:
+    - base
+    - torq
+
 - name: Provision Hermes VM
   hosts: role_hermes
   become: false

@@ -1,0 +1,164 @@
+---
+- name: Force IPv4 for apt in the guest
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99homelab-force-ipv4
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Acquire::ForceIPv4 "true";
+
+- name: Install torq prerequisites
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - skopeo
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create torq service user
+  ansible.builtin.user:
+    name: torq
+    system: true
+    shell: /usr/sbin/nologin
+    home: /var/lib/torq
+    create_home: false
+    state: present
+
+- name: Create torq data directory
+  ansible.builtin.file:
+    path: /var/lib/torq
+    state: directory
+    owner: torq
+    group: torq
+    mode: "0700"
+
+- name: Check installed torq binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/torq
+    checksum_algorithm: sha256
+  register: torq_installed
+
+- name: Install pinned torq binary from its image
+  when: torq_installed.stat.checksum | default('') != torq_binary_sha256
+  block:
+    - name: Create torq image staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: torq-image-
+      register: torq_stage
+
+    - name: Write skopeo policy for the pinned image
+      ansible.builtin.copy:
+        dest: "{{ torq_stage.path }}/policy.json"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          {"default": [{"type": "insecureAcceptAnything"}]}
+
+    - name: Copy torq image extraction helper
+      ansible.builtin.copy:
+        src: extract_torq.py
+        dest: "{{ torq_stage.path }}/extract_torq.py"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Fetch pinned torq container image
+      ansible.builtin.command:
+        argv:
+          - skopeo
+          - copy
+          - --override-arch=amd64
+          - --retry-times=3
+          - --policy
+          - "{{ torq_stage.path }}/policy.json"
+          - "docker://ghcr.io/app-torq/torq@{{ torq_image_digest }}"
+          - "oci:{{ torq_stage.path }}/image:torq"
+      changed_when: false
+
+    - name: Extract torq binary from the image
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ torq_stage.path }}/extract_torq.py"
+          - "{{ torq_stage.path }}/image"
+          - "{{ torq_stage.path }}/torq"
+      changed_when: false
+
+    - name: Verify extracted torq binary checksum
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          echo "{{ torq_binary_sha256 }}  {{ torq_stage.path }}/torq" | sha256sum -c -
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Install torq binary
+      ansible.builtin.copy:
+        src: "{{ torq_stage.path }}/torq"
+        dest: /usr/local/bin/torq
+        owner: root
+        group: root
+        mode: "0755"
+        remote_src: true
+      notify: Restart torq
+  always:
+    - name: Remove torq image staging directory
+      ansible.builtin.file:
+        path: "{{ torq_stage.path }}"
+        state: absent
+      when: torq_stage is defined and torq_stage.path is defined
+
+- name: Install torq systemd unit
+  ansible.builtin.template:
+    src: torq.service.j2
+    dest: /etc/systemd/system/torq.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart torq
+
+- name: Enable and start torq
+  ansible.builtin.systemd_service:
+    name: torq
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply pending torq restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify installed torq version
+  ansible.builtin.command:
+    cmd: /usr/local/bin/torq version
+  register: torq_version_check
+  changed_when: false
+  failed_when: (torq_version_check.stdout | trim) != ('v' ~ torq_version)
+
+- name: Wait for torq health endpoint
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      for _ in $(seq 1 30); do
+        code=$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8080/healthz || true)
+        if [ "$code" = "200" ]; then
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "torq health endpoint did not become ready" >&2
+      exit 1
+    executable: /bin/bash
+  changed_when: false
+
+- name: Verify torq service is active
+  ansible.builtin.service_facts:
+
+- name: Require the torq unit to be running
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.services['torq.service'].state == 'running'
+    fail_msg: torq.service is not running

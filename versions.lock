@@ -53,3 +53,9 @@ GO_VERSION=1.27.5
 JELLYFIN_VERSION=12.4+deb13
 JELLYFIN_FFMPEG_VERSION=8.1.4-1-trixie
 JELLYFIN_REPO_KEY_SHA256=a0cde241ae297fa6f0265c0bf15ce9eb9ee97c008904a59ab367a67d59532839
+
+# torq vehicle maintenance tracker (pinned container image; the static binary
+# is extracted in the guest and checked against TORQ_BINARY_SHA256)
+TORQ_VERSION=1.38.1
+TORQ_IMAGE_DIGEST=sha256:cead7a4b4ef900a531e8cfa95aabf249dbeb53ed479f7e849ed24f72d65bb918
+TORQ_BINARY_SHA256=6fd0bfaaded72caf4af9e2860adedaf278c1d0be6c70915fad39cfcbf63210aa

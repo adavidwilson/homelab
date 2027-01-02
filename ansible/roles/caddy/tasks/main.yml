@@ -127,17 +127,15 @@
 - name: Wait for Caddy HTTPS and HTTP redirect listeners
   ansible.builtin.shell: |
     set -euo pipefail
-    ports="443 80{% for svc in lan_https_services | default([]) %} {{ svc.lan_https_port }}{% endfor %}"
-    for port in $ports; do
-      for i in $(seq 1 60); do
-        if ss -ltn | grep -Eq "[:.]${port}[[:space:]]"; then break; fi
-        sleep 2
-      done
-      if ! ss -ltn | grep -Eq "[:.]${port}[[:space:]]"; then
-        echo "missing listener on port $port" >&2
-        exit 1
-      fi
+    for i in $(seq 1 60); do
+      if ss -ltn | grep -q ':443 ' && ss -ltn | grep -Eq '[:.]80[[:space:]]'; then break; fi
+      sleep 2
     done
+    ss -ltn | grep -q ':443 '
+    if ! ss -ltn | grep -Eq '[:.]80[[:space:]]'; then
+      echo "missing HTTP to HTTPS redirect listener on port 80" >&2
+      exit 1
+    fi
   args:
     executable: /bin/bash
   changed_when: false

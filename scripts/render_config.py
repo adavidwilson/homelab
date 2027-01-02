@@ -76,12 +76,6 @@ def firewall_rules_for(name, guest, cfg):
                 "source": "10.10.0.1/32",
                 "comment": "tailnet via host SNAT",
             },
-            {
-                "proto": "tcp",
-                "port": 9443,
-                "source": "10.10.0.1/32",
-                "comment": "LAN Roku HTTPS via host proxy",
-            },
         ]
     elif role == "update_server":
         rules += [
@@ -422,9 +416,6 @@ def main():
         "guest_roles": guest_roles,
         "guest_firewall": firewall,
         "http_services": services,
-        "lan_https_services": [
-            item for item in services if item.get("lan_https_port")
-        ],
         "dns_records": dns_records,
         "caddy_name": site.get("CADDY_NAME", caddy_name or "caddy"),
         "caddy_ipv4": site.get("CADDY_IPV4", caddy_ip or "10.10.0.10"),

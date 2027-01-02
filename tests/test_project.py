@@ -244,12 +244,9 @@ class SeedTests(unittest.TestCase):
             self.assertEqual(iface["hwaddr"], "auto")
             self.assertIsNone(iface.get("wireless"))
             actions = [r["action"] for r in iface["firewall_rules"]]
-            self.assertEqual(actions, ["accept", "accept", "drop"])
+            self.assertEqual(actions, ["accept", "drop"])
             self.assertEqual(iface["firewall_rules"][0]["protocol"], "udp")
             self.assertEqual(iface["firewall_rules"][0]["port"], 41641)
-            self.assertEqual(iface["firewall_rules"][1]["protocol"], "tcp")
-            self.assertEqual(iface["firewall_rules"][1]["port"], 443)
-            self.assertEqual(iface["firewall_rules"][1]["source"], "192.168.1.0/24")
             self.assertIn("wifi_test: true", files["probe.yaml"])
             kernel = yaml.safe_load(files["kernel.yaml"])
             self.assertEqual(kernel["console"][0]["device"], "/dev/ttyS0")
@@ -271,7 +268,7 @@ class SeedTests(unittest.TestCase):
             self.assertEqual(net["interfaces"][0]["route_metric"], 600)
             self.assertEqual(
                 [r["action"] for r in net["interfaces"][0]["firewall_rules"]],
-                ["accept", "accept", "drop"],
+                ["accept", "drop"],
             )
             eth = net["interfaces"][1]
             self.assertEqual(eth["name"], "ethernet")
